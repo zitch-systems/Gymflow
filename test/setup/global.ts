@@ -18,6 +18,11 @@ import { Client } from 'pg';
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const MIGRATIONS_DIR = join(REPO_ROOT, 'supabase', 'migrations');
 const PREREQS_PATH = join(REPO_ROOT, 'test', 'setup', 'prereqs.sql');
+// Hosted Supabase's table default privileges, switched on once the baseline
+// dump has laid down live's own grants. See the file for why it is not part of
+// prereqs.sql.
+const POST_BASELINE_PATH = join(REPO_ROOT, 'test', 'setup', 'post-baseline.sql');
+const BASELINE = '00000000000000_baseline_schema.sql';
 const TEST_DB = /^[a-z_][a-z0-9_]*$/.test(process.env.TEST_DB_NAME ?? '')
   ? process.env.TEST_DB_NAME!
   : 'gymflow_test';
@@ -76,6 +81,7 @@ export default async function setup() {
     for (const f of files) {
       const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
       await apply(db, sql, f);
+      if (f === BASELINE) await apply(db, readFileSync(POST_BASELINE_PATH, 'utf8'), 'post-baseline.sql');
     }
   } finally { await db.end(); }
   process.env.TEST_DATABASE_URL = url;

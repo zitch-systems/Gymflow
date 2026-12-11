@@ -69,7 +69,11 @@ incrementals before any test executes. If CI is green, the rebuild path works.
    ```
    The fingerprint's `POLICYBODY`/`FUNCTIONBODY` sections hash the predicates
    and function bodies, so a same-named policy with a stale definition fails
-   the diff. Run the shadow on the **same Postgres major** as the target.
+   the diff. `VIEW` lines hash each view's query and list its options
+   (`security_invoker`), and `TABLEGRANT`/`COLUMNGRANT`/`SCHEMAGRANT` lines
+   record what anon, authenticated and service_role may do, so a re-granted
+   privilege also fails the diff. Run the shadow on the **same Postgres
+   major** as the target.
 5. Recreate the `gym-assets` storage bucket (public) — bucket creation isn't
    in migrations; the policy lockdown for it is
    (`20260620_restrict_gym_assets_bucket.sql` re-applies on push).
