@@ -100,6 +100,16 @@ jobs:
         if: ${{ hashFiles('mobile/artifacts/android/delivery/aab-part-03') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: gymflow-aab-part-03, path: mobile/artifacts/android/delivery/aab-part-03, retention-days: 14 }
+      # The Gradle build leaves the hosted runner too full to unpack the
+      # emulator system image ("No space left on device"). The installables
+      # are already copied to artifacts/android, so drop build intermediates,
+      # the Gradle cache and preinstalled toolchains this job never uses.
+      - name: Free runner disk for the emulator image
+        run: |
+          df -h /
+          rm -rf android/app/build/intermediates android/app/build/tmp android/app/.cxx android/build android/.gradle "$HOME/.gradle/caches"
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Boot emulator and launch bundled app without Metro
         run: |
           sdkmanager_bin=$(find -L "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)
