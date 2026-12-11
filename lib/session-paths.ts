@@ -25,6 +25,9 @@ export const SESSION_EXACT = ['/login', '/signup', '/forgot-password', '/reset-p
  */
 export const SESSION_TREES = [
   '/dashboard', '/checkin', '/classes', '/join', '/billing', '/admin', '/coach',
+  // Staff invite accept links (/staff-invite/<token>) read the session to
+  // check the signed-in address before accepting.
+  '/staff-invite',
   // The platform console's INTERNAL route. Reached either directly (when no
   // SUPERADMIN_PATH is configured) or as the proxy's rewrite target; the
   // rewrite path refreshes the session itself, so this entry is what covers the

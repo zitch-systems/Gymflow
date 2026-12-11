@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PayoutQueue, type QueuedPayout } from '@/components/admin/payout-queue';
 import { StaffManager, type StaffRow } from '@/components/admin/staff-manager';
+import { PendingInvites, type PendingInviteRow } from '@/components/admin/pending-invites';
 
 export const metadata = { title: 'Staff' };
 
@@ -23,7 +24,7 @@ export default async function AdminStaff() {
   const { user: me, gym } = await requireStaff(MANAGER_ROLES);
   const supabase = await createClient();
 
-  const [{ data: staff, error: staffError }, { data: openPayouts, error: openPayoutsError }] = await Promise.all([
+  const [{ data: staff, error: staffError }, { data: openPayouts, error: openPayoutsError }, { data: invites }] = await Promise.all([
     // All staff — active AND deactivated — so managers can reactivate.
     supabase.from('gym_staff_links')
       .select('user_id, role, is_active, joined_at')
@@ -32,6 +33,12 @@ export default async function AdminStaff() {
       .select('id, instructor_id, amount, status, requested_at, bank_name, account_name, account_number, notes')
       .eq('gym_id', gym.id).in('status', ['requested', 'approved'])
       .order('requested_at', { ascending: true }),
+    // Open invites to existing accounts (staff_invites RLS: owner/manager of
+    // this gym). A failure here hides the panel rather than the page.
+    supabase.from('staff_invites' as never)
+      .select('id, email, full_name, role, created_at, expires_at')
+      .eq('gym_id', gym.id).is('accepted_at', null).is('revoked_at', null)
+      .order('created_at', { ascending: false }),
   ]);
 
   if (staffError || openPayoutsError) throw new Error('Could not load this page. Please retry.');
@@ -70,6 +77,9 @@ export default async function AdminStaff() {
     return { id: s.user_id, name, email: p?.email ?? null, initial: name.charAt(0).toUpperCase(), role: s.role as string, isActive: s.is_active !== false };
   });
   const activeRows = rows.filter((r) => r.isActive);
+  const pendingInvites: PendingInviteRow[] = ((invites ?? []) as {
+    id: string; email: string; full_name: string | null; role: string; created_at: string; expires_at: string;
+  }[]).map((i) => ({ id: i.id, email: i.email, name: i.full_name, role: i.role, createdAt: i.created_at, expiresAt: i.expires_at }));
 
   const roleCounts = activeRows.reduce<Record<string, number>>((acc, r) => { acc[r.role] = (acc[r.role] ?? 0) + 1; return acc; }, {});
   const instructors = roleCounts['instructor'] ?? 0;
@@ -95,6 +105,8 @@ export default async function AdminStaff() {
       </section>
 
       <PayoutQueue payouts={queue} />
+
+      <PendingInvites rows={pendingInvites} roleLabels={ROLE_LABEL} />
 
       <div className="grid2">
         <StaffManager rows={rows} currentUserId={me.id} roleLabels={ROLE_LABEL} />

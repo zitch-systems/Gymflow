@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from 'react';
 import Link from 'next/link';
-import { UserPlus, AlertCircle, CheckCircle2, KeyRound, Copy, Check } from 'lucide-react';
+import { UserPlus, AlertCircle, CheckCircle2, KeyRound, Copy, Check, Link2 } from 'lucide-react';
 import { inviteStaff, type StaffState } from '@/lib/actions/admin-staff';
 
 const INIT: StaffState = { ok: false, error: null };
@@ -52,6 +52,15 @@ export function AddStaffForm() {
     return (
       <div className="addmember">
         <p className="act-fb ok"><CheckCircle2 size={16} strokeWidth={2} /> {state.message}</p>
+        {state.inviteUrl && (
+          <div className="staff-creds">
+            <div className="staff-cred"><Link2 size={15} strokeWidth={2} /><span>Invite link</span><code style={{ wordBreak: 'break-all' }}>{state.inviteUrl}</code></div>
+            <div className="staff-cred-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+              <CopyButton value={state.inviteUrl} label="Copy invite link" small />
+            </div>
+            <p className="addmember-note">Only {state.email ?? 'the invited address'} can accept it, signed in to GymFlow. It expires in 7 days; you can withdraw it from the Staff page.</p>
+          </div>
+        )}
         {state.tempPassword && (
           <div className="staff-creds">
             {state.email && (
@@ -87,7 +96,7 @@ export function AddStaffForm() {
           </select>
         </label>
       </div>
-      <p className="addmember-note">Creates a sign-in account linked to your gym (or links an existing GymFlow account with this email). Owner &amp; manager only.</p>
+      <p className="addmember-note">Creates a sign-in account linked to your gym. If this email already has a GymFlow account, they get an invite to accept instead — they join only once they say yes. Owner &amp; manager only.</p>
       {state.error && <p className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
       <div className="addmember-actions">
         <button className="gf-btn gf-btn-primary" disabled={pending}><UserPlus strokeWidth={1.9} size={16} /> {pending ? 'Adding…' : 'Add staff'}</button>

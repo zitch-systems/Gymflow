@@ -35,8 +35,13 @@ create table if not exists auth.users (
   id uuid primary key default gen_random_uuid(),
   email text,
   raw_user_meta_data jsonb,
-  banned_until timestamptz
+  banned_until timestamptz,
+  -- GoTrue sets this once the address is verified. Staff invites
+  -- (accept_staff_invite) only accept a confirmed sign-in address.
+  email_confirmed_at timestamptz
 );
+-- Databases built before the column was added to the stub.
+alter table auth.users add column if not exists email_confirmed_at timestamptz;
 
 -- GoTrue session rows are the server-side half of the signed `session_id`
 -- claim. Privileged authorization deliberately requires both: a claim alone
