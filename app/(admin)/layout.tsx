@@ -2,7 +2,7 @@ import { AdminShell } from '@/components/admin/admin-shell';
 import { BillingWall } from '@/components/admin/billing-wall';
 import { SuspendedWall } from '@/components/admin/suspended-wall';
 import { OnboardingBanner } from '@/components/admin/onboarding-banner';
-import { requireAdminStaff, getProfile, getStaffGyms, ADMIN_ROLES } from '@/lib/auth/dal';
+import { requireAdminStaff, getProfile, getStaffGyms, getGymBillingStatus, ADMIN_ROLES } from '@/lib/auth/dal';
 import { gymBillingState, isBlocked, isPlanTier, isBillingCycle, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
 import { initialsOf, roleLabel } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
@@ -32,10 +32,17 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // subscription was cancelled) sees the access wall instead of the console. The
   // wall's checkout reactivates them via the webhook — no lock-out loop. past_due
   // is not blocked (Paystack retries); the page-level banner warns instead.
-  const state = gymBillingState(gym);
+  // The lifecycle columns are not readable on the session's gym row
+  // (20261211170300); gym_billing_status answers for admin-console staff of
+  // this gym. requireAdminStaff() has already proved exactly that, so a
+  // missing row is an inconsistency, not "no billing state": fail closed
+  // rather than wave the gym past the wall.
+  const billing = await getGymBillingStatus(gym.id);
+  if (!billing) throw new Error('Could not load the gym’s billing status. Please retry.');
+  const state = gymBillingState(billing);
   if (isBlocked(state)) {
     const tier = isPlanTier(gym.subscription_plan ?? '') ? gym.subscription_plan as PlanTier : null;
-    const cycle = isBillingCycle(gym.subscription_billing_cycle ?? '') ? gym.subscription_billing_cycle as BillingCycle : null;
+    const cycle = isBillingCycle(billing.subscription_billing_cycle ?? '') ? billing.subscription_billing_cycle as BillingCycle : null;
     return <BillingWall state={state} gymName={gym.name} currentTier={tier} currentCycle={cycle} canManageBilling={role === 'gym_owner' || role === 'owner'} />;
   }
 

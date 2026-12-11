@@ -6,6 +6,7 @@ import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName, normalizeNgPhone, firstName, fmtDate, daysLeft, watDateISO } from '@/lib/format';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { deliverDoorEvent } from '@/lib/notify';
@@ -377,45 +378,93 @@ export async function setMemberActive(_prev: ActionState, formData: FormData): P
   }
 }
 
-// Create a managed member (no login account) for the staff's gym, optionally
-// starting a membership. profiles.id isn't tied to auth.users, so we mint one.
+// Add a walk-in member to the staff's gym.
+//
+// profiles.id references auth.users(id), so a member record needs an auth user
+// behind it; the old version inserted a freshly minted uuid and every insert
+// failed on that foreign key. The account is created here on the service role
+// with NO password and an unconfirmed identifier, so nobody can sign in to it
+// until the member proves they own the address (password reset to that email
+// confirms it and sets a password). The signup trigger (handle_new_user)
+// creates the profile; this then points it at the gym and links it.
+//
+// Order matters: the caller is checked as staff of THIS gym (requireStaff)
+// before the service-role client exists, and the gym id comes from that check,
+// never from the form. An email that already has a GymFlow account is refused
+// rather than linked: that account belongs to someone, and they join a gym
+// themselves (the gym's join link), not because staff typed their address.
 export async function addMember(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const fullName = String(formData.get('full_name') ?? '').trim().slice(0, 120);
-  const email = String(formData.get('email') ?? '').trim().slice(0, 254) || null;
+  const rawEmail = String(formData.get('email') ?? '').trim().toLowerCase().slice(0, 254);
   const phone = normalizeNgPhone(String(formData.get('phone') ?? ''));
   if (!fullName) return { ok: false, error: 'Enter the member’s name.' };
   if (!phone) return { ok: false, error: 'Enter a valid phone number (e.g. 080 1234 5678).' };
+  if (rawEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(rawEmail)) return { ok: false, error: 'Enter a valid email address, or leave it blank.' };
+  const email = rawEmail || null;
 
-  const newId = (globalThis.crypto as Crypto).randomUUID();
+  let memberId: string;
   try {
     const { user, gym } = await requireStaff(ADMIN_ROLES);
-    const supabase = await createClient();
+
+    let admin: ReturnType<typeof createAdminClient>;
+    try { admin = createAdminClient(); } catch {
+      return { ok: false, error: 'Adding members needs SUPABASE_SERVICE_ROLE_KEY set in the server env.' };
+    }
+
+    if (email) {
+      const found = await findAccountByEmail(admin, email);
+      if (!found.ok) return { ok: false, error: 'Could not check for an existing account. Try again.' };
+      if (found.account) {
+        return { ok: false, error: 'That email already has a GymFlow account. Ask them to join from your gym’s join link instead, or leave the email blank.' };
+      }
+    }
+
+    // GoTrue needs an email or a phone. Prefer the email (it is how the member
+    // can claim the account later). Without one, the phone goes in as E.164;
+    // it is unconfirmed and phone sign-in is not offered, so it is an
+    // identifier only.
+    const names = splitName(fullName);
+    const { data: created, error: authErr } = await admin.auth.admin.createUser({
+      ...(email ? { email, email_confirm: false } : { phone: `234${phone.slice(1)}`, phone_confirm: false }),
+      user_metadata: { full_name: fullName, ...names, phone, signup_source: 'staff_walk_in' },
+    });
+    if (authErr || !created?.user) {
+      const msg = (authErr?.message ?? '').toLowerCase();
+      if (msg.includes('phone') && (msg.includes('already') || msg.includes('exists') || msg.includes('registered'))) {
+        return { ok: false, error: 'Another member already uses this phone number. Add their email address so the two can be told apart.' };
+      }
+      if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+        return { ok: false, error: 'That email already has a GymFlow account. Ask them to join from your gym’s join link instead, or leave the email blank.' };
+      }
+      return { ok: false, error: 'Could not create the member. Try again.' };
+    }
+    memberId = created.user.id;
 
     // full_name is GENERATED in the live DB — write first/last; it derives the rest.
-    const { error: pErr } = await supabase.from('profiles').insert({
-      id: newId, gym_id: gym.id, ...splitName(fullName), email, phone, role: 'member', is_active: true,
+    // Upsert: handle_new_user normally created the row already (gym-less).
+    const { error: pErr } = await admin.from('profiles').upsert({
+      id: memberId, gym_id: gym.id, ...names, email, phone, role: 'member', is_active: true,
     });
-    if (pErr) return { ok: false, error: pErr.message };
-
-    const { error: lErr } = await supabase.from('gym_member_links').insert({
-      gym_id: gym.id, member_id: newId, joined_at: new Date().toISOString(), is_active: true, onboarding_method: 'admin',
+    const { error: lErr } = pErr ? { error: null } : await admin.from('gym_member_links').insert({
+      gym_id: gym.id, user_id: memberId, member_id: memberId, joined_at: new Date().toISOString(),
+      is_active: true, status: 'active', onboarding_method: 'admin',
     });
-    if (lErr) return { ok: false, error: lErr.message };
+    if (pErr || lErr) {
+      // Don't leave a gym-less account behind for a retry to trip over.
+      await admin.auth.admin.deleteUser(memberId).catch(() => undefined);
+      return { ok: false, error: 'Could not add the member. Try again.' };
+    }
 
-    logAudit({ action: 'member_added', table: 'profiles', actorId: user.id, gymId: gym.id, recordId: newId });
+    logAudit({ action: 'member_added', table: 'profiles', actorId: user.id, gymId: gym.id, recordId: memberId });
 
-    // Email is the ONLY channel that reaches a managed member. Their profiles.id
-    // is a UUID we minted above, not an auth.users id, so there is no account to
-    // sign in to and no in-app notifications row that anyone could ever read —
-    // notifications.user_id would point at a user that doesn't exist. Which also
-    // means no set-password link: there's no account to set a password on.
-    // Best-effort, and last: the member exists either way.
+    // Email is the only channel that reaches a walk-in until they claim their
+    // account. Best-effort, and last: the member exists either way.
     try {
       if (email && process.env.RESEND_API_KEY) {
         const spec = MEMBER_TEMPLATES.welcome;
         await sendGymEmail({
           gym,
-          // notification_email defaults true on the row just inserted, so there
+          // notification_email defaults true on the row just written, so there
           // is nothing to look up — and welcome is 'critical' regardless.
           to: { email, fullName },
           template: spec.template,
@@ -434,7 +483,7 @@ export async function addMember(_prev: ActionState, formData: FormData): Promise
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
-  redirect(`/admin/members/${newId}`);
+  redirect(`/admin/members/${memberId}`);
 }
 
 // Assign (or clear) the private trainer a member paid for.

@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { initTransaction } from '@/lib/paystack';
 import { reserveMemberCheckout } from '@/lib/member-checkout';
 import { gymCommission } from '@/lib/paystack-payloads';
-import { planTotalKobo, offersTrainer } from '@/lib/plan-addon';
+import { planTotalKobo, offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import { isOfflineGym } from '@/lib/gym-status';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import { captureServerEvent } from '@/lib/server-error';
@@ -126,6 +126,7 @@ export async function startWhatsAppCheckout(
   const checkout = await reserveMemberCheckout({
     gymId: params.gym.id, memberId: params.memberId, planId: plan.id, amountKobo,
     durationDays: plan.duration_days, durationMonths: plan.duration_months, trainerAddon,
+    trainerAddonPriceKobo: trainerAddon ? Math.round(trainerAddonPrice(plan) * 100) : 0,
   }, admin);
   if (!checkout.ok) return checkout;
 

@@ -1,0 +1,21 @@
+'use client';
+
+import { useActionState } from 'react';
+import Link from 'next/link';
+import { acceptStaffInvite, type AcceptInviteState } from '@/lib/actions/staff-invite';
+
+const INIT: AcceptInviteState = { ok: false, error: null };
+
+export function AcceptInviteForm({ token, gymName }: { token: string; gymName: string }) {
+  const [state, action, pending] = useActionState(acceptStaffInvite, INIT);
+  return (
+    <form action={action} style={{ display: 'grid', gap: 12 }}>
+      <input type="hidden" name="token" value={token} />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+        <button className="gf-btn gf-btn-primary" type="submit" disabled={pending}>{pending ? 'Joining…' : `Join ${gymName}`}</button>
+        <Link href="/launch" className="gf-btn gf-btn-secondary">Not now</Link>
+      </div>
+      {state.error && <p role="alert" className="act-fb err">{state.error}</p>}
+    </form>
+  );
+}

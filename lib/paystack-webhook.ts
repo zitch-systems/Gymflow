@@ -48,10 +48,14 @@ export function eventReference(event: Json): string | null {
 
 /** Route one already-authenticated provider event.  The durable queue owns
  * retries; this function returns a typed outcome instead of hiding permanent
- * handled failures behind a 200 response. */
-export async function processPaystackEvent(event: Json): Promise<WebhookDispatchResult> {
+ * handled failures behind a 200 response. `deliveryId` is the queued
+ * delivery's body hash: the identity of an event that carries none itself. */
+export async function processPaystackEvent(
+  event: Json,
+  context: { deliveryId?: string | null } = {},
+): Promise<WebhookDispatchResult> {
   if (isRefundEvent(event)) {
-    const result = await handleRefundEvent(event);
+    const result = await handleRefundEvent(event, { deliveryId: context.deliveryId ?? null });
     if (!result.ok) return failure('refund', event, result.error ?? 'refund handler failed', Boolean(result.permanent));
     return { outcome: 'completed', status: 200 };
   }

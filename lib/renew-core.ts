@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { initTransaction } from '@/lib/paystack';
 import { reserveMemberCheckout } from '@/lib/member-checkout';
 import { gymCommission } from '@/lib/paystack-payloads';
-import { offersTrainer, planTotalKobo } from '@/lib/plan-addon';
+import { offersTrainer, planTotalKobo, trainerAddonPrice } from '@/lib/plan-addon';
 import { isOfflineGym } from '@/lib/gym-status';
 import type { Gym } from '@/lib/gym-columns';
 import { loadGymSettlement } from '@/lib/gym-settlement';
@@ -73,6 +73,7 @@ export async function startRenewalCore(
   const checkout = await reserveMemberCheckout({
     gymId: gym.id, memberId: user.id, planId: plan.id, amountKobo,
     durationDays: plan.duration_days, durationMonths: plan.duration_months, trainerAddon,
+    trainerAddonPriceKobo: trainerAddon ? Math.round(trainerAddonPrice(plan) * 100) : 0,
   });
   if (!checkout.ok) return checkout;
 

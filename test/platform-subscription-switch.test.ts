@@ -61,6 +61,14 @@ vi.mock('@/lib/paystack', () => ({
 vi.mock('@/lib/auth/dal', () => ({
   requireStaff: async () => ({ user: { email: 'owner@example.com' }, gym: staff.gym }),
   getGymPrivateSettings: async () => ({ paystack_subscription_code: staff.gym.paystack_subscription_code ?? null }),
+  // Lifecycle columns come from gym_billing_status (20261211170300).
+  getGymBillingStatus: async () => ({
+    id: staff.gym.id,
+    subscription_status: staff.gym.subscription_status ?? null,
+    trial_ends_at: staff.gym.trial_ends_at ?? null,
+    subscription_current_period_end: staff.gym.subscription_current_period_end ?? null,
+    subscription_billing_cycle: staff.gym.subscription_billing_cycle ?? null,
+  }),
 }));
 vi.mock('@/lib/request-origin', () => ({ requestOrigin: async () => 'https://gymflow.test' }));
 

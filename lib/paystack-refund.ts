@@ -67,7 +67,13 @@ function isInformationalOnly(event: Json): boolean {
   return false;
 }
 
-export async function handleRefundEvent(event: Json): Promise<RefundResult> {
+// `deliveryId` is the identity of the webhook delivery that carried the event
+// (the queue's body hash). Paystack retries resend the same signed body, so it
+// is stable across redeliveries and differs between two separate refunds.
+export type RefundContext = { deliveryId?: string | null };
+const DELIVERY_ID = /^[A-Za-z0-9_-]{16,128}$/;
+
+export async function handleRefundEvent(event: Json, context: RefundContext = {}): Promise<RefundResult> {
   if (isInformationalOnly(event)) return { ok: true };
 
   const reference = refundReference(event);
@@ -84,13 +90,19 @@ export async function handleRefundEvent(event: Json): Promise<RefundResult> {
   const providerId = str(data.refund_reference) ??
     (typeof data.id === 'string' || typeof data.id === 'number' ? String(data.id) : null);
   // Paystack's refund.processed can arrive with refund_reference null and no
-  // id. The charge reference + exact amount is then the refund's identity: a
-  // redelivery maps to the same key and is a no-op, and the database treats
-  // it as the same refund as a provider-keyed event for that charge and
-  // amount (apply_paystack_refund), so the two shapes can't double count.
+  // id. The delivery that carried it is then the refund's identity: a
+  // redelivery is the same signed body and maps to the same key (a no-op),
+  // while a second partial refund of the same amount is a second delivery and
+  // is counted. The database pairs an id-less event one-to-one with a
+  // provider-keyed event for the same charge and amount
+  // (apply_paystack_refund), so the two payload shapes of one refund can't
+  // double count. Without a delivery identity the charge reference + amount is
+  // the only key left; equal partial refunds then collapse (never over-revoke).
+  const deliveryId = context.deliveryId && DELIVERY_ID.test(context.deliveryId) ? context.deliveryId : null;
   const eventKey = lostDispute
     ? `dispute:${providerId ?? reference}`
-    : providerId ? `refund:${providerId}` : `refund-derived:${reference}:${suppliedAmount}`;
+    : providerId ? `refund:${providerId}`
+      : deliveryId ? `refund-delivery:${deliveryId}` : `refund-derived:${reference}:${suppliedAmount}`;
   const transaction = (data.transaction as Json) ?? {};
   const currency = str(data.currency) ?? str(transaction.currency) ?? 'NGN';
   if (currency !== 'NGN') return { ok: false, error: 'unexpected refund currency', permanent: true };

@@ -164,7 +164,7 @@ export async function processClaimedPaystackEvent(admin: Admin, job: WebhookJob)
         });
       }
     } else {
-      result = await processPaystackEvent(event);
+      result = await processPaystackEvent(event, { deliveryId: job.body_hash });
     }
   } catch (e) {
     const error = redactOperationalText((e as Error).message);

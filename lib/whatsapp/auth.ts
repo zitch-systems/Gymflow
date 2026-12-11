@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createApiAuthClient, provisionMember } from '@/lib/gym-signup';
 import { sendGymEmail } from '@/lib/email/send';
-import { whatsappSignupCode } from '@/lib/email/templates/whatsapp';
+import { whatsappSignupCode, whatsappSignupExistingAccount } from '@/lib/email/templates/whatsapp';
 import { hashCode, numericCode } from '@/lib/crypto/secret-box';
 import { gymByMemberCode, type WhatsAppGym } from '@/lib/whatsapp/settings';
 import { activeGymIds } from '@/lib/whatsapp/contacts';
@@ -38,8 +38,72 @@ export type AuthOutcome =
   | { ok: true; userId: string; gym: WhatsAppGym; needsVerification: boolean; fullName: string | null }
   | { ok: false; error: string };
 
+// ── Account-existence privacy ───────────────────────────────────────────────
+//
+// The sign-up form must not be a way to test whether an address has an
+// account. So an address that is already registered gets exactly what a new
+// one gets — the same "we sent you a code" screen, the same answers on the code
+// screen, in about the same time — and the difference is told only to the
+// mailbox: a new address gets a code, a registered one gets a "you already
+// have an account, sign in instead" email with no code in it.
+//
+// The code screen for a registered address runs on a DECOY challenge kept in
+// the server-side Flow session (lib/whatsapp/flow-session.ts), not in
+// whatsapp_email_otps: that table allows one live challenge per address, so a
+// decoy row there would let a stranger cancel someone's genuine pending code.
+// The decoy counts attempts, expires and locks exactly like
+// consume_whatsapp_email_otp, and can never succeed.
+//
+// Timing: the two branches do different work (creating a user hashes a
+// password and writes rows; a registered address fails fast), so every
+// response on these paths is held to a fixed floor. The floors sit well above
+// the normal cost of either branch and well below Meta's 10-second limit on a
+// Flow data exchange. Mutable only so tests can shorten them.
+export const FLOW_RESPONSE_FLOOR_MS = { signup: 2500, resend: 1500, verify: 600 };
+
+/** Run `work`, and don't settle before `ms` has passed — success or failure. */
+export async function atLeast<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    const left = ms - (Date.now() - started);
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+  }
+}
+
+export type DecoyChallenge = { attempts: number; expires_at: string; consumed: boolean };
+
+function freshDecoy(): DecoyChallenge {
+  return { attempts: 0, expires_at: new Date(Date.now() + OTP_TTL_MIN * 60_000).toISOString(), consumed: false };
+}
+
+// One copy of every code-screen message, shared by the real and decoy paths so
+// they cannot drift apart.
+const MSG = {
+  badFormat: 'Enter the 6-digit code from your email.',
+  expired: 'That code has expired. Tap “Send a new code”.',
+  locked: 'Too many wrong codes. Tap “Send a new code” to start again.',
+  mismatch: (left: number) => `That code isn’t right. ${left} attempt${left === 1 ? '' : 's'} left.`,
+  sendFailed: 'We couldn’t send the confirmation email. Please check the address, or ask your gym to add you.',
+};
+
+export type SignupOutcome =
+  | {
+      ok: true;
+      gym: WhatsAppGym;
+      fullName: string;
+      /** The new, unconfirmed account. Null when the address was already registered. */
+      userId: string | null;
+      /** Set (and only set) when the address was already registered. */
+      decoy: DecoyChallenge | null;
+    }
+  | { ok: false; error: string };
+
 /**
  * Step 1 of sign-up: validate, create the (unconfirmed) auth user, email a code.
+ * An address that is already registered gets a decoy instead — same answer
+ * here, a "sign in instead" email to the mailbox (see above).
  *
  * Nothing is written to gym_member_links yet. An account that never confirms
  * its email must not appear in a gym's member list, and reversing that later is
@@ -52,10 +116,12 @@ export async function beginSignup(params: {
   password: string;
   confirmPassword: string;
   waId: string;
-}): Promise<AuthOutcome> {
+}): Promise<SignupOutcome> {
   const email = params.email.trim().toLowerCase();
   const fullName = params.fullName.trim();
 
+  // Everything up to the gym lookup depends only on what was typed, never on
+  // whether an account exists, so it may answer straight away.
   if (!EMAIL_RE.test(email)) return { ok: false, error: 'That email address doesn’t look right. Please check it.' };
   if (!fullName) return { ok: false, error: 'Please enter your full name.' };
   if (params.password.length < MIN_PASSWORD) {
@@ -68,7 +134,8 @@ export async function beginSignup(params: {
   }
 
   // Per-number and per-address throttles. Account creation sends mail and is
-  // the one path here that a stranger can reach without any credential.
+  // the one path here that a stranger can reach without any credential. They
+  // count registered and new addresses alike.
   const [numberOk, emailOk] = await Promise.all([
     rateLimit(`wa-signup:wa:${params.waId}`, 5, 3600),
     rateLimit(`wa-signup:email:${email}`, 5, 3600),
@@ -81,6 +148,15 @@ export async function beginSignup(params: {
   const gym = await gymByMemberCode(admin, params.gymCode);
   if (!gym) return { ok: false, error: 'We couldn’t find a gym with that code. Please check it with your gym.' };
 
+  // From here on the work differs between a new and a registered address.
+  return atLeast(FLOW_RESPONSE_FLOOR_MS.signup, () => createOrDecoy(admin, { ...params, email, fullName, gym }));
+}
+
+async function createOrDecoy(
+  admin: Admin,
+  params: { email: string; fullName: string; password: string; waId: string; gym: WhatsAppGym },
+): Promise<SignupOutcome> {
+  const { email, fullName, gym } = params;
   const { data: created, error } = await admin.auth.admin.createUser({
     email,
     password: params.password,
@@ -90,11 +166,13 @@ export async function beginSignup(params: {
   });
 
   if (error) {
-    // Supabase reports an existing address as a 422. Say so plainly: pretending
-    // otherwise would leave them stuck retyping a password that can never work.
+    // Supabase reports an existing address as a 422. Answer exactly as for a
+    // new address and tell only the mailbox (see "Account-existence privacy").
     const msg = error.message.toLowerCase();
     if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
-      return { ok: false, error: 'That email already has a GymFlow account. Go back and choose “Sign in” instead.' };
+      const sent = await sendExistingAccountNotice({ email, gym, fullName });
+      if (!sent.ok) return { ok: false, error: sent.error };
+      return { ok: true, gym, fullName, userId: null, decoy: freshDecoy() };
     }
     if (msg.includes('password')) return { ok: false, error: 'That password was rejected. Try a longer one.' };
     return { ok: false, error: 'We couldn’t create your account just now. Please try again shortly.' };
@@ -110,7 +188,66 @@ export async function beginSignup(params: {
   });
   if (!sent.ok) return { ok: false, error: sent.error };
 
-  return { ok: true, userId: created.user.id, gym, needsVerification: true, fullName };
+  return { ok: true, gym, fullName, userId: created.user.id, decoy: null };
+}
+
+/**
+ * The registered-address counterpart of issueEmailOtp: same category, same
+ * failure message, but the mail says "sign in instead" and carries no code.
+ */
+export async function sendExistingAccountNotice(params: {
+  email: string;
+  gym: WhatsAppGym;
+  fullName?: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const email = params.email.trim().toLowerCase();
+  const res = await sendGymEmail({
+    gym: { id: params.gym.id, name: params.gym.name, slug: params.gym.slug },
+    to: { email, fullName: params.fullName ?? null },
+    category: 'critical',
+    template: 'whatsapp_signup_existing',
+    ...whatsappSignupExistingAccount({ gymName: params.gym.name, fullName: params.fullName, email }),
+  });
+  return res.ok ? { ok: true } : { ok: false, error: MSG.sendFailed };
+}
+
+/** "Send a new code" on a decoy: a fresh notice and a fresh decoy challenge. */
+export async function resendDecoy(params: {
+  email: string;
+  gym: WhatsAppGym;
+  fullName?: string | null;
+}): Promise<{ ok: true; decoy: DecoyChallenge } | { ok: false; error: string }> {
+  const sent = await sendExistingAccountNotice(params);
+  return sent.ok ? { ok: true, decoy: freshDecoy() } : sent;
+}
+
+/**
+ * The code screen for a registered address. Mirrors consume_whatsapp_email_otp
+ * step for step (missing/expired, locked, mismatch with attempts left) and
+ * never matches. Returns the next state for the caller to store.
+ */
+export function verifyDecoy(
+  decoy: DecoyChallenge,
+  rawCode: string,
+): { error: string; next: DecoyChallenge } {
+  const code = rawCode.replace(/\D/g, '');
+  if (code.length !== 6) return { error: MSG.badFormat, next: decoy };
+  if (decoy.consumed) return { error: MSG.expired, next: decoy };
+  if (new Date(decoy.expires_at).getTime() <= Date.now()) {
+    return { error: MSG.expired, next: { ...decoy, consumed: true } };
+  }
+  if (decoy.attempts >= OTP_MAX_ATTEMPTS) return { error: MSG.locked, next: { ...decoy, consumed: true } };
+  const attempts = decoy.attempts + 1;
+  if (attempts >= OTP_MAX_ATTEMPTS) return { error: MSG.locked, next: { ...decoy, attempts, consumed: true } };
+  return { error: MSG.mismatch(OTP_MAX_ATTEMPTS - attempts), next: { ...decoy, attempts } };
+}
+
+/** Parse a decoy stored in Flow session JSON; anything malformed is not a decoy. */
+export function readDecoy(v: unknown): DecoyChallenge | null {
+  if (!v || typeof v !== 'object') return null;
+  const d = v as Record<string, unknown>;
+  if (typeof d.attempts !== 'number' || typeof d.expires_at !== 'string' || typeof d.consumed !== 'boolean') return null;
+  return { attempts: d.attempts, expires_at: d.expires_at, consumed: d.consumed };
 }
 
 /**
@@ -163,12 +300,7 @@ export async function issueEmailOtp(
   // Skipped means Resend isn't configured or the address is suppressed. Either
   // way the member will never receive a code, so say so rather than parking
   // them on a screen waiting for mail that isn't coming.
-  if (!res.ok) {
-    return {
-      ok: false,
-      error: 'We couldn’t send the confirmation email. Please check the address, or ask your gym to add you.',
-    };
-  }
+  if (!res.ok) return { ok: false, error: MSG.sendFailed };
   return { ok: true };
 }
 
@@ -186,7 +318,7 @@ export async function verifyEmailOtp(params: {
 }): Promise<AuthOutcome> {
   const email = params.email.trim().toLowerCase();
   const code = params.code.replace(/\D/g, '');
-  if (code.length !== 6) return { ok: false, error: 'Enter the 6-digit code from your email.' };
+  if (code.length !== 6) return { ok: false, error: MSG.badFormat };
 
   const admin = createAdminClient();
   const { data, error: consumeError } = await admin.rpc('consume_whatsapp_email_otp', {
@@ -198,15 +330,10 @@ export async function verifyEmailOtp(params: {
   if (consumeError) return { ok: false, error: 'We couldn’t check that code. Please try again.' };
   const otp = data?.[0];
   if (!otp || otp.status === 'missing' || otp.status === 'expired') {
-    return { ok: false, error: 'That code has expired. Tap “Send a new code”.' };
+    return { ok: false, error: MSG.expired };
   }
-  if (otp.status === 'locked') {
-    return { ok: false, error: 'Too many wrong codes. Tap “Send a new code” to start again.' };
-  }
-  if (otp.status === 'mismatch') {
-    const left = otp.attempts_remaining;
-    return { ok: false, error: `That code isn’t right. ${left} attempt${left === 1 ? '' : 's'} left.` };
-  }
+  if (otp.status === 'locked') return { ok: false, error: MSG.locked };
+  if (otp.status === 'mismatch') return { ok: false, error: MSG.mismatch(otp.attempts_remaining) };
   if (otp.status !== 'matched' || !otp.user_id || !otp.gym_id) {
     return { ok: false, error: 'Something went wrong. Please start again.' };
   }

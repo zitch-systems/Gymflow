@@ -185,6 +185,36 @@ export function staffInvite(o: {
   };
 }
 
+/** A gym asked this person — who already has a GymFlow account — to join its
+ *  team. Nothing has changed on their account yet: the link is the yes. */
+export function staffInvitePending(o: {
+  staffName?: string | null;
+  gymName: string;
+  /** gym_staff_links.role — 'manager' | 'front_desk' | 'accountant' | 'instructor'. */
+  role: string;
+  email: string;
+  acceptUrl: string;
+  expiresInDays: number;
+}): EmailContent {
+  const label = roleLabel(o.role);
+  return {
+    subject: line(`${o.gymName} invited you to join their team on GymFlow`),
+    preheader: line(`Accept to get ${label.toLowerCase()} access. Nothing changes until you do.`),
+    blocks: [
+      h1(t`Join the team at ${o.gymName}?`),
+      p(t`Hi ${firstName(o.staffName)}, ${strong(o.gymName)} invited your GymFlow account to their team as ${strong(label)}.`),
+      panel([
+        ['Gym', t`${o.gymName}`],
+        ['Role', t`${label}`],
+        ['Invited address', t`${o.email}`],
+      ], 'Invite'),
+      p(t`Sign in with this address and accept to get access. Nothing changes on your account until you do. The link expires ${inDays(o.expiresInDays)}.`),
+      button('Review the invite', o.acceptUrl),
+      callout('info', t`Not expecting this? Ignore this email and nothing will happen.`),
+    ],
+  };
+}
+
 /** An admin reset this account’s password. The credential handoff and the "was
  *  this you?" question belong in the same message — a reset nobody asked for is
  *  how an account takeover looks from the inside. */

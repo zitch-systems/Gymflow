@@ -3,15 +3,17 @@
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
 import { logAudit } from '@/lib/audit';
 import { supportAddress, type EmailContent } from '@/lib/email';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { getContact } from '@/lib/email/recipients';
-import { staffAccessChanged, staffInvite, staffPasswordReset, staffRoleChanged } from '@/lib/email/templates/platform';
+import { staffAccessChanged, staffInvite, staffInvitePending, staffPasswordReset, staffRoleChanged } from '@/lib/email/templates/platform';
+import { STAFF_INVITE_TTL_DAYS, hashInviteToken, inviteExpiry, newInviteToken, staffInvitePath } from '@/lib/staff-invites';
 
-export type StaffState = { ok: boolean; error: string | null; message?: string; tempPassword?: string; email?: string };
+export type StaffState = { ok: boolean; error: string | null; message?: string; tempPassword?: string; email?: string; inviteUrl?: string };
 
 // Who may add staff (owner/manager), and which roles they may assign.
 const MANAGER_ROLES = ['gym_owner', 'owner', 'manager'] as const;
@@ -52,9 +54,17 @@ async function staffContact(admin: Admin, userId: string): Promise<StaffTo> {
   }
 }
 
-// Add a staff member to the caller's gym: create (or link an existing) account,
-// set their profile role + gym, and create the gym_staff_links row. Owner/manager
-// only. Needs SUPABASE_SERVICE_ROLE_KEY (auth user creation + RLS-locked writes).
+// Add a staff member to the caller's gym. Owner/manager only. Needs
+// SUPABASE_SERVICE_ROLE_KEY (sign-in lookup + account creation).
+//
+//   * No GymFlow account with this sign-in email: create one with a temporary
+//     password, point its profile at this gym, link it, and mail the
+//     credentials to that address. Nobody else's account is involved.
+//   * An account already exists: do NOT link it. Write a pending invite
+//     (staff_invites, under the caller's own RLS) and mail the account holder
+//     an accept link. They join only by accepting while signed in as that
+//     address (public.accept_staff_invite). The link is also returned so the
+//     manager can pass it on when email is off.
 export async function inviteStaff(_prev: StaffState, formData: FormData): Promise<StaffState> {
   let actorId: string, gymId: string, gymName: string;
   try {
@@ -77,77 +87,142 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
 
-  // Reuse an existing account with this email, else create one with a temp
-  // password the owner can share.
-  let uid: string | null = null;
-  let pwd: string | undefined;
   // Resolve the account by its SIGN-IN identity (auth.users), never by
   // profiles.email: that column is a display copy, and matching on it let
   // anyone who planted a future hire's address on their own profile be linked
   // into this gym in their place.
   const found = await findAccountByEmail(admin, email);
   if (!found.ok) return { ok: false, error: 'Could not check for an existing account. Try again.' };
-  const existing = found.account;
-  if (existing) {
-    uid = (existing as { id: string }).id;
-    // SECURITY: never rewrite an existing account's profile (role/gym_id) from
-    // here. This runs with the service-role client (RLS bypassed), so an
-    // owner/manager could otherwise enter ANY existing user's email and hijack
-    // their profile — repointing their gym or downgrading their role. Access on
-    // the admin surface is granted by the gym_staff_links row below, not by
-    // profiles.role/gym_id, so the link alone is sufficient and safe. Refuse if
-    // the account already belongs to a DIFFERENT gym to avoid cross-tenant link
-    // attachment without the other gym's involvement.
-    const existingGym = (existing as { gym_id: string | null }).gym_id;
-    if (existingGym && existingGym !== gymId) {
-      return { ok: false, error: 'That email already belongs to another gym’s account. Ask them to leave it first, or use a different email.' };
-    }
-  } else {
-    pwd = tempPassword();
-    const { data: created, error: authErr } = await admin.auth.admin.createUser({
-      email, password: pwd, email_confirm: true, user_metadata: { full_name: fullName, gym_id: gymId },
-    });
-    if (authErr || !created?.user) return { ok: false, error: authErr?.message ?? 'Could not create the staff account.' };
-    uid = created.user.id;
-    // Profile (role + gym) — only for the brand-new account we just minted.
-    // full_name is GENERATED in the DB — write split parts.
-    const { error: pErr } = await admin.from('profiles').upsert({ id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
-    if (pErr) return { ok: false, error: pErr.message };
+  if (found.account) {
+    return inviteExistingAccount({ accountId: found.account.id, actorId, gymId, gymName, fullName, email, role });
   }
-  if (!uid) return { ok: false, error: 'Could not resolve the staff account.' };
 
-  // Staff link — idempotent (reactivate/repoint if it already exists).
-  const { data: link } = await admin.from('gym_staff_links').select('id').eq('user_id', uid).eq('gym_id', gymId).maybeSingle();
-  if (link) {
-    await admin.from('gym_staff_links').update({ role: role as never, is_active: true }).eq('id', (link as { id: string }).id);
-  } else {
-    const { error: lErr } = await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
-    if (lErr) return { ok: false, error: lErr.message };
-  }
+  const pwd = tempPassword();
+  const { data: created, error: authErr } = await admin.auth.admin.createUser({
+    email, password: pwd, email_confirm: true, user_metadata: { full_name: fullName, gym_id: gymId },
+  });
+  if (authErr || !created?.user) return { ok: false, error: authErr?.message ?? 'Could not create the staff account.' };
+  const uid = created.user.id;
+  // Profile (role + gym) — only for the brand-new account we just minted.
+  // full_name is GENERATED in the DB — write split parts.
+  const { error: pErr } = await admin.from('profiles').upsert({ id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
+  if (pErr) return { ok: false, error: pErr.message };
+  const { error: lErr } = await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
+  if (lErr) return { ok: false, error: lErr.message };
 
   logAudit({ action: 'staff_added', table: 'gym_staff_links', actorId, gymId, recordId: uid, values: { email, role } });
 
-  // Only a brand-new account has credentials to hand over; someone who already
-  // had a GymFlow login just gained a link, not a password.
-  if (pwd) {
-    await mailStaff({ email, fullName }, staffInvite({
-      staffName: fullName,
-      gymName,
-      role,
-      email,
-      tempPassword: pwd,
-      signInUrl: platformAppUrl('/login'),
-    }), 'staff_invite');
-  }
+  await mailStaff({ email, fullName }, staffInvite({
+    staffName: fullName,
+    gymName,
+    role,
+    email,
+    tempPassword: pwd,
+    signInUrl: platformAppUrl('/login'),
+  }), 'staff_invite');
 
   revalidatePath('/admin/instructors');
   return {
     ok: true,
     error: null,
-    message: pwd ? `${fullName} added to ${gymName}. Share their sign-in details below.` : `${fullName} was linked to ${gymName}.`,
+    message: `${fullName} added to ${gymName}. Share their sign-in details below.`,
     tempPassword: pwd,
-    email: pwd ? email : undefined,
+    email,
   };
+}
+
+// The existing-account half of inviteStaff. Every write here goes through the
+// caller's own session, so staff_invites RLS (owner/manager of THIS gym, with
+// a verified session) is what authorises it, not this function.
+async function inviteExistingAccount(o: {
+  accountId: string; actorId: string; gymId: string; gymName: string; fullName: string; email: string; role: string;
+}): Promise<StaffState> {
+  const supabase = await createClient();
+
+  const { data: links, error: linkErr } = await supabase
+    .from('gym_staff_links').select('role, is_active').eq('gym_id', o.gymId).eq('user_id', o.accountId);
+  if (linkErr) return { ok: false, error: 'Could not check your team. Try again.' };
+  if ((links ?? []).some((l) => l.is_active !== false)) {
+    return { ok: false, error: 'That person is already on your team. Change their role from the Staff page.' };
+  }
+
+  // One open invite per address: a second "Add staff" replaces the first, so
+  // the newest link is the only one that works.
+  const now = new Date().toISOString();
+  const { error: revokeErr } = await supabase.from('staff_invites' as never)
+    .update({ revoked_at: now, revoked_by: o.actorId } as never)
+    .eq('gym_id', o.gymId).eq('email', o.email).is('accepted_at', null).is('revoked_at', null);
+  if (revokeErr) return { ok: false, error: 'Could not create the invite. Try again.' };
+
+  const token = newInviteToken();
+  const { error: insErr } = await supabase.from('staff_invites' as never).insert({
+    gym_id: o.gymId,
+    email: o.email,
+    full_name: o.fullName,
+    role: o.role,
+    invited_by: o.actorId,
+    token_hash: hashInviteToken(token),
+    expires_at: inviteExpiry(),
+  } as never);
+  if (insErr) return { ok: false, error: 'Could not create the invite. Try again.' };
+
+  logAudit({ action: 'staff_invited', table: 'staff_invites', actorId: o.actorId, gymId: o.gymId, recordId: o.accountId, values: { email: o.email, role: o.role } });
+
+  const inviteUrl = platformAppUrl(staffInvitePath(token));
+  let mailed = false;
+  try {
+    const res = await sendPlatformEmail({
+      to: o.email,
+      ...staffInvitePending({
+        staffName: o.fullName,
+        gymName: o.gymName,
+        role: o.role,
+        email: o.email,
+        acceptUrl: inviteUrl,
+        expiresInDays: STAFF_INVITE_TTL_DAYS,
+      }),
+      template: 'staff_invite_pending',
+    });
+    mailed = res.ok;
+  } catch { /* the link is on screen */ }
+
+  revalidatePath('/admin/instructors');
+  return {
+    ok: true,
+    error: null,
+    message: mailed
+      ? `${o.email} already has a GymFlow account, so we emailed them an invite. They join ${o.gymName} once they accept it.`
+      : `${o.email} already has a GymFlow account. Send them the invite link below — they join ${o.gymName} once they accept it.`,
+    inviteUrl,
+    email: o.email,
+  };
+}
+
+// Withdraw a pending invite. The update runs under the caller's session, so
+// RLS limits it to open invites of a gym where they are owner/manager.
+export async function revokeStaffInvite(_prev: StaffState, formData: FormData): Promise<StaffState> {
+  const inviteId = String(formData.get('invite_id') ?? '');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inviteId)) {
+    return { ok: false, error: 'Missing invite.' };
+  }
+  let actorId: string, gymId: string;
+  try {
+    const { user, gym } = await requireStaff(MANAGER_ROLES);
+    actorId = user.id; gymId = gym.id;
+  } catch {
+    return { ok: false, error: 'Only an owner or manager can manage staff.' };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('staff_invites' as never)
+    .update({ revoked_at: new Date().toISOString(), revoked_by: actorId } as never)
+    .eq('id', inviteId).eq('gym_id', gymId).is('accepted_at', null).is('revoked_at', null)
+    .select('id');
+  if (error) return { ok: false, error: 'Could not withdraw the invite. Try again.' };
+  if (!data || (data as unknown[]).length === 0) return { ok: false, error: 'That invite is no longer open.' };
+
+  logAudit({ action: 'staff_invite_revoked', table: 'staff_invites', actorId, gymId, recordId: inviteId });
+  revalidatePath('/admin/instructors');
+  return { ok: true, error: null, message: 'Invite withdrawn.' };
 }
 
 // Activate or deactivate a staff member's access to the caller's gym. Flips

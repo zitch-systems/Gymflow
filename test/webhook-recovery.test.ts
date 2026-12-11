@@ -64,6 +64,14 @@ describe('durable webhook recovery', () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }));
   });
 
+  it('passes the queued delivery identity to non-charge events (id-less refunds key on it)', async () => {
+    const { admin } = harness();
+    const refund = { event: 'refund.processed', data: { transaction_reference: 'ref_verified', amount: '2500', currency: 'NGN' } };
+    await expect(processClaimedPaystackEvent(admin as never, job(refund))).resolves.toEqual({ outcome: 'completed', status: 200 });
+    expect(calls.verify).not.toHaveBeenCalled();
+    expect(calls.dispatch).toHaveBeenCalledWith(refund, { deliveryId: 'a'.repeat(64) });
+  });
+
   it('retries a provider-verified charge when the gym lookup is temporarily unavailable', async () => {
     calls.verify.mockResolvedValue({ ok: true, status: 'success', channel: 'card', memberEventData: { reference: 'ref_verified' } });
     calls.dispatch.mockRejectedValue(new Error('Platform gym mapping lookup failed'));

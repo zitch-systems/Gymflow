@@ -110,14 +110,26 @@ async function emailMember(
 // it. So the add-on is granted only when the amount Paystack actually charged
 // covers plan + add-on at the server's price. An unknown amount gives no
 // opinion; an amount that does not cover it refuses the add-on.
+//
+// When the event belongs to a mandate our server sold (`agreed`: its reserved
+// checkout), the server's price is the one agreed at that checkout, not the
+// plan's price today. A staff repricing between checkout and the mandate's
+// first-cycle events must not strip a trainer the member paid for, nor grant
+// one they didn't.
+type AgreedCheckout = { trainer_addon: boolean; amount_kobo: number; trainer_addon_price_kobo: number };
+
 async function trainerOptInFromMeta(
   admin: Admin,
   gymId: string,
   planId: string | null,
   requested: unknown,
   paidKobo: number | null,
+  agreed: AgreedCheckout | null = null,
 ): Promise<boolean | null> {
   if (requested === undefined) return null;
+  if (agreed && paidKobo !== null && Number.isSafeInteger(paidKobo) && paidKobo === Number(agreed.amount_kobo)) {
+    return agreed.trainer_addon;
+  }
   if (!planId) return null;
   const { data: plan } = await admin.from('membership_plans')
     .select('price, trainer_addon_enabled, trainer_addon_price').eq('id', planId).eq('gym_id', gymId).maybeSingle();
@@ -131,6 +143,29 @@ async function trainerOptInFromMeta(
     return false;
   }
   return true;
+}
+
+// The checkout that sold this mandate, if our server reserved one. A
+// subscription.create carries no charge reference, so it is found through the
+// member's auto-renew intent and must match the event's Paystack plan and
+// amount exactly; anything else gets no snapshot and the catalog policy.
+async function mandateCheckout(
+  admin: Admin,
+  gymId: string,
+  memberId: string,
+  planCode: string | null,
+  amountKobo: number | null,
+): Promise<AgreedCheckout | null> {
+  if (!planCode || amountKobo === null || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) return null;
+  const { data: intent } = await admin.from('member_auto_renewal_intents' as never)
+    .select('reference').eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
+  const reference = (intent as unknown as { reference?: unknown } | null)?.reference;
+  if (typeof reference !== 'string') return null;
+  const { data: checkout } = await admin.from('member_payment_checkouts' as never)
+    .select('*').eq('reference', reference).eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
+  const row = checkout as unknown as (AgreedCheckout & { provider_plan_code: string | null }) | null;
+  if (!row || row.provider_plan_code !== planCode || Number(row.amount_kobo) !== amountKobo) return null;
+  return { trainer_addon: row.trainer_addon, amount_kobo: Number(row.amount_kobo), trainer_addon_price_kobo: Number(row.trainer_addon_price_kobo) };
 }
 
 // The plan name as the MEMBER knows it. Paystack's own plan object is named
@@ -188,9 +223,11 @@ async function onSubscriptionCreate(admin: Admin, data: Json): Promise<Result> {
   if (emailToken) patch.paystack_email_token = emailToken;
   if (custCode) patch.paystack_customer_code = custCode;
   const createdKobo = Number(data.amount ?? (data.plan as Json | undefined)?.amount);
+  const paidKobo = Number.isSafeInteger(createdKobo) ? createdKobo : null;
+  const agreed = await mandateCheckout(admin, sub.gym_id, sub.member_id,
+    str((data.plan as Json | undefined)?.plan_code), paidKobo);
   const trainer = await trainerOptInFromMeta(
-    admin, sub.gym_id, str(meta.plan_id) ?? sub.plan_id, meta.trainer_addon,
-    Number.isSafeInteger(createdKobo) ? createdKobo : null,
+    admin, sub.gym_id, str(meta.plan_id) ?? sub.plan_id, meta.trainer_addon, paidKobo, agreed,
   );
   if (trainer !== null) patch.trainer_addon = trainer;
 

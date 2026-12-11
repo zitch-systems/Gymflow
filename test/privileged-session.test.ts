@@ -270,6 +270,11 @@ describe('privileged predicate coverage', () => {
           and p.prosrc not like '%privileged_session_verified%'
           and p.prosrc !~ 'private\\.(has_gym_role|is_gym_staff|is_platform_admin)'
           and p.proname <> 'handle_new_user'
+          -- Writes only the caller's OWN staff link, from an invite addressed
+          -- to their confirmed sign-in email. The invitee is not staff yet, so
+          -- there is no privileged session to demand; using the link later
+          -- still needs one (has_gym_role).
+          and p.proname <> 'accept_staff_invite'
         order by 1,2`);
       return rows;
     });

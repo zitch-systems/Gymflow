@@ -33,3 +33,27 @@ export function whatsappSignupCode(a: {
     ],
   };
 }
+
+// Sent INSTEAD of the code when someone starts a WhatsApp sign-up with an
+// address that already has an account. The WhatsApp screen must not say so:
+// it shows exactly what a new sign-up sees ("we sent you a code"), or the
+// sign-up form becomes a way to test which addresses are registered. Only the
+// mailbox owner learns the truth, here, and there is no code in this mail — the
+// existing account is never touched.
+export function whatsappSignupExistingAccount(a: {
+  gymName: string;
+  fullName?: string | null;
+  email: string;
+}): EmailContent {
+  const first = (a.fullName ?? '').trim().split(/\s+/)[0] || a.email.split('@')[0] || 'there';
+  return {
+    subject: `You already have a GymFlow account`,
+    preheader: 'Someone started a new sign-up on WhatsApp with this address. Sign in instead.',
+    blocks: [
+      h1(t`You already have an account`),
+      p(t`Hi ${first}, someone started creating a ${a.gymName} account on WhatsApp with this email address. This address already has a GymFlow account, so no new account was created and there is no code to enter.`),
+      p(t`If that was you, close the WhatsApp form, send “hi” again and choose Sign in, using the password you already have. Forgot it? Use “Forgot password” in the GymFlow app or on the web.`),
+      callout('warning', t`If you didn't start this, you can ignore this email. Your account and password have not changed.`),
+    ],
+  };
+}
