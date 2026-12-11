@@ -3,6 +3,7 @@ import { updateSession } from '@/lib/supabase/middleware';
 import { gymSlugFromHost, ROOT_DOMAIN } from '@/lib/tenant';
 import { hasCustomSegment, internalPathFor, isDirectRouteHit, superadminSegment } from '@/lib/superadmin-path';
 import { needsSession } from '@/lib/session-paths';
+import { contentSecurityPolicy, createNonce, NONCE_HEADER, sentryReportUri } from '@/lib/csp';
 
 // Rewriting here renders the app's own not-found page with a 404, so a probe of
 // the retired /superadmin URL is byte-for-byte what any made-up path returns.
@@ -11,7 +12,29 @@ import { needsSession } from '@/lib/session-paths';
 // there. The path must not exist as a route.
 const NOT_FOUND_PATH = '/gf-not-found';
 
+// Every page gets an enforced, nonce-based CSP (lib/csp.ts). Next.js finds the
+// nonce in the REQUEST's CSP header while rendering and stamps it on its own
+// scripts; app/layout.tsx reads x-nonce for the one inline script it writes.
+// Both are overwritten here, so a client can't supply its own. Every response
+// below must forward the request headers ({ request }) or the render never
+// sees them.
 export async function proxy(request: NextRequest) {
+  const nonce = createNonce();
+  const csp = contentSecurityPolicy({
+    nonce,
+    dev: process.env.NODE_ENV === 'development',
+    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    reportUri: sentryReportUri(process.env.SENTRY_DSN),
+  });
+  request.headers.set(NONCE_HEADER, nonce);
+  request.headers.set('content-security-policy', csp);
+
+  const response = await route(request);
+  response.headers.set('Content-Security-Policy', csp);
+  return response;
+}
+
+async function route(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
   const host = request.headers.get('host');
   const slug = gymSlugFromHost(host);
@@ -21,7 +44,7 @@ export async function proxy(request: NextRequest) {
   if (slug && pathname === '/') {
     const url = request.nextUrl.clone();
     url.pathname = `/g/${slug}`;
-    return NextResponse.rewrite(url);
+    return NextResponse.rewrite(url, { request });
   }
 
   // Consolidate the duplicate landing URL: the same page is reachable at the
@@ -39,7 +62,7 @@ export async function proxy(request: NextRequest) {
       }
     }
     // Public landing on a non-apex host (preview/local): no session to refresh.
-    return NextResponse.next();
+    return NextResponse.next({ request });
   }
 
   // ── The platform console's secret door ───────────────────────────────────
@@ -62,11 +85,11 @@ export async function proxy(request: NextRequest) {
       const url = request.nextUrl.clone();
       url.pathname = NOT_FOUND_PATH;
       url.search = '';
-      return NextResponse.rewrite(url);
+      return NextResponse.rewrite(url, { request });
     }
   }
 
-  if (!needsSession(pathname)) return NextResponse.next();
+  if (!needsSession(pathname)) return NextResponse.next({ request });
 
   return updateSession(request);
 }
