@@ -17,7 +17,7 @@ the work that is deliberately still open.
 |---|---|---|---|
 | Marketing | 8 | top-level in `app/` (`/`, `/features`, `/pricing`, …) | public |
 | Auth | 5 | `/login` `/signup` `/forgot-password` `/reset-password` `/verify` | public |
-| Gym landing | `/g/[slug]`, `/join/[slug]`, `/launch` | subdomain rewrite in `middleware.ts` | public |
+| Gym landing | `/g/[slug]`, `/join/[slug]`, `/launch` | subdomain rewrite in `proxy.ts` | public |
 | Member PWA | 12 | `app/(member)` · `.ds-member` | `requireMember` |
 | Admin | 25 | `app/(admin)` · `.ds-admin` | `requireStaff` / `ADMIN_ROLES` |
 | Instructor | 8 | `app/(coach)` · `.ds-admin` | `requireInstructor` |

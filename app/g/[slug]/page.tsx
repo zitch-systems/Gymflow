@@ -30,7 +30,7 @@ import './gym-landing.css';
 // Route note: the doc specifies `app/[slug]/(public)/page.tsx`. A dynamic segment
 // at the app root would match `/login`, `/pricing`, `/about`, `/signup`… and
 // shadow every marketing and auth route, so this repo resolves the subdomain
-// root to `/g/<slug>` in middleware.ts instead. Same URL for the visitor
+// root to `/g/<slug>` in proxy.ts instead. Same URL for the visitor
 // (`powerhouse.gymflow.ng/`), no route collisions.
 //
 // Live occupancy has to be fresh, and it's above the fold, so the page as a

@@ -11,7 +11,7 @@ import { needsSession } from '@/lib/session-paths';
 // there. The path must not exist as a route.
 const NOT_FOUND_PATH = '/gf-not-found';
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const host = request.headers.get('host');
   const slug = gymSlugFromHost(host);
@@ -76,7 +76,7 @@ export async function middleware(request: NextRequest) {
 // Broader than it needs to be for its own sake: the console's public segment is
 // configured at runtime, and a static matcher cannot name it. needsSession()
 // (lib/session-paths.ts) keeps the behaviour that mattered — marketing pages and
-// API routes still pay no auth round-trip, they just now pass through an edge
+// API routes still pay no auth round-trip, they just now pass through a proxy
 // invocation first.
 export const config = {
   matcher: [

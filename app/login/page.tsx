@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic';
 // gym's own sign-in — logo, colour, and a Join link — not the platform login.
 //
 // Offline gyms resolve to null, which falls back to the plain platform login.
-// middleware.ts only rewrites `/`, so every other path on a subdomain keeps
+// proxy.ts only rewrites `/`, so every other path on a subdomain keeps
 // serving after a suspension; without the filter this page stayed a fully
 // branded shopfront for a gym the platform had taken down, complete with a live
 // "Join <gym>" link. Existing members can still sign in here — the wall they

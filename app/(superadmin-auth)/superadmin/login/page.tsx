@@ -19,7 +19,7 @@ export const maxDuration = 60;
 // it exists to get you through would redirect to itself forever. Same URL
 // space, different (ungated) subtree.
 //
-// Reachable only where the console is: the middleware rewrites
+// Reachable only where the console is: the proxy rewrites
 // /<SUPERADMIN_PATH>/login here, and 404s /superadmin/login directly whenever a
 // custom segment is configured. So this page is exactly as discoverable as the
 // console — no more.

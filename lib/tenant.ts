@@ -1,4 +1,4 @@
-// Tenant (gym subdomain) resolution shared by the edge middleware and server
+// Tenant (gym subdomain) resolution shared by the proxy (proxy.ts) and server
 // components. Gym tenants live at <slug>.<root>; the apex and reserved labels
 // are the platform (marketing + owner onboarding), not a gym.
 
