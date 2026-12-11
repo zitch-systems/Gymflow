@@ -208,6 +208,15 @@ describe('2026-12 audit policy fixes', () => {
       }
     });
 
+    it('anon holds no UPDATE on notifications (live drift fixed in 20261211160000)', async () => {
+      const lines = await asSuperuser(fingerprint);
+      expect(lines).toContain('TABLEGRANT public.notifications anon=SELECT,INSERT,DELETE');
+      await asSuperuser(async (c) => {
+        const { rows } = await c.query(`select has_table_privilege('anon', 'public.notifications', 'UPDATE') as can`);
+        expect(rows[0].can).toBe(false);
+      });
+    });
+
     it('changes when a grant is restored or a view loses security_invoker', async () => {
       await asSuperuser(async (c) => {
         await c.query('begin');
