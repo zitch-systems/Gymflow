@@ -14,7 +14,9 @@ export async function setActiveGym(formData: FormData) {
   const gymId = String(formData.get('gymId') ?? '');
   const raw = String(formData.get('redirectTo') ?? '/launch');
   // Only allow internal redirects (no protocol-relative or absolute URLs).
-  const redirectTo = raw.startsWith('/') && !raw.startsWith('//') ? raw : '/launch';
+  // Browsers read a backslash as a slash, so "/\\evil.com" is "//evil.com";
+  // control characters are refused for the same reason.
+  const redirectTo = /^\/(?![\/\\])[^\\\x00-\x1f]*$/.test(raw) ? raw : '/launch';
 
   const user = await getUser();
   if (!user || !gymId) redirect('/login');

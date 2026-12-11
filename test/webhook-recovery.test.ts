@@ -19,7 +19,7 @@ vi.mock('@/lib/webhook-payload', () => ({
   encryptWebhookPayload: (event: unknown) => JSON.stringify(event),
 }));
 
-import { processClaimedPaystackEvent, type WebhookJob } from '@/lib/webhook-recovery';
+import { processClaimedPaystackEvent, withSignedRouting, type WebhookJob } from '@/lib/webhook-recovery';
 
 function harness() {
   const select = vi.fn().mockResolvedValue({ data: [{ body_hash: 'a'.repeat(64) }], error: null });
@@ -88,5 +88,36 @@ describe('durable webhook recovery', () => {
       'paystack recovery requires operator repair',
       expect.objectContaining({ reference: 'ref_verified', attempts: 1 }),
     );
+  });
+
+  it('keeps the signed webhook\'s subscription/customer codes when verify omits them', async () => {
+    calls.verify.mockResolvedValue({
+      ok: true, status: 'success', channel: 'card', memberEventData: {
+        reference: 'ref_verified', amount: 90_000, metadata: {},
+        customer: { customer_code: undefined }, subscription: { subscription_code: undefined },
+      },
+    });
+    const { admin } = harness();
+    await processClaimedPaystackEvent(admin as never, job({
+      event: 'charge.success',
+      data: {
+        reference: 'ref_verified', amount: 1,
+        customer: { customer_code: 'CUS_signed' }, subscription_code: 'SUB_signed', plan: { plan_code: 'PLN_x' },
+      },
+    }));
+    const dispatched = calls.dispatch.mock.calls[0][0].data;
+    expect(dispatched.amount).toBe(90_000); // money facts still come from verify
+    expect(dispatched.customer).toEqual({ customer_code: 'CUS_signed' });
+    expect(dispatched.subscription_code).toBe('SUB_signed');
+    expect(dispatched.subscription).toEqual({ subscription_code: 'SUB_signed' });
+    expect(dispatched.plan).toEqual({ plan_code: 'PLN_x' });
+  });
+
+  it('never lets the signed body override a code verify returned, or borrow from another reference', () => {
+    const verified = { reference: 'r1', customer: { customer_code: 'CUS_v' }, subscription_code: 'SUB_v' };
+    expect(withSignedRouting(verified, { reference: 'r1', customer: { customer_code: 'CUS_s' }, subscription_code: 'SUB_s' }))
+      .toMatchObject({ customer: { customer_code: 'CUS_v' }, subscription_code: 'SUB_v' });
+    expect(withSignedRouting({ reference: 'r1' }, { reference: 'r2', subscription_code: 'SUB_other' }))
+      .toEqual({ reference: 'r1' });
   });
 });

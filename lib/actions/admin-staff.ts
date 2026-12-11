@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
 import { logAudit } from '@/lib/audit';
 import { supportAddress, type EmailContent } from '@/lib/email';
@@ -80,7 +81,13 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
   // password the owner can share.
   let uid: string | null = null;
   let pwd: string | undefined;
-  const { data: existing } = await admin.from('profiles').select('id, gym_id').eq('email', email).maybeSingle();
+  // Resolve the account by its SIGN-IN identity (auth.users), never by
+  // profiles.email: that column is a display copy, and matching on it let
+  // anyone who planted a future hire's address on their own profile be linked
+  // into this gym in their place.
+  const found = await findAccountByEmail(admin, email);
+  if (!found.ok) return { ok: false, error: 'Could not check for an existing account. Try again.' };
+  const existing = found.account;
   if (existing) {
     uid = (existing as { id: string }).id;
     // SECURITY: never rewrite an existing account's profile (role/gym_id) from

@@ -1,5 +1,15 @@
 import type { NextConfig } from 'next';
 
+function supabaseImageHost(): string {
+  try {
+    const host = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').hostname;
+    if (host) return host;
+  } catch { /* unset or malformed — fall through */ }
+  // No project configured at build time (local tooling): keep images working
+  // rather than failing the build. Production always sets the URL.
+  return '*.supabase.co';
+}
+
 const config: NextConfig = {
   reactStrictMode: true,
   // Statically-typed routes: every <Link href> / router target is checked
@@ -20,7 +30,10 @@ const config: NextConfig = {
   // Supabase storage (gym logos / hero / equipment photos).
   images: {
     formats: ['image/avif', 'image/webp'],
-    remotePatterns: [{ protocol: 'https', hostname: '*.supabase.co' }],
+    // Only this deployment's own Supabase project. `*.supabase.co` let the
+    // optimizer fetch (and serve from our origin, on our bill) images from
+    // any Supabase project in existence.
+    remotePatterns: [{ protocol: 'https', hostname: supabaseImageHost() }],
   },
 
   // Baseline security headers applied to every response. The strict

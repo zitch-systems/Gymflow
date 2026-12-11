@@ -51,4 +51,25 @@ describe('platform payment return', () => {
     expect(html).toContain('different gym');
     expect(handlePlatformEvent).not.toHaveBeenCalled();
   });
+
+  it('passes the provider customer/subscription codes through, so a callback-first settle still maps the gym', async () => {
+    vi.mocked(verifyTransaction).mockResolvedValue({
+      ok: true, status: 'success', reference: 'paid-ref', amountKobo: 1500000,
+      metadata: { gym_id: 'gym-a' }, currency: 'NGN', channel: 'card', split: readSplit({}),
+      memberEventData: {
+        reference: 'paid-ref', paid_at: '2026-12-01T10:00:00.000Z',
+        customer: { customer_code: 'CUS_owner' }, subscription_code: 'SUB_new',
+      },
+    });
+    vi.mocked(handlePlatformEvent).mockResolvedValue({ ok: true, handled: true });
+    await BillingCallback({ searchParams: Promise.resolve({ reference: 'paid-ref' }) });
+    expect(handlePlatformEvent).toHaveBeenCalledWith({
+      event: 'charge.success',
+      data: expect.objectContaining({
+        reference: 'paid-ref', amount: 1500000, metadata: { gym_id: 'gym-a' },
+        paid_at: '2026-12-01T10:00:00.000Z',
+        customer: { customer_code: 'CUS_owner' }, subscription_code: 'SUB_new',
+      }),
+    });
+  });
 });

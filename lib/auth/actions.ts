@@ -334,9 +334,14 @@ export async function signOut() {
 
 // Step-up re-authentication: confirms the signed-in user still knows their
 // password before a sensitive, hard-to-reverse action proceeds (e.g.
-// redirecting payouts to a different bank account). Re-submitting sign-in
-// with the same email just refreshes the existing session on success; on a
-// wrong password it errors without touching the current session.
+// redirecting payouts to a different bank account).
+//
+// The check runs on a cookie-less client. signInWithPassword on the cookie
+// client mints a NEW GoTrue session and writes it over the current one: that
+// new session carries no second-factor proof, so the privileged write the
+// step-up was protecting then failed RLS, and the verified session it
+// replaced was left alive but orphaned. The throwaway session is revoked
+// locally (only itself), never globally.
 export async function verifyPassword(password: string): Promise<AuthState> {
   if (!password) return { error: 'Enter your password to confirm.' };
   const supabase = await createClient();
@@ -350,8 +355,10 @@ export async function verifyPassword(password: string): Promise<AuthState> {
     rateLimit(`reauth:ip:${ip}`, 30, 600),
   ]);
   if (!userOk || !ipOk) return { error: 'Too many attempts. Please wait a few minutes and try again.' };
-  const { error } = await supabase.auth.signInWithPassword({ email: user.email, password });
+  const headless = createApiAuthClient();
+  const { error } = await headless.auth.signInWithPassword({ email: user.email, password });
   if (error) return { error: 'Wrong password.' };
+  await headless.auth.signOut({ scope: 'local' });
   return { error: null };
 }
 

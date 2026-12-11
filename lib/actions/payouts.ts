@@ -258,12 +258,26 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
       reference,
       reason: `GymFlow payout — ${gym.name ?? 'gym'}`,
     });
+    if (!tr.ok && tr.ambiguous) {
+      // Paystack may already have queued this transfer. Returning the row to
+      // the queue would let a retry send a SECOND transfer under a new
+      // reference (Paystack only dedupes on reference), so keep it in flight.
+      // transfer.success / transfer.failed find it by this reference and
+      // settle or reopen it.
+      await admin.from('instructor_payouts')
+        .update({ notes: `Transfer outcome unknown (${reference}) — awaiting Paystack confirmation. Check the Paystack dashboard before paying again.`.slice(0, 300) })
+        .eq('id', payout.id);
+      return { ok: false, error: `We couldn’t confirm the transfer with Paystack. It may still go through, so this payout stays in progress — check reference ${reference} in your Paystack dashboard before trying again.` };
+    }
     if (!tr.ok) { await unclaim(`Transfer failed to start: ${tr.error}`); return { ok: false, error: tr.error }; }
 
     // 4 ── record the outcome. Instant success closes the loop here; anything
     // else waits for the transfer.success webhook.
     const paidNow = tr.status === 'success';
-    const { error: recErr } = await supabase.from('instructor_payouts')
+    // Service role: provider codes are not writable through an end-user
+    // session (guard_instructor_payout_write), so a staff JWT can't point a
+    // payout at a different recipient.
+    const { error: recErr } = await admin.from('instructor_payouts')
       .update({
         paystack_recipient_code: recipient,
         paystack_transfer_code: tr.transferCode,

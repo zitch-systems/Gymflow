@@ -30,6 +30,13 @@ export function buildRestRouter(config: Config): Router {
     const path = `/${tool.name.replace(/_/g, '-')}`;
 
     const handle = async (req: Request, res: Response): Promise<void> => {
+      if (tool.write && res.locals.canWrite !== true) {
+        res.status(403).json({
+          error: 'insufficient_scope',
+          message: `${tool.name} needs the mcp:write scope or the connector API key.`,
+        });
+        return;
+      }
       const raw = tool.write ? ((req.body ?? {}) as Record<string, unknown>) : coerceQuery(req.query);
       const meta = {
         tool: tool.name,

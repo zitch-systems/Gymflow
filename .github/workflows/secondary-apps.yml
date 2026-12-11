@@ -13,6 +13,9 @@ on:
       - 'gymflow-meta-connector/**'
       - '.github/workflows/secondary-apps.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: secondary-apps-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

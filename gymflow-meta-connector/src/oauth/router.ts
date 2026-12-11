@@ -40,6 +40,24 @@ import {
 } from './tokens.js';
 
 export const OAUTH_SCOPE = 'mcp:read';
+export const OAUTH_WRITE_SCOPE = 'mcp:write';
+
+/** Scopes a token carries. `mcp:write` is the only thing that unlocks write tools. */
+export function hasWriteScope(scope: string | undefined): boolean {
+  return (scope ?? '').split(/\s+/).includes(OAUTH_WRITE_SCOPE);
+}
+
+/**
+ * Normalise a requested scope. Unknown scopes are refused rather than copied
+ * into the token, and `mcp:write` can only be granted on a write-enabled
+ * instance. Read is always included.
+ */
+export function normalizeScope(requested: string | undefined, config: Config): string | null {
+  const parts = new Set((requested ?? OAUTH_SCOPE).split(/\s+/).filter(Boolean));
+  for (const p of parts) if (p !== OAUTH_SCOPE && p !== OAUTH_WRITE_SCOPE) return null;
+  if (parts.has(OAUTH_WRITE_SCOPE) && config.readOnly) return null;
+  return parts.has(OAUTH_WRITE_SCOPE) ? `${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}` : OAUTH_SCOPE;
+}
 
 export function baseUrl(req: Request, config: Config): string {
   if (config.publicBaseUrl) return config.publicBaseUrl.replace(/\/+$/, '');
@@ -116,7 +134,7 @@ export function buildOAuthRouter(config: Config): Router {
       authorization_endpoint: `${base}/oauth/authorize`,
       token_endpoint: `${base}/oauth/token`,
       registration_endpoint: `${base}/oauth/register`,
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: config.readOnly ? [OAUTH_SCOPE] : [OAUTH_SCOPE, OAUTH_WRITE_SCOPE],
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -135,7 +153,7 @@ export function buildOAuthRouter(config: Config): Router {
     return {
       resource: resourceUri(req, config),
       authorization_servers: [base],
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: config.readOnly ? [OAUTH_SCOPE] : [OAUTH_SCOPE, OAUTH_WRITE_SCOPE],
       bearer_methods_supported: ['header'],
       resource_documentation: 'https://github.com/zitch-systems/gymflow/tree/main/gymflow-meta-connector',
     };
@@ -265,7 +283,11 @@ export function buildOAuthRouter(config: Config): Router {
       return;
     }
 
-    const scope = param(req, 'scope') ?? OAUTH_SCOPE;
+    const scope = normalizeScope(param(req, 'scope'), config);
+    if (!scope) {
+      redirectError(res, redirectUri, 'invalid_scope', 'Requested scope is not available on this connector.', state);
+      return;
+    }
     const pending: PendingRequest = {
       typ: 'authz',
       cid: param(req, 'client_id')!,
