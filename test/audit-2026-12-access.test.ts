@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { asSuperuser, withSession } from './db';
 import { IDS, seed } from './seed';
-import { GYM_COLUMNS } from '@/lib/gym-columns';
+import { GYM_BILLING_COLUMNS, GYM_COLUMNS } from '@/lib/gym-columns';
 
 // Regression tests for the two access findings left open by the 2026-12-11
 // audit:
@@ -216,7 +216,10 @@ describe('2026-12 audit: link consent and gym private columns', () => {
         (await c.query(`select ${GYM_COLUMNS} from public.gyms`)).rows);
       expect(rows.map((r) => r.id)).toEqual([IDS.gymA]);
       for (const col of PRIVATE_COLUMNS) expect(rows[0]).not.toHaveProperty(col);
-      expect(rows[0]).toHaveProperty('subscription_status');
+      // Billing lifecycle columns moved behind gym_billing_status (20261211170300);
+      // the feature tier stays readable.
+      expect(rows[0]).not.toHaveProperty('subscription_status');
+      expect(rows[0]).toHaveProperty('subscription_plan');
     });
 
     it('a member gets nothing from gym_private_settings', async () => {
@@ -281,7 +284,7 @@ describe('2026-12 audit: link consent and gym private columns', () => {
       const all = await asSuperuser(async (c) => (await c.query<{ column_name: string }>(
         `select column_name from information_schema.columns where table_schema = 'public' and table_name = 'gyms'`,
       )).rows.map((r) => r.column_name).sort());
-      expect([...granted, ...PRIVATE_COLUMNS].sort()).toEqual(all);
+      expect([...granted, ...PRIVATE_COLUMNS, ...GYM_BILLING_COLUMNS].sort()).toEqual(all);
     });
   });
 });

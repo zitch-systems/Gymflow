@@ -1,5 +1,5 @@
 import { Check, Lock } from 'lucide-react';
-import { requireStaff } from '@/lib/auth/dal';
+import { getGymBillingStatus, requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { fmtNaira } from '@/lib/format';
 import {
@@ -59,13 +59,16 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const { gym, role } = await requireStaff(FINANCE_ROLES);
   const supabase = await createClient();
-  const state = gymBillingState(gym);
+  // Lifecycle columns come from gym_billing_status, not the session gym row.
+  const billing = await getGymBillingStatus(gym.id);
+  if (!billing) throw new Error('Could not load the gym’s billing status. Please retry.');
+  const state = gymBillingState(billing);
   const isOwner = OWNER_ROLES.has(role);
   const currentTier: PlanTier | null = isPlanTier(gym.subscription_plan ?? '') ? (gym.subscription_plan as PlanTier) : null;
   // NULL for a gym that subscribed before cycles existed (still billing monthly
   // at Paystack). Left null rather than defaulted so the card shows "—" instead
   // of quoting a quarterly price the gym isn't actually paying.
-  const currentCycle: BillingCycle | null = isBillingCycle(gym.subscription_billing_cycle ?? '') ? (gym.subscription_billing_cycle as BillingCycle) : null;
+  const currentCycle: BillingCycle | null = isBillingCycle(billing.subscription_billing_cycle ?? '') ? (billing.subscription_billing_cycle as BillingCycle) : null;
   const plan = currentTier ? PLATFORM_PLANS[currentTier] : null;
   const price = currentTier && currentCycle ? planPrice(currentTier, currentCycle) : null;
 
@@ -78,7 +81,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
 
   const badge = STATUS_LABEL[state] ?? STATUS_LABEL.trial;
   const renewLabel = state === 'trial' ? 'Trial ends' : state === 'cancelling' ? 'Access until' : state === 'active' ? 'Renews' : 'Period ends';
-  const renewDate = state === 'trial' ? gym.trial_ends_at : gym.subscription_current_period_end ?? gym.trial_ends_at;
+  const renewDate = state === 'trial' ? billing.trial_ends_at : billing.subscription_current_period_end ?? billing.trial_ends_at;
 
   return (
     <>

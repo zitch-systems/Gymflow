@@ -1,6 +1,7 @@
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
+import { createNonce, standalonePagePolicy } from '@/lib/csp';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -30,14 +31,20 @@ function escapeHtml(s: string): string {
 // A tiny page that hands control back to the app. A 302 straight to a custom
 // scheme is dropped by some Android browsers, so the redirect is scripted, with
 // a visible button behind it for the cases where even that is blocked.
+//
+// /api/* is outside proxy.ts, so the site-wide CSP never reaches this page; it
+// carries its own, as strict as the page allows: nothing loads, and the one
+// <style> and one <script> run only by this response's nonce. The message is
+// escaped anyway — the policy is the second line, not the first.
 function handOff(status: 'success' | 'failed', reference: string, message: string): Response {
   const deepLink = `${APP_SCHEME}://pay/callback?status=${status}&reference=${encodeURIComponent(reference)}`;
   const ok = status === 'success';
+  const nonce = createNonce();
   const html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${ok ? 'Payment successful' : 'Payment not completed'}</title>
-<style>
+<style nonce="${nonce}">
   :root { color-scheme: dark; }
   body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
          background:#0a0a12; color:#f3f3fa; font:400 16px/1.6 system-ui, -apple-system, sans-serif; padding:24px; }
@@ -56,12 +63,16 @@ function handOff(status: 'success' | 'failed', reference: string, message: strin
   <p>${escapeHtml(message)}</p>
   <a class="btn" href="${escapeHtml(deepLink)}">Return to the app</a>
 </div>
-<script>location.replace(${JSON.stringify(deepLink)});</script>
+<script nonce="${nonce}">location.replace(${JSON.stringify(deepLink)});</script>
 </body></html>`;
 
   return new Response(html, {
     status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': standalonePagePolicy(nonce),
+    },
   });
 }
 

@@ -3,7 +3,7 @@ import { updateSession } from '@/lib/supabase/middleware';
 import { gymSlugFromHost, ROOT_DOMAIN } from '@/lib/tenant';
 import { hasCustomSegment, internalPathFor, isDirectRouteHit, superadminSegment } from '@/lib/superadmin-path';
 import { needsSession } from '@/lib/session-paths';
-import { contentSecurityPolicy, createNonce, NONCE_HEADER, sentryReportUri } from '@/lib/csp';
+import { contentSecurityPolicy, createNonce, isGymLandingPage, NONCE_HEADER, sentryReportUri } from '@/lib/csp';
 
 // Rewriting here renders the app's own not-found page with a 404, so a probe of
 // the retired /superadmin URL is byte-for-byte what any made-up path returns.
@@ -25,6 +25,8 @@ export async function proxy(request: NextRequest) {
     dev: process.env.NODE_ENV === 'development',
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
     reportUri: sentryReportUri(process.env.SENTRY_DSN),
+    // Only the gym landing page may host live-chat widgets that inject <style>.
+    inlineStyleElements: isGymLandingPage(request.nextUrl.pathname, request.headers.get('host')),
   });
   request.headers.set(NONCE_HEADER, nonce);
   request.headers.set('content-security-policy', csp);

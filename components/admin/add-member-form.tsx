@@ -20,7 +20,7 @@ export function AddMemberForm() {
         <label>Phone *<input name="phone" type="tel" inputMode="tel" className="gf-input" placeholder="0801 234 5678" required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
 
       </div>
-      <p className="addmember-note">Creates a managed member record. Record their payment on the next screen to start membership. They can be invited to the app later.</p>
+      <p className="addmember-note">Creates the member’s record. Record their payment on the next screen to start membership. If you add their email, they can use the app later by choosing “Forgot password?” with that address. An email that already has a GymFlow account can’t be added here — share your join link instead.</p>
       {state.error && <p id={errorId} role="alert" className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
       <div className="addmember-actions">
         <button className="gf-btn gf-btn-primary" disabled={pending}><UserPlus strokeWidth={1.9} size={16} /> {pending ? 'Adding…' : 'Add member'}</button>

@@ -4,6 +4,8 @@ import { Pagination } from '@/components/pagination';
 import { sanitizeSearchTerm, ilikeOrFilter } from '@/lib/admin-search';
 import { ChevronRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { readGymPrivateSettings } from '@/lib/gym-columns';
 import { fmtNaira } from '@/lib/format';
 import { CommissionEditor } from '@/components/superadmin/commission-editor';
@@ -21,13 +23,19 @@ const STATUS: Record<string, [string, string]> = {
   cancelled: ['gf-badge-neutral', 'Cancelled'],
 };
 
-// Real platform gym table — every gym (platform_admin RLS allows full read),
+// Real platform gym table — every gym (listing on the service role, see below),
 // with member counts. Server component; reused on overview + /gyms. The /gyms
 // page passes `q`/`status` to filter; the overview omits them (no-op).
 export async function GymTable({ limit = 50, q = '', status = 'all', page }: { limit?: number; q?: string; status?: string; page?: number }) {
+  // subscription_status is not readable by end-user sessions (20261211170300),
+  // and the list filters and sorts on it across every gym, so the listing
+  // itself runs on the service role behind the platform-admin gate. The
+  // private settings and member counts below stay on the admin's own session.
+  await requirePlatformAdmin();
   const supabase = await createClient();
+  const admin = createAdminClient();
   const needle = sanitizeSearchTerm(q);
-  let query = supabase.from('gyms')
+  let query = admin.from('gyms')
     .select('id, name, slug, city, status, subscription_status, subscription_plan', { count: 'exact' });
   // Apply filters before limiting rows, so an older gym is still searchable.
   if (status === 'trial') query = query.or('subscription_status.eq.trial,subscription_status.is.null');

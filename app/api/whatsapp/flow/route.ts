@@ -11,7 +11,17 @@ import {
 } from '@/lib/whatsapp/flow-crypto';
 import { SCREEN } from '@/lib/whatsapp/flow-json';
 import { consumeFlowSession, loadFlowSession, patchFlowSession, type FlowSession } from '@/lib/whatsapp/flow-session';
-import { beginSignup, issueEmailOtp, signinWithPassword, verifyEmailOtp } from '@/lib/whatsapp/auth';
+import {
+  FLOW_RESPONSE_FLOOR_MS,
+  atLeast,
+  beginSignup,
+  issueEmailOtp,
+  readDecoy,
+  resendDecoy,
+  signinWithPassword,
+  verifyDecoy,
+  verifyEmailOtp,
+} from '@/lib/whatsapp/auth';
 import { contactByWaId, linkContact } from '@/lib/whatsapp/contacts';
 import { gymById } from '@/lib/whatsapp/settings';
 import { captureServerEvent } from '@/lib/server-error';
@@ -147,10 +157,12 @@ async function handleSignup(
     return screen(SCREEN.signUp, { gym_code: str(payload.gym_code) ?? '', error: res.error });
   }
 
+  // A registered address carries a decoy instead of a pending user id. Both
+  // stay in the server-side session; the screen below is identical either way.
   const email = (str(payload.email) ?? '').trim().toLowerCase();
   await patchFlowSession(admin, session, {
     gymId: res.gym.id,
-    data: { email, pending_user_id: res.userId, full_name: res.fullName },
+    data: { email, pending_user_id: res.userId, full_name: res.fullName, decoy: res.decoy },
   });
 
   return screen(SCREEN.verifyEmail, { email, error: '', notice: '' });
@@ -166,8 +178,24 @@ async function handleVerify(
     return screen(SCREEN.signUp, { gym_code: '', error: 'Please start again — we lost track of your email.' });
   }
 
+  const decoy = readDecoy(session.data?.decoy);
+  if (decoy) {
+    // Same floor as a real wrong code, which is the only thing a decoy can be.
+    return atLeast(FLOW_RESPONSE_FLOOR_MS.verify, async () => {
+      const { error, next } = verifyDecoy(decoy, str(payload.code) ?? '');
+      await patchFlowSession(admin, session, { data: { decoy: next } });
+      return screen(SCREEN.verifyEmail, { email, error, notice: '' });
+    });
+  }
+
+  // Only a failed check is floored: success does far more work, but a decoy
+  // can never reach it, so its timing reveals nothing about the address.
+  const started = Date.now();
   const res = await verifyEmailOtp({ email, code: str(payload.code) ?? '', waId: session.wa_id });
-  if (!res.ok) return screen(SCREEN.verifyEmail, { email, error: res.error, notice: '' });
+  if (!res.ok) {
+    return atLeast(Math.max(0, FLOW_RESPONSE_FLOOR_MS.verify - (Date.now() - started)), async () =>
+      screen(SCREEN.verifyEmail, { email, error: res.error, notice: '' }));
+  }
 
   await attachContact(admin, session, res.userId, res.gym.id);
   await consumeFlowSession(admin, session.flow_token);
@@ -190,12 +218,21 @@ async function handleResend(admin: ReturnType<typeof createAdminClient>, session
   const gym = await gymById(admin, gymId);
   if (!gym) return screen(SCREEN.verifyEmail, { email, error: 'That gym is no longer available.', notice: '' });
 
-  const res = await issueEmailOtp(admin, {
-    email,
-    userId: str(session.data?.pending_user_id),
-    gym,
-    waId: session.wa_id,
-    fullName: str(session.data?.full_name),
+  const fullName = str(session.data?.full_name);
+  const decoy = readDecoy(session.data?.decoy);
+  const res = await atLeast(FLOW_RESPONSE_FLOOR_MS.resend, async () => {
+    if (!decoy) {
+      return issueEmailOtp(admin, {
+        email,
+        userId: str(session.data?.pending_user_id),
+        gym,
+        waId: session.wa_id,
+        fullName,
+      });
+    }
+    const sent = await resendDecoy({ email, gym, fullName });
+    if (sent.ok) await patchFlowSession(admin, session, { data: { decoy: sent.decoy } });
+    return sent;
   });
   return screen(SCREEN.verifyEmail, {
     email,
