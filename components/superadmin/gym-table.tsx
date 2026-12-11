@@ -4,6 +4,7 @@ import { Pagination } from '@/components/pagination';
 import { sanitizeSearchTerm, ilikeOrFilter } from '@/lib/admin-search';
 import { ChevronRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { readGymPrivateSettings } from '@/lib/gym-columns';
 import { fmtNaira } from '@/lib/format';
 import { CommissionEditor } from '@/components/superadmin/commission-editor';
 import { sa } from '@/lib/superadmin-path';
@@ -27,7 +28,7 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
   const supabase = await createClient();
   const needle = sanitizeSearchTerm(q);
   let query = supabase.from('gyms')
-    .select('id, name, slug, city, status, subscription_status, subscription_plan, platform_commission_pct, platform_commission_mode, platform_commission_fixed_amount, paystack_subaccount_code', { count: 'exact' });
+    .select('id, name, slug, city, status, subscription_status, subscription_plan', { count: 'exact' });
   // Apply filters before limiting rows, so an older gym is still searchable.
   if (status === 'trial') query = query.or('subscription_status.eq.trial,subscription_status.is.null');
   else if (status !== 'all') query = query.eq('subscription_status', status);
@@ -46,6 +47,9 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
   }
 
   const ids = gyms.map((g) => g.id);
+  // Commission terms and the Paystack subaccount are private gym columns;
+  // a platform admin reads them through gym_private_settings.
+  const privateById = await readGymPrivateSettings(supabase, ids);
   const countRes = ids.length
     ? await (supabase as unknown as ReportingRpcClient).rpc('platform_gym_member_counts', { p_gym_ids: ids })
     : { data: [] as unknown[], error: null };
@@ -73,6 +77,7 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
         <tbody>
           {gyms.map((g, i) => {
             const st = STATUS[g.subscription_status ?? 'trial'] ?? ['gf-badge-neutral', g.subscription_status ?? 'Trial'];
+            const priv = privateById.get(g.id);
             // rowlink: the gym name and the trailing chevron are real links to
             // the detail page. Not a whole-row onclick — the row also holds the
             // commission input and the subdomain link, and a row handler would
@@ -87,7 +92,7 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
                 </td>
                 <td style={{ textTransform: 'capitalize' }}>{g.subscription_plan ?? '—'}</td>
                 <td>{memberCount.get(g.id) ?? 0}</td>
-                <td><CommissionEditor gymId={g.id} pct={g.platform_commission_pct ?? 0} mode={g.platform_commission_mode === 'fixed' ? 'fixed' : 'percentage'} fixed={Number(g.platform_commission_fixed_amount ?? 0)} splitting={Boolean(g.paystack_subaccount_code)} /></td>
+                <td><CommissionEditor gymId={g.id} pct={Number(priv?.platform_commission_pct ?? 0)} mode={priv?.platform_commission_mode === 'fixed' ? 'fixed' : 'percentage'} fixed={Number(priv?.platform_commission_fixed_amount ?? 0)} splitting={Boolean(priv?.paystack_subaccount_code)} /></td>
                 <td><span className={`gf-badge ${st[0]}`}><span className="gf-dot" />{st[1]}</span></td>
                 <td className="naira" style={{ textAlign: 'right' }}><a href={`/g/${g.slug}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} title="Open public page">{g.slug} ↗</a></td>
                 <td style={{ textAlign: 'right', width: 36 }}>

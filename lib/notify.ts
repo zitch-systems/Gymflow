@@ -2,7 +2,7 @@ import 'server-only';
 
 import { gymHasFeature } from '@/lib/entitlements';
 import { firstName, fmtDate, watDateISO } from '@/lib/format';
-import { sendMessage } from '@/lib/sms';
+import { sendMessage, smsSafeGymName } from '@/lib/sms';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { whatsappConfigured } from '@/lib/whatsapp/cloud-api';
 import { notifyDoorEvent, sendRenewalReminder, type DoorAction } from '@/lib/whatsapp/notify';
@@ -207,7 +207,7 @@ export async function deliverRenewalReminder(
     if (!delivered) {
       const r = await sendMessage({
         to: to.phone,
-        body: `${gymName}: your membership ends ${when}. Renew from the app to keep training.`,
+        body: `${smsSafeGymName(gymName)}: your membership ends ${when}. Renew from the app to keep training.`,
         channel: 'whatsapp',
       });
       delivered = r.ok;

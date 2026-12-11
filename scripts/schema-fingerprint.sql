@@ -4,10 +4,14 @@
 --
 -- Two layers:
 --   1. STRUCTURE — tables, columns, RLS flags, policy names+commands+roles,
---      index names, function signatures, trigger names. Catches missing or
---      renamed objects, the drift class that breaks a DR rebuild.
---   2. BODIES — normalised hashes of policy expressions and function
---      definitions. A `drop policy` + `create policy` with the same name and
+--      index names, function signatures, trigger names, and the privileges
+--      anon / authenticated / service_role hold on functions, tables, views,
+--      columns and schemas. Catches missing or renamed objects (the drift class
+--      that breaks a DR rebuild) and re-granted privileges that REVOKE-based
+--      protections depend on.
+--   2. BODIES — normalised hashes of policy expressions, function
+--      definitions and view queries (with view options such as
+--      security_invoker). A `drop policy` + `create policy` with the same name and
 --      command is invisible to layer 1, which is exactly how three security
 --      migrations once sat unapplied on the live project while this gate would
 --      have reported no drift: the fixes rewrote policy predicates and function
@@ -77,6 +81,65 @@ select line from (
     and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
 ) s order by line collate "C";
 
+-- Who may read or write each table and view. Several protections in this repo
+-- are REVOKE-based, not policy-based: a revoked table privilege (webhook_events,
+-- platform_settings) or a column-level grant (account_deletion_requests) is
+-- the whole guard. A re-granted privilege changes no name, no policy and no
+-- function body, so without this section nothing would notice it.
+--
+-- Effective privileges, from has_table_privilege / has_column_privilege, so a
+-- grant reaching a role through PUBLIC or role membership counts the same as a
+-- direct one. MAINTAIN (Postgres 17+) is left out on purpose: GRANT ALL
+-- includes it only on servers that know it, and it gives no data access.
+-- Columns are listed only where they add something to the table-level line,
+-- i.e. a column grant on a table where the role lacks that privilege
+-- table-wide. One line per relation and role, privileges in a fixed order.
+--
+-- The shadow DB matches hosted Supabase's default privileges on tables and
+-- sequences (test/setup/prereqs.sql). Without that, every table a migration
+-- created without explicit grants would read as drift here.
+select line from (
+  select 'TABLEGRANT ' || n.nspname || '.' || c.relname || ' ' || g.grantee || '=' ||
+         coalesce((
+           select string_agg(p.priv, ',' order by p.ord)
+           from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'])
+                with ordinality as p(priv, ord)
+           where has_table_privilege(g.grantee, c.oid, p.priv)
+         ), '-') as line
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  cross join (values ('anon'), ('authenticated'), ('service_role')) as g(grantee)
+  where n.nspname in ('public', 'private')
+    and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
+) s order by line collate "C";
+
+select line from (
+  select 'COLUMNGRANT ' || n.nspname || '.' || c.relname || '.' || a.attname || ' ' || g.grantee || '=' ||
+         string_agg(p.priv, ',' order by p.ord) as line
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+  cross join (values ('anon'), ('authenticated'), ('service_role')) as g(grantee)
+  cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) with ordinality as p(priv, ord)
+  where n.nspname in ('public', 'private')
+    and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
+    and not has_table_privilege(g.grantee, c.oid, p.priv)
+    and has_column_privilege(g.grantee, c.oid, a.attnum, p.priv)
+  group by n.nspname, c.relname, a.attname, g.grantee
+) s order by line collate "C";
+
+-- Schema reach. private holds the SECURITY DEFINER helpers that RLS calls;
+-- anon has no USAGE there by design (20260731184722).
+select line from (
+  select 'SCHEMAGRANT ' || n.nspname || ' ' || g.grantee || '=' ||
+         has_schema_privilege(g.grantee, n.oid, 'USAGE') as line
+  from pg_namespace n
+  cross join (values ('anon'), ('authenticated'), ('service_role')) as g(grantee)
+  where n.nspname in ('public', 'private')
+) s order by line collate "C";
+
 select line from (
   select 'TRIGGER ' || c.relname || '.' || t.tgname as line
   from pg_trigger t
@@ -110,6 +173,26 @@ select line from (
   where n.nspname in ('public', 'private')
     and p.prokind = 'f'
     and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+) s order by line collate "C";
+
+-- Views and materialized views: the query and the options. A view runs as its
+-- owner unless security_invoker is on, so dropping that option (or
+-- security_barrier) turns RLS off for everyone who can read the view. That is
+-- how pricing_plans showed anon every gym's plans until 20261211120100. Options
+-- are sorted so storage order doesn't matter; the query is hashed like the
+-- other bodies. Column names and types are already in the COLUMN section.
+select line from (
+  select 'VIEW ' || n.nspname || '.' || c.relname ||
+         ' kind=' || case c.relkind when 'm' then 'materialized' else 'view' end ||
+         ' options=' || coalesce((
+           select string_agg(o, ',' order by o collate "C") from unnest(c.reloptions) as o
+         ), '-') || ' ' ||
+         md5(regexp_replace(replace(pg_get_viewdef(c.oid), E'\r', ''), '\s+', ' ', 'g')) as line
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname in ('public', 'private')
+    and c.relkind in ('v', 'm')
+    and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e')
 ) s order by line collate "C";
 
 -- Managed Storage policies are part of the release contract. Legacy policies

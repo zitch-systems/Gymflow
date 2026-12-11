@@ -2,6 +2,7 @@ import type { Route } from 'next';
 import Link from 'next/link';
 import { CheckCircle2, Circle, AlertCircle } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { getGymPrivateSettings } from '@/lib/auth/dal';
 
 export type OnboardingStep = {
   key: string;
@@ -15,17 +16,21 @@ export type OnboardingStep = {
 // the owner to finish. Cheap: a few head-count reads on already-indexed columns.
 export async function computeOnboarding(gymId: string): Promise<{ steps: OnboardingStep[]; done: number; total: number }> {
   const supabase = await createClient();
-  const [{ data: gym }, { count: plans }, { count: classes }, { data: hours }] = await Promise.all([
-    supabase.from('gyms').select('name, address, city, phone, logo_url, brand_color, description, tagline, payouts_locked, paystack_subaccount_code').eq('id', gymId).maybeSingle(),
+  // paystack_subaccount_code is a private gym column; owners/managers get it
+  // from gym_private_settings (null for other roles, where payouts_locked —
+  // set whenever an active payout account is mirrored — decides alone).
+  const [{ data: gym }, { count: plans }, { count: classes }, { data: hours }, priv] = await Promise.all([
+    supabase.from('gyms').select('name, address, city, phone, logo_url, brand_color, description, tagline, payouts_locked').eq('id', gymId).maybeSingle(),
     supabase.from('membership_plans').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
     supabase.from('classes').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
     supabase.from('business_hours').select('day_of_week').eq('gym_id', gymId).limit(1),
+    getGymPrivateSettings(gymId),
   ]);
 
   const g = (gym as {
     name: string | null; address: string | null; city: string | null; phone: string | null;
     logo_url: string | null; brand_color: string | null; description: string | null; tagline: string | null;
-    payouts_locked: boolean | null; paystack_subaccount_code: string | null;
+    payouts_locked: boolean | null;
   } | null) ?? null;
 
   const steps: OnboardingStep[] = [
@@ -62,7 +67,7 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
     {
       key: 'payouts',
       label: 'Connect your payout account',
-      done: !!g?.payouts_locked || !!g?.paystack_subaccount_code,
+      done: !!g?.payouts_locked || !!priv?.paystack_subaccount_code,
       href: '/admin/settings?onboarding=payouts' as Route,
     },
   ];

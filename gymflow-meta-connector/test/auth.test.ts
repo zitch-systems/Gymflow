@@ -4,6 +4,8 @@ import type { Request } from 'express';
 import { checkAuth } from '../src/auth.js';
 import type { Config } from '../src/config.js';
 import { issueAccessToken } from '../src/oauth/tokens.js';
+import { normalizeScope } from '../src/oauth/router.js';
+import { toolsFor } from '../src/tools/registry.js';
 
 const API_KEY = 'connector-api-key-at-least-24-chars';
 const SIGNING_KEY = 'oauth-signing-key-at-least-24-chars';
@@ -79,5 +81,25 @@ describe('connector authentication', () => {
       ok: false,
       method: 'none',
     });
+  });
+
+  it('gives a read-scoped OAuth token no write tools, even on a write-enabled instance', () => {
+    const writable = { ...config, readOnly: false };
+    const read = issueAccessToken({ clientId: 'c', scope: 'mcp:read', audience: 'https://connector.example/mcp' }, SIGNING_KEY);
+    const auth = checkAuth(request({ authorization: `Bearer ${read}` }), writable);
+    expect(auth).toMatchObject({ ok: true, method: 'oauth', canWrite: false });
+    expect(toolsFor(writable, auth.canWrite).some((t) => t.write)).toBe(false);
+
+    const write = issueAccessToken({ clientId: 'c', scope: 'mcp:read mcp:write', audience: 'https://connector.example/mcp' }, SIGNING_KEY);
+    expect(checkAuth(request({ authorization: `Bearer ${write}` }), writable)).toMatchObject({ canWrite: true });
+    expect(checkAuth(request({ 'x-connector-api-key': API_KEY }), writable)).toMatchObject({ canWrite: true });
+  });
+
+  it('never copies an unknown scope into a grant, and refuses write on a read-only instance', () => {
+    const writable = { ...config, readOnly: false };
+    expect(normalizeScope(undefined, writable)).toBe('mcp:read');
+    expect(normalizeScope('mcp:write', writable)).toBe('mcp:read mcp:write');
+    expect(normalizeScope('mcp:admin', writable)).toBeNull();
+    expect(normalizeScope('mcp:write', config)).toBeNull();
   });
 });

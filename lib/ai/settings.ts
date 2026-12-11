@@ -47,12 +47,6 @@ export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi
   // Spend guard. The counter resets lazily on first use in a new calendar
   // month — a cron job for this would be a scheduled write that usually has
   // nothing to do.
-  const periodStart = currentPeriodStart();
-  const used = settings.usage_period_start === periodStart ? settings.tokens_used_this_month : 0;
-  if (settings.monthly_token_cap > 0 && used >= settings.monthly_token_cap) {
-    return { reason: 'capped', detail: 'This month’s AI usage cap has been reached.' };
-  }
-
   const { data: providerRow } = await admin
     .from('ai_providers')
     .select('id, slug, name, base_url, default_model, models, api_key_encrypted, enabled, sort_order, docs_url')
@@ -72,18 +66,47 @@ export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi
   if (!apiKey && provider.slug !== 'ollama') {
     return { reason: 'unconfigured', detail: 'No API key is set for the chosen provider.' };
   }
+  const keyOwner: ResolvedAi['keyOwner'] = gymKey ? 'gym' : 'platform';
+
+  // Spend guard. A gym paying its own vendor bill may run uncapped (cap 0).
+  // On GymFlow's key it may not: the platform ceiling always applies, and the
+  // gym's own cap can only lower it.
+  const periodStart = currentPeriodStart();
+  const used = settings.usage_period_start === periodStart ? settings.tokens_used_this_month : 0;
+  const cap = effectiveTokenCap(settings.monthly_token_cap, keyOwner);
+  if (cap > 0 && used >= cap) {
+    return { reason: 'capped', detail: 'This month’s AI usage cap has been reached.' };
+  }
+
+  // On the platform key, the model is limited to the provider's catalogue: a
+  // free-text model id would let a gym pick the most expensive model on our bill.
+  const requested = settings.model || provider.default_model || '';
+  const model = keyOwner === 'platform' && !(provider.models ?? []).includes(requested)
+    ? (provider.default_model || '')
+    : requested;
 
   return {
     slug: provider.slug,
     providerName: provider.name,
-    model: settings.model || provider.default_model || '',
+    model,
     baseUrl: provider.base_url,
     apiKey,
     systemPrompt: settings.system_prompt,
     temperature: Number(settings.temperature ?? 0.3),
     maxTokens: settings.max_tokens ?? 600,
-    keyOwner: gymKey ? 'gym' : 'platform',
+    keyOwner,
   };
+}
+
+/** Monthly token ceiling on the platform's key when PLATFORM_AI_MONTHLY_TOKEN_CAP is unset. */
+export const DEFAULT_PLATFORM_TOKEN_CAP = 200_000;
+
+export function effectiveTokenCap(gymCap: number, keyOwner: ResolvedAi['keyOwner']): number {
+  const own = Number.isFinite(gymCap) && gymCap > 0 ? gymCap : 0;
+  if (keyOwner === 'gym') return own;
+  const configured = Number(process.env.PLATFORM_AI_MONTHLY_TOKEN_CAP);
+  const ceiling = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_PLATFORM_TOKEN_CAP;
+  return own > 0 ? Math.min(own, ceiling) : ceiling;
 }
 
 export function isUnavailable(v: ResolvedAi | AiUnavailable): v is AiUnavailable {

@@ -77,6 +77,22 @@ function staticClient(): StaticClient | undefined {
   };
 }
 
+// The consent-screen password guards every OAuth grant (including write
+// scopes), and the login form is reachable from the public internet.
+export const MIN_OAUTH_LOGIN_PASSWORD_LENGTH = 16;
+
+function oauthLoginPassword(connectorApiKey: string): string {
+  const password = optionalEnv('OAUTH_LOGIN_PASSWORD');
+  if (password === undefined) return connectorApiKey;
+  if (password.length < MIN_OAUTH_LOGIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `OAUTH_LOGIN_PASSWORD is too short (< ${MIN_OAUTH_LOGIN_PASSWORD_LENGTH} chars) — ` +
+        'generate one with `openssl rand -base64 24`, or unset it to use CONNECTOR_API_KEY.',
+    );
+  }
+  return password;
+}
+
 function intEnv(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -128,7 +144,7 @@ export function loadConfig(): Config {
     oauthSigningKey:
       optionalEnv('OAUTH_SIGNING_KEY') ??
       createHmac('sha256', connectorApiKey).update('gymflow-meta-connector/oauth-signing').digest('hex'),
-    oauthLoginPassword: optionalEnv('OAUTH_LOGIN_PASSWORD') ?? connectorApiKey,
+    oauthLoginPassword: oauthLoginPassword(connectorApiKey),
     oauthAllowedRedirectHosts: listEnv('OAUTH_ALLOWED_REDIRECT_HOSTS') ?? [
       'claude.ai',
       'claude.com',

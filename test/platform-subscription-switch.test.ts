@@ -56,7 +56,12 @@ vi.mock('@/lib/paystack', () => ({
   },
 }));
 
-vi.mock('@/lib/auth/dal', () => ({ requireStaff: async () => ({ user: { email: 'owner@example.com' }, gym: staff.gym }) }));
+// The Paystack subscription code is a private gym column: the actions read it
+// through getGymPrivateSettings (the owner/manager RPC), not the session gym.
+vi.mock('@/lib/auth/dal', () => ({
+  requireStaff: async () => ({ user: { email: 'owner@example.com' }, gym: staff.gym }),
+  getGymPrivateSettings: async () => ({ paystack_subscription_code: staff.gym.paystack_subscription_code ?? null }),
+}));
 vi.mock('@/lib/request-origin', () => ({ requestOrigin: async () => 'https://gymflow.test' }));
 
 vi.mock('@/lib/audit', () => ({

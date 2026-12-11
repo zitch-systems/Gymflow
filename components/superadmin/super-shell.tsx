@@ -41,7 +41,7 @@ export function SuperShell({ children, base, userName, userEmail, userInitial }:
   children: React.ReactNode; base: string; userName: string; userEmail: string; userInitial: string;
 }) {
   // usePathname() returns what the browser shows — the secret path — not the
-  // internal route the middleware rewrote to, so it lines up with `base`.
+  // internal route the proxy rewrote to, so it lines up with `base`.
   const pathname = usePathname() ?? '';
   const { open, drawerOpen, drawerClosed, sidebarRef, burgerRef, toggle, close } = useMobileNav(pathname);
   const href = (sub: string) => `${base}${sub}` as Route;

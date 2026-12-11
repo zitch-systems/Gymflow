@@ -371,8 +371,8 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   },
 ];
 
-export function toolsFor(config: Config): readonly ToolDefinition[] {
-  return config.readOnly ? TOOL_REGISTRY.filter((t) => !t.write) : TOOL_REGISTRY;
+export function toolsFor(config: Config, canWrite = true): readonly ToolDefinition[] {
+  return config.readOnly || !canWrite ? TOOL_REGISTRY.filter((t) => !t.write) : TOOL_REGISTRY;
 }
 
 export function targetOf(input: Record<string, unknown>): string | undefined {

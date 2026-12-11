@@ -284,7 +284,16 @@ async function fulfillCharge(admin: Admin, data: Json): Promise<PlatformResult> 
     }
   }
 
-  if (!settlement.created) return { ok: true, handled: true };
+  if (!settlement.created) {
+    // A replay of an already-settled charge. The first writer may have been a
+    // path that lacked the provider codes (an old callback, a verify response
+    // without the subscription), so fill in whichever mapping is still empty.
+    // Only empty columns are claimed: an existing code is never overwritten
+    // here, so a plan switch still goes through the superseded-mandate path.
+    const backfilled = await backfillProviderCodes(admin, gymId, customerCode, subscriptionCode);
+    if (!backfilled) return { ok: false, handled: true, error: 'could not backfill platform provider codes' };
+    return { ok: true, handled: true };
+  }
   const periodEnd = new Date(settlement.coverage_end);
 
   // Only the writer that recorded the payment gets here, so the receipt is sent
@@ -301,6 +310,27 @@ async function fulfillCharge(admin: Admin, data: Json): Promise<PlatformResult> 
   }), 'subscription_receipt', `platform-receipt-${reference}`);
 
   return { ok: true, handled: true };
+}
+
+async function backfillProviderCodes(
+  admin: Admin, gymId: string, customerCode: string | null, subscriptionCode: string | null,
+): Promise<boolean> {
+  if (!customerCode && !subscriptionCode) return true;
+  const { data: gym, error } = await admin.from('gyms')
+    .select('paystack_customer_code, paystack_subscription_code').eq('id', gymId).maybeSingle();
+  if (error || !gym) return false;
+  const patch: GymUpdate = {};
+  if (customerCode && !gym.paystack_customer_code) patch.paystack_customer_code = customerCode;
+  if (subscriptionCode && !gym.paystack_subscription_code) patch.paystack_subscription_code = subscriptionCode;
+  if (Object.keys(patch).length === 0) return true;
+  patch.updated_at = new Date().toISOString();
+  // Compare-and-set on the empty columns so a concurrent writer that claimed a
+  // code first is never overwritten.
+  let q = admin.from('gyms').update(patch).eq('id', gymId);
+  if (patch.paystack_customer_code) q = q.is('paystack_customer_code', null);
+  if (patch.paystack_subscription_code) q = q.is('paystack_subscription_code', null);
+  const { error: writeError } = await q;
+  return !writeError;
 }
 
 // subscription.create: store the subscription + customer codes so we can match

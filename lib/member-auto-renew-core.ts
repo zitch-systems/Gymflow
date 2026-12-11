@@ -1,5 +1,5 @@
 import 'server-only';
-import type { Database } from '@/lib/database.types';
+import type { Gym } from '@/lib/gym-columns';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isOfflineGym } from '@/lib/gym-status';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
@@ -71,7 +71,7 @@ async function ensurePlanCode(
 // The webhook (lib/member-sub-fulfill.ts) records renewals and tracks state.
 export async function startAutoRenewalCore(
   user: { id: string; email?: string | null },
-  gym: Database['public']['Tables']['gyms']['Row'],
+  gym: Gym,
   planId: string, withTrainer: boolean, callbackUrl: string | undefined,
 ): Promise<StartResult> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(planId)) return { ok: false, error: 'Choose a valid plan.' };

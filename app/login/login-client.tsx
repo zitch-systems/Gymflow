@@ -22,7 +22,7 @@ export type LoginGym = {
 const NOTICES: Record<NonNullable<LoginNotice>, { tone: 'info' | 'success' | 'error'; text: string }> = {
   // Signup no longer self-confirms: the gym is created when the link is
   // clicked, so say that rather than "then sign in" — the link does both.
-  'check-email': { tone: 'info', text: 'Almost there — check your email (and spam) for the confirmation link. Your gym is set up the moment you open it.' },
+  'check-email': { tone: 'info', text: 'Almost there — check your email (and spam) for the confirmation link. Your gym is set up the moment you open it. Already have a GymFlow account? No email is sent — sign in below or reset your password instead.' },
   confirmed: { tone: 'success', text: 'Email confirmed — sign in below.' },
   reset: { tone: 'success', text: 'Password updated — sign in with your new password.' },
   // The /auth/confirm callback bounces here with ?error=link_expired when a

@@ -58,10 +58,22 @@ export async function POST(req: Request) {
       email, password, options: { data: { full_name: fullName, phone } },
     });
     if (error) return json({ error: error.message }, 400);
-    if (data.user && (data.user.identities?.length ?? 0) === 0) {
-      return json({ error: 'An account with this email already exists. Sign in instead.' }, 409);
-    }
     if (!data.user) return json({ error: 'Could not create the account. Please try again.' }, 400);
+
+    const gymPayload = { id: gym.id, name: gym.name, slug: gym.slug, brand_color: gym.brand_color, logo_url: gym.logo_url };
+
+    // An existing address comes back as an obfuscated user with no identities
+    // (and no session). Answer with the same 200 "confirm your email" body a
+    // new signup gets, so this endpoint can't be used to test which emails
+    // have accounts. Nothing is provisioned: that user id isn't real.
+    if ((data.user.identities?.length ?? 0) === 0) {
+      return json({
+        gym: gymPayload,
+        user: { id: data.user.id, email, full_name: fullName },
+        session: null,
+        needs_email_confirmation: true,
+      });
+    }
 
     // Never service-role-confirm a public signup. The web /join flow observes
     // this boundary (lib/actions/join.ts:150) — without it, anyone could mint
@@ -79,7 +91,7 @@ export async function POST(req: Request) {
     if (!prov.ok) return json({ error: prov.error ?? 'Could not join the gym. Please try again.' }, 500);
 
     return json({
-      gym: { id: gym.id, name: gym.name, slug: gym.slug, brand_color: gym.brand_color, logo_url: gym.logo_url },
+      gym: gymPayload,
       user: { id: data.user.id, email, full_name: fullName },
       session: sessionPayload(session),
       needs_email_confirmation: !session,

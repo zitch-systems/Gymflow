@@ -53,12 +53,16 @@ describe('cross-tenant read isolation', () => {
 describe('cross-tenant write blocking', () => {
   it('owner A cannot insert a member link into gym B', async () => {
     // gml_insert_staff requires has_gym_role for THAT gym; owner A has none in B.
+    // Owner A links their own account so the consent guard
+    // (20261211140000_consented_gym_links) lets the row through to RLS, which
+    // is what this case pins; linking someone else is covered in
+    // test/audit-2026-12-access.test.ts.
     await withSession({ role: 'authenticated', uid: IDS.ownerA }, async (c) => {
       await expect(
         c.query(
           `insert into public.gym_member_links (gym_id, user_id, member_id, is_active)
            values ($1, $2, $2, true)`,
-          [IDS.gymB, IDS.memberA],
+          [IDS.gymB, IDS.ownerA],
         ),
       ).rejects.toThrow(/row-level security|permission denied/i);
     });

@@ -5,6 +5,7 @@
 import { createClient as createSupabaseClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
 import type { Database } from '@/lib/database.types';
+import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -48,7 +49,7 @@ export function sessionPayload(session: { access_token: string; refresh_token: s
 // header-shaped equivalent of lib/supabase/server.ts + lib/auth/dal.ts.
 
 export type AppSupabase = SupabaseClient<Database>;
-export type Gym = Database['public']['Tables']['gyms']['Row'];
+export type { Gym } from '@/lib/gym-columns';
 export type MemberLink = Database['public']['Tables']['gym_member_links']['Row'];
 
 export function bearerToken(req: Request): string | null {
@@ -152,7 +153,7 @@ export async function requireApiMember(
 
   let linkQuery = supabase
     .from('gym_member_links')
-    .select('*, gyms(*)')
+    .select(`*, gyms(${GYM_COLUMNS})`)
     .eq('user_id', user.id)
     .eq('is_active', true);
   if (requestedGymId) linkQuery = linkQuery.eq('gym_id', requestedGymId);
@@ -171,13 +172,13 @@ export async function requireApiMember(
     return { ok: false, res: json({ error: 'This account isn’t a member at any gym yet.', code: 'not_a_member' }, 403) };
   }
 
-  const { gyms: embeddedGym, ...linkRow } = link as MemberLink & { gyms: Gym | null };
+  const { gyms: embeddedGym, ...linkRow } = link as unknown as MemberLink & { gyms: Gym | null };
   let gym: Gym | null = embeddedGym ?? null;
   if (!gym && linkRow.gym_id) {
     try {
-      const { data, error } = await supabase.from('gyms').select('*').eq('id', linkRow.gym_id).maybeSingle();
+      const { data, error } = await supabase.from('gyms').select(GYM_COLUMNS).eq('id', linkRow.gym_id).maybeSingle();
       if (error) return { ok: false, res: dataUnavailable() };
-      gym = (data as Gym) ?? null;
+      gym = (data as unknown as Gym) ?? null;
     } catch {
       return { ok: false, res: dataUnavailable() };
     }
@@ -194,8 +195,8 @@ export async function requireApiMember(
   // gymCanUse, not gymHasFeature: gyms that existed before the repositioning
   // carry legacy_full_access and keep the app whatever tier they're on, so only
   // a gym that signed up as Starter after it is refused here. The link query
-  // above embeds gyms(*) — and the fallback selects '*' — so that column is on
-  // the row even though lib/database.types.ts hasn't been regenerated for it.
+  // above embeds GYM_COLUMNS, which includes legacy_full_access, so that column
+  // is on the row even though lib/database.types.ts hasn't been regenerated.
   if (!gymCanUse(gym, 'member_app')) return { ok: false, res: planLocked(gym.name, 'the member app') };
 
   return { ok: true, ctx: { supabase, user, gym, link: linkRow as MemberLink } };

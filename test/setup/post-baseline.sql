@@ -1,0 +1,23 @@
+-- Applied right after 00000000000000_baseline_schema.sql and before the
+-- incremental migrations (test/setup/global.ts, scripts/shadow-db.mjs).
+--
+-- Hosted Supabase's default privileges grant every new table and sequence in
+-- `public` to anon, authenticated and service_role. prereqs.sql already copies
+-- the function half of that. This copies the table half. Plain Postgres grants
+-- nothing, so a table a migration created without explicit grants (gym_zones,
+-- rate_limits, payout_change_requests, ...) had no privileges here but full
+-- DML on live, with RLS as the only gate. 20260713_gym_payout_accounts_grants
+-- and 20260817160000_platform_settings_grants both record live carrying grants
+-- that no migration asked for.
+--
+-- Why after the baseline and not in prereqs.sql: the baseline is a dump of
+-- the live project as it stood, and its GRANT/REVOKE statements already
+-- describe the live privileges of every object it creates. pricing_plans, for
+-- one, is SELECT-only there. Turning the defaults on first would add INSERT,
+-- UPDATE and DELETE that live never had. The incremental migrations, by
+-- contrast, ran on live under these defaults.
+--
+-- The schema fingerprint (scripts/schema-fingerprint.sql) compares table and
+-- column privileges between this shadow and live, so this has to be faithful.
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;

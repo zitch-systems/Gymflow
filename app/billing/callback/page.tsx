@@ -32,7 +32,15 @@ export default async function BillingCallback({ searchParams }: { searchParams: 
       charged = true;
       const f = await handlePlatformEvent({
         event: 'charge.success',
-        data: { reference: v.reference, amount: v.amountKobo, metadata: v.metadata, paid_at: new Date().toISOString() },
+        // Pass the provider's customer/subscription codes through: if this
+        // callback settles the charge before the webhook does, they are the
+        // gym's only link to its Paystack mandate. Without them every later
+        // recurring charge, and any cancellation, has no gym to resolve to.
+        data: {
+          ...v.memberEventData,
+          reference: v.reference, amount: v.amountKobo, metadata: v.metadata,
+          paid_at: typeof v.memberEventData.paid_at === 'string' ? v.memberEventData.paid_at : new Date().toISOString(),
+        },
       });
       if (!f.ok) console.error(`[billing/callback] activate failed for ${v.reference}: ${f.error}`);
       ok = f.ok;
