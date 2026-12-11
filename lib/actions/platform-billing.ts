@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { getGymPrivateSettings, requireStaff } from '@/lib/auth/dal';
+import { getGymBillingStatus, getGymPrivateSettings, requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requestOrigin } from '@/lib/request-origin';
 import { initSubscription, getSubscription, disableSubscription } from '@/lib/paystack';
@@ -45,9 +45,11 @@ export async function startPlatformSubscription(tier: string, cycle: string): Pr
   // (retireSupersededMandate in lib/platform-fulfill.ts).
   // The Paystack subscription code is a private gym column: read it through the
   // owner/manager-only RPC rather than the session's gym row.
-  const subscriptionCode = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
-  if (subscriptionCode && gym.subscription_status === 'active'
-      && gym.subscription_plan === tier && gym.subscription_billing_cycle === cycle) {
+  // Status and cycle are lifecycle columns, read through gym_billing_status.
+  const [privateSettings, billing] = await Promise.all([getGymPrivateSettings(gym.id), getGymBillingStatus(gym.id)]);
+  const subscriptionCode = privateSettings?.paystack_subscription_code ?? null;
+  if (subscriptionCode && billing?.subscription_status === 'active'
+      && gym.subscription_plan === tier && billing.subscription_billing_cycle === cycle) {
     return { ok: false, error: `You’re already on the ${CYCLE_LABEL[cycle].toLowerCase()} ${plan.name} plan.` };
   }
   // Owners reach the console on the apex and on their gym's subdomain; return
@@ -82,6 +84,8 @@ export async function cancelPlatformSubscription(): Promise<void> {
   const { gym } = await requireStaff(OWNER_ROLES);
   const code = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
   if (!code) backWithError('No active subscription to cancel.');
+  // Read before the cancel flips the status; only the paid-through date is used.
+  const periodEnd = (await getGymBillingStatus(gym.id).catch(() => null))?.subscription_current_period_end ?? null;
 
   const sub = await getSubscription(code);
   if (!sub.ok) backWithError(sub.error);
@@ -110,8 +114,8 @@ export async function cancelPlatformSubscription(): Promise<void> {
             gymName: gym.name,
             // Not computed here — the paid period is whatever the last charge
             // bought, and cancelling doesn't shorten it.
-            accessEndDate: gym.subscription_current_period_end
-              ? fmtDate(gym.subscription_current_period_end)
+            accessEndDate: periodEnd
+              ? fmtDate(periodEnd)
               : 'the end of your paid period',
             billingUrl: platformAppUrl('/admin/billing'),
           }),

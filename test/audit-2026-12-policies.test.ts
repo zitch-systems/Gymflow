@@ -217,6 +217,23 @@ describe('2026-12 audit policy fixes', () => {
       });
     });
 
+    it('records the 2026121117 open-item fixes', async () => {
+      const lines = await asSuperuser(fingerprint);
+      // account_deletion_events is append-only for the service role.
+      expect(lines).toContain('TABLEGRANT public.account_deletion_events service_role=SELECT,INSERT');
+      expect(lines).toContain('TABLEGRANT public.account_deletion_events authenticated=-');
+      // Billing lifecycle columns left the end-user grant; the tier stayed.
+      expect(lines).toContain('COLUMNGRANT public.gyms.subscription_plan authenticated=SELECT');
+      for (const col of ['subscription_status', 'trial_ends_at', 'subscription_current_period_end', 'subscription_billing_cycle']) {
+        expect(lines.filter((l) => l.startsWith(`COLUMNGRANT public.gyms.${col} `))).toEqual([]);
+      }
+      expect(lines).toContain('FUNCTIONGRANT public.gym_billing_status(p_gym_ids uuid[]) anon=false');
+      expect(lines).toContain('FUNCTIONGRANT public.gym_billing_status(p_gym_ids uuid[]) authenticated=true');
+      // Staff can no longer insert profiles; the self-insert policy is the only one.
+      expect(lines.filter((l) => /^POLICY profiles\.\S+ cmd=INSERT /.test(l))).toEqual(['POLICY profiles.profiles_insert cmd=INSERT roles=authenticated']);
+      expect(lines).toContain('POLICY notifications.notif_insert_self cmd=INSERT roles=authenticated');
+    });
+
     it('changes when a grant is restored or a view loses security_invoker', async () => {
       await asSuperuser(async (c) => {
         await c.query('begin');

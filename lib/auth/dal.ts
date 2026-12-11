@@ -6,7 +6,10 @@ import { gymLaunchUrl, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { sa } from '@/lib/superadmin-path';
 import type { Database } from '@/lib/database.types';
 import { issueChallenge, readPendingChallenge } from '@/lib/auth/two-factor';
-import { GYM_COLUMNS, readGymPrivateSettings, type Gym, type GymPrivateSettings } from '@/lib/gym-columns';
+import {
+  GYM_COLUMNS, readGymBillingStatus, readGymPrivateSettings,
+  type Gym, type GymBillingStatus, type GymPrivateSettings,
+} from '@/lib/gym-columns';
 
 type Profile = Database['public']['Tables']['profiles']['Row'];
 
@@ -194,6 +197,16 @@ export const getStaffGyms = cache(async (roles?: readonly string[]): Promise<{ g
 export const getGymPrivateSettings = cache(async (gymId: string): Promise<GymPrivateSettings | null> => {
   const supabase = await createClient();
   return (await readGymPrivateSettings(supabase, [gymId])).get(gymId) ?? null;
+});
+
+/** The gym's GymFlow subscription lifecycle (status, trial end, paid-through
+ *  date, billing cycle) — what gymBillingState() needs. Read through the
+ *  gym_billing_status RPC, which answers only for admin-console staff of the
+ *  gym (owner, manager, front desk, accountant) and platform admins on a
+ *  verified session. Throws if the RPC fails; null means "not yours to see". */
+export const getGymBillingStatus = cache(async (gymId: string): Promise<GymBillingStatus | null> => {
+  const supabase = await createClient();
+  return (await readGymBillingStatus(supabase, [gymId])).get(gymId) ?? null;
 });
 
 export async function requireStaff(roles?: readonly string[]) {

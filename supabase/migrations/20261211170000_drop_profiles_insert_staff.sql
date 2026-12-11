@@ -1,0 +1,23 @@
+-- profiles_insert_staff let gym staff (owner, manager, front desk, accountant)
+-- insert a profile row into their own gym with role 'member'. profiles.id
+-- references auth.users(id), so the only id that insert can ever succeed for
+-- is an EXISTING sign-in account. Every account gets its profile from the
+-- signup trigger (handle_new_user), so the policy only bites for an account
+-- whose profile is missing, and then it lets staff claim that stranger's
+-- account into their gym. The new profile carries gym_id, which satisfies the
+-- member-link rule (20261211140000_consented_gym_links), and the staff member
+-- could then attach the account as a member and read it.
+--
+-- Legitimate profile creation never needs this policy:
+--   * signup: handle_new_user (SECURITY DEFINER trigger on auth.users);
+--   * a user's own row: profiles_insert (id = auth.uid(), gym_id null);
+--   * join link, gym signup, WhatsApp signup, owner provisioning, Add staff:
+--     the service role (lib/actions/join.ts, lib/gym-signup.ts,
+--     lib/provision.ts, lib/actions/admin-staff.ts), which bypasses RLS.
+-- The one end-user caller, addMember (walk-in member, staff session), mints a
+-- random id that has no auth.users row, so its insert already fails on the
+-- profiles_id_fkey foreign key. Dropping the policy changes that failure from
+-- 23503 to 42501; addMember needs its own fix (an auth account or the service
+-- role), tracked separately.
+
+drop policy if exists profiles_insert_staff on public.profiles;
