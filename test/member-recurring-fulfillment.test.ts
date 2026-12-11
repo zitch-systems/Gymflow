@@ -7,6 +7,7 @@ import { handleMemberSubEvent } from '@/lib/member-sub-fulfill';
 const deps = vi.hoisted(() => ({ admin: null as unknown, failBind: false }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => deps.admin }));
 vi.mock('@/lib/audit', () => ({ logAudit: async () => undefined }));
+vi.mock('@/lib/server-error', () => ({ captureServerEvent: async () => undefined }));
 
 // A narrow Supabase transport adapter. All reads, writes, transactions, RLS and
 // settlement arithmetic execute in the real migrations-built PostgreSQL DB.
@@ -145,5 +146,62 @@ describe('first recurring payment and mandate repair', () => {
       const current = await asSuperuser(async (c) => (await c.query('select status from public.member_subscriptions where member_id=$1', [IDS.memberA])).rows[0].status);
       expect(current).toBe(status);
     }
+  });
+});
+
+describe('trainer add-on is granted only when the settled amount pays for it', () => {
+  const trainerMeta = { ...meta, trainer_addon: true };
+  const selfInit = (reference: string, planCode: string, amount: number) => ({
+    event: 'charge.success', data: {
+      reference, amount, currency: 'NGN', metadata: trainerMeta,
+      subscription: { subscription_code: `SUB_${reference}` },
+      customer: { customer_code: 'CUS_first_member' },
+      plan: { plan_code: planCode, amount, currency: 'NGN', interval: 'weekly' },
+    },
+  });
+  const trainerFlag = () => asSuperuser(async (c) =>
+    (await c.query('select trainer_addon from public.member_subscriptions where member_id=$1 and gym_id=$2', [IDS.memberA, IDS.gymA])).rows[0]?.trainer_addon);
+
+  beforeEach(async () => {
+    await asSuperuser((c) => c.query(`update public.membership_plans
+      set trainer_addon_enabled=true, trainer_addon_price=5000, paystack_plan_code_trainer='PLN_week_trainer'
+      where id=$1`, [IDS.planA]));
+    // An existing paid mandate, so later charges take the subscription path.
+    expect((await event(charge('first-member-initial'))).ok).toBe(true);
+    await asSuperuser((c) => c.query('update public.member_subscriptions set auto_debit_enabled=false where member_id=$1', [IDS.memberA]));
+  });
+
+  it('a self-initialised base-price charge stamped trainer_addon=true renews the plan without the trainer', async () => {
+    expect((await event(selfInit('first-member-selfinit', 'PLN_week', 1_000_000))).ok).toBe(true);
+    expect((await paidState())[0].payments).toBe(2);
+    expect(await trainerFlag()).toBe(false);
+  });
+
+  it('a charge that pays plan + add-on grants the trainer', async () => {
+    expect((await event(selfInit('first-member-withtrainer', 'PLN_week_trainer', 1_500_000))).ok).toBe(true);
+    expect(await trainerFlag()).toBe(true);
+  });
+
+  it('subscription.create cannot grant the trainer on a base-price mandate', async () => {
+    const create = { event: 'subscription.create', data: {
+      metadata: trainerMeta, subscription_code: 'SUB_first_member', email_token: 'email_test_token',
+      amount: 1_000_000, customer: { customer_code: 'CUS_first_member' },
+      plan: { plan_code: 'PLN_week', amount: 1_000_000, interval: 'weekly' },
+    } };
+    expect((await event(create)).ok).toBe(true);
+    expect(await trainerFlag()).toBe(false);
+  });
+
+  it('the settlement RPC refuses an uncovered trainer flag on the subscription path', async () => {
+    const subId = (await paidState())[0].id;
+    await expect(withSession({ role: 'service_role' }, (c) => c.query(
+      `select public.settle_member_charge('first-member-rpc',$1,$2,$3,1000000,'NGN',7,0,true,'auto_debit','{}'::jsonb,$4)`,
+      [IDS.gymA, IDS.memberA, IDS.planA, subId],
+    ))).rejects.toMatchObject({ code: '22023', message: 'Trainer add-on is not covered by the settled amount' });
+    const ok = await withSession({ role: 'service_role' }, async (c) => (await c.query(
+      `select public.settle_member_charge('first-member-rpc',$1,$2,$3,1500000,'NGN',7,0,true,'auto_debit','{}'::jsonb,$4) as r`,
+      [IDS.gymA, IDS.memberA, IDS.planA, subId],
+    )).rows[0].r);
+    expect(ok).toMatchObject({ created: true });
   });
 });

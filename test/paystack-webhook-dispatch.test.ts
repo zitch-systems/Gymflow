@@ -4,20 +4,22 @@ const calls = vi.hoisted(() => ({
   fulfill: vi.fn(),
   confirm: vi.fn(),
   capture: vi.fn(),
+  route: vi.fn(),
+  member: vi.fn(),
+  platform: vi.fn(),
 }));
 
 vi.mock('@/lib/paystack-fulfill', () => ({ fulfillCharge: calls.fulfill }));
 vi.mock('@/lib/platform-fulfill', () => ({
-  isPlatformEvent: () => false,
-  handlePlatformEvent: vi.fn(),
+  handlePlatformEvent: calls.platform,
 }));
+vi.mock('@/lib/paystack-routing', () => ({ routePaystackSubscriptionEvent: calls.route }));
 vi.mock('@/lib/paystack-refund', () => ({
   isRefundEvent: () => false,
   handleRefundEvent: vi.fn(),
 }));
 vi.mock('@/lib/member-sub-fulfill', () => ({
-  isMemberSubEvent: async () => false,
-  handleMemberSubEvent: vi.fn(),
+  handleMemberSubEvent: calls.member,
 }));
 vi.mock('@/lib/transfer-fulfill', () => ({
   isTransferEvent: () => false,
@@ -43,6 +45,9 @@ describe('Paystack webhook dispatch', () => {
     vi.clearAllMocks();
     calls.fulfill.mockResolvedValue({ ok: true, created: true });
     calls.confirm.mockResolvedValue({ delivered: true });
+    calls.route.mockResolvedValue({ kind: 'other' });
+    calls.member.mockResolvedValue({ ok: true, handled: true });
+    calls.platform.mockResolvedValue({ ok: true, handled: true });
   });
 
   it('passes verified charge data, split settlement, and member identity to fulfillment and confirmation', async () => {
@@ -85,5 +90,31 @@ describe('Paystack webhook dispatch', () => {
       'paystack webhook fulfill failed',
       { event: 'charge.success', error: 'invalid metadata', reference: 'ref_bad' },
     );
+  });
+
+  it('sends each routed subscription event to exactly one flow', async () => {
+    calls.route.mockResolvedValueOnce({ kind: 'platform' });
+    expect(await processPaystackEvent({ event: 'invoice.payment_failed', data: {} }))
+      .toEqual({ outcome: 'completed', status: 200 });
+    calls.route.mockResolvedValueOnce({ kind: 'member' });
+    expect(await processPaystackEvent({ event: 'invoice.payment_failed', data: {} }))
+      .toEqual({ outcome: 'completed', status: 200 });
+    expect(calls.platform).toHaveBeenCalledTimes(1);
+    expect(calls.member).toHaveBeenCalledTimes(1);
+    expect(calls.fulfill).not.toHaveBeenCalled();
+  });
+
+  it('holds an ambiguous shared-customer event instead of guessing a flow', async () => {
+    calls.route.mockResolvedValueOnce({ kind: 'ambiguous', permanent: true, error: 'shared customer' });
+    expect(await processPaystackEvent({ event: 'invoice.payment_failed', data: { subscription_code: 'SUB_x' } }))
+      .toEqual({ outcome: 'permanent_failure', status: 422, error: 'shared customer' });
+    calls.route.mockResolvedValueOnce({ kind: 'ambiguous', permanent: false, error: 'shared customer' });
+    expect(await processPaystackEvent({ event: 'invoice.payment_failed', data: {} }))
+      .toEqual({ outcome: 'retry', status: 500, error: 'shared customer' });
+    calls.route.mockRejectedValueOnce(new Error('Paystack routing lookup failed'));
+    expect(await processPaystackEvent({ event: 'invoice.payment_failed', data: {} }))
+      .toEqual({ outcome: 'retry', status: 500, error: 'Paystack routing lookup failed' });
+    expect(calls.member).not.toHaveBeenCalled();
+    expect(calls.platform).not.toHaveBeenCalled();
   });
 });

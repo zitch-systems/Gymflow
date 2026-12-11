@@ -83,15 +83,20 @@ export async function handleRefundEvent(event: Json): Promise<RefundResult> {
     return { ok: false, error: 'refund amount requires provider verification', permanent: true };
   const providerId = str(data.refund_reference) ??
     (typeof data.id === 'string' || typeof data.id === 'number' ? String(data.id) : null);
-  if (!providerId && !lostDispute)
-    return { ok: false, error: 'refund identity requires provider verification', permanent: true };
-  const eventKey = `${lostDispute ? 'dispute' : 'refund'}:${providerId ?? reference}`;
+  // Paystack's refund.processed can arrive with refund_reference null and no
+  // id. The charge reference + exact amount is then the refund's identity: a
+  // redelivery maps to the same key and is a no-op, and the database treats
+  // it as the same refund as a provider-keyed event for that charge and
+  // amount (apply_paystack_refund), so the two shapes can't double count.
+  const eventKey = lostDispute
+    ? `dispute:${providerId ?? reference}`
+    : providerId ? `refund:${providerId}` : `refund-derived:${reference}:${suppliedAmount}`;
   const transaction = (data.transaction as Json) ?? {};
   const currency = str(data.currency) ?? str(transaction.currency) ?? 'NGN';
   if (currency !== 'NGN') return { ok: false, error: 'unexpected refund currency', permanent: true };
   try {
     const admin = createAdminClient();
-    const { data: result, error } = await admin.rpc('apply_payment_refund' as never, {
+    const { data: result, error } = await admin.rpc('apply_paystack_refund' as never, {
       p_event_key: eventKey, p_reference: reference, p_event_name: name,
       p_amount_kobo: suppliedAmount, p_currency: currency,
       p_full_dispute: lostDispute && suppliedAmount === null,
