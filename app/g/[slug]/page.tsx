@@ -20,6 +20,7 @@ import { LogoMark } from '@/components/ui/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { InstallCards } from '@/components/gym/install-cards';
 import { isOfflineGym } from '@/lib/gym-status';
+import { GYM_COLUMNS } from '@/lib/gym-columns';
 import './gym-landing.css';
 
 // ── The gym's own public page, at the root of its subdomain ──────────────────
@@ -88,7 +89,9 @@ function planPeriod(p: Plan): string {
 
 const loadGym = cache(async (slug: string) => {
   const { db, privileged } = await getClient();
-  const { data: gymRow } = await db.from('gyms').select('*').eq('slug', slug).maybeSingle();
+  // Explicit columns: the public page never needs the private settlement /
+  // billing columns, and the signed-in fallback client can't select('*').
+  const { data: gymRow } = await db.from('gyms').select(GYM_COLUMNS).eq('slug', slug).maybeSingle();
   if (!gymRow) return null;
   const gym = gymRow as unknown as Gym;
   // A gym GymFlow has switched off has no public page — 404 rather than

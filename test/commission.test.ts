@@ -385,10 +385,11 @@ describe('both places the rate is edited pass the split status', () => {
   it('the gyms table and the gym detail page', () => {
     for (const file of ['components/superadmin/gym-table.tsx', 'app/(superadmin)/superadmin/gyms/[id]/page.tsx']) {
       expect(read(file), `${file} must tell the editor whether a split exists`)
-        .toMatch(/splitting=\{Boolean\(g(ym)?\.paystack_subaccount_code\)\}/);
+        .toMatch(/splitting=\{Boolean\((g|gym|priv\?)\.paystack_subaccount_code\)\}/);
     }
-    // ...and the table has to actually select the column it passes.
-    expect(read('components/superadmin/gym-table.tsx')).toContain('paystack_subaccount_code');
+    // ...and the table has to actually read the column it passes. It is a
+    // private gym column, so it comes from gym_private_settings.
+    expect(read('components/superadmin/gym-table.tsx')).toContain('readGymPrivateSettings(supabase, ids)');
   });
 
   it('the detail page quotes what was recorded, not today’s rate times all history', () => {

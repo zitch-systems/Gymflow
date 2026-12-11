@@ -1,4 +1,4 @@
-import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
+import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { listBanks, type Bank } from '@/lib/paystack';
 import { cacCertificateUrl } from '@/lib/actions/gym';
@@ -29,7 +29,9 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
   const initialSection = SETTINGS_SECTIONS.has(requested) ? requested : 'profile';
   const { gym } = await requireStaff(MANAGER_ROLES);
   const supabase = await createClient();
-  const [{ count }, banks, { data: hoursRows }, { data: payoutRows }] = await Promise.all([
+  // Settlement bank, Paystack subaccount, commission terms and CAC are private
+  // gym columns: owners/managers read them through gym_private_settings.
+  const [{ count }, banks, { data: hoursRows }, { data: payoutRows }, priv] = await Promise.all([
     supabase.from('gym_staff_links')
       .select('id', { count: 'exact', head: true })
       .eq('gym_id', gym.id).eq('is_active', true),
@@ -38,6 +40,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
     supabase.from('gym_payout_accounts' as never)
       .select('id, bank_name, bank_code, account_number, account_name, verified, is_active')
       .eq('gym_id', gym.id).order('is_active', { ascending: false }).order('created_at', { ascending: true }),
+    getGymPrivateSettings(gym.id),
   ]);
 
   // Backup history. The list is the evidence the schedule is being kept, so a
@@ -69,7 +72,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
   // Signed per view (10 minutes) rather than stored: the URL IS the read
   // capability for a private document, so it should outlive this page by as
   // little as possible. Null when the gym hasn't uploaded a certificate.
-  const cacUrl = await cacCertificateUrl((gym as { cac_certificate_path?: string | null }).cac_certificate_path);
+  const cacUrl = await cacCertificateUrl(priv?.cac_certificate_path ?? null);
 
   const payoutAccounts = ((payoutRows as unknown as {
     id: string; bank_name: string; bank_code: string; account_number: string;
@@ -108,9 +111,9 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
   }
 
   const commissionArrangement = {
-    mode: (gym as { platform_commission_mode?: string | null }).platform_commission_mode ?? null,
-    pct: gym.platform_commission_pct,
-    fixed: (gym as { platform_commission_fixed_amount?: number | null }).platform_commission_fixed_amount ?? null,
+    mode: priv?.platform_commission_mode ?? null,
+    pct: priv?.platform_commission_pct ?? null,
+    fixed: priv?.platform_commission_fixed_amount ?? null,
   };
   const commissionCharged = Number(
     (commissionArrangement.mode === 'fixed' ? commissionArrangement.fixed : commissionArrangement.pct) ?? 0,
@@ -148,8 +151,9 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
         backup_last_run_at: (gym as { backup_last_run_at?: string | null }).backup_last_run_at ?? null,
         brand_color: (gym as { brand_color?: string | null }).brand_color ?? null,
         logo_url: (gym as { logo_url?: string | null }).logo_url ?? null,
-        bank_name: gym.bank_name, bank_code: gym.bank_code, account_number: gym.account_number, account_name: gym.account_name,
-        payouts_connected: !!gym.paystack_subaccount_code,
+        bank_name: priv?.bank_name ?? null, bank_code: priv?.bank_code ?? null,
+        account_number: priv?.account_number ?? null, account_name: priv?.account_name ?? null,
+        payouts_connected: !!priv?.paystack_subaccount_code,
         payouts_locked: (gym as { payouts_locked?: boolean }).payouts_locked ?? false,
         // The arrangement in the owner's own terms, not the bare percentage: a
         // gym on a flat ₦500 deal still carries a percentage on its row as
@@ -162,7 +166,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
         notif_renewal_nudges:     (gym as { notif_renewal_nudges?: boolean }).notif_renewal_nudges !== false,
         notif_payment_receipts:   (gym as { notif_payment_receipts?: boolean }).notif_payment_receipts !== false,
         notif_membership_updates: (gym as { notif_membership_updates?: boolean }).notif_membership_updates !== false,
-        cac_number: (gym as { cac_number?: string | null }).cac_number ?? null,
+        cac_number: priv?.cac_number ?? null,
       }}
       staffCount={count ?? 0}
       providers={{

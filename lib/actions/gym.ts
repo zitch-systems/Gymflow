@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
+import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
@@ -508,12 +508,15 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
     const { error: upErr } = await supabase.storage.from('gym-docs').upload(path, file, { contentType: file.type, upsert: false });
     if (upErr) return { ok: false, error: upErr.message };
 
+    const prevPath = (await getGymPrivateSettings(gym.id))?.cac_certificate_path ?? null;
     const { error } = await supabase.from('gyms').update({ cac_certificate_path: path } as never).eq('id', gym.id);
     if (error) return { ok: false, error: error.message };
 
     // Drop the document this one replaces — a superseded certificate is a
     // liability to keep, not an asset. Best-effort.
-    const oldPath = (gym as { cac_certificate_path?: string | null }).cac_certificate_path;
+    // The previous path was read before this write: it's a private gym column,
+    // so it comes from the owner/manager-only RPC, not the session's gym row.
+    const oldPath = prevPath;
     if (oldPath && oldPath !== path) {
       try { await supabase.storage.from('gym-docs').remove([oldPath]); } catch { /* orphan tolerable */ }
     }
