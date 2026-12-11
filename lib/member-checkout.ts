@@ -4,10 +4,14 @@ import { createAdminClient } from '@/lib/supabase/admin';
 
 // Paystack metadata is echoed from the checkout, not proof that our server
 // priced it. Keep the authorized price and term against a server-owned reference.
+//
+// trainerAddonPriceKobo is the add-on part of amountKobo, as priced for this
+// checkout. Fulfillment honours it even if staff reprice the add-on before the
+// charge lands; omitted, the database snapshots the plan's add-on price.
 export async function reserveMemberCheckout(input: {
   gymId: string; memberId: string; planId: string; amountKobo: number;
   durationDays: number | null; durationMonths: number | null; trainerAddon: boolean;
-  providerPlanCode?: string;
+  trainerAddonPriceKobo?: number; providerPlanCode?: string;
 }, client?: ReturnType<typeof createAdminClient>): Promise<{ ok: true; reference: string } | { ok: false; error: string }> {
   try {
     const reference = `GYM-${randomUUID()}`;
@@ -16,6 +20,9 @@ export async function reserveMemberCheckout(input: {
       reference, gym_id: input.gymId, member_id: input.memberId, plan_id: input.planId,
       amount_kobo: input.amountKobo, currency: 'NGN', duration_days: input.durationDays,
       duration_months: input.durationMonths, trainer_addon: input.trainerAddon,
+      ...(input.trainerAddonPriceKobo === undefined ? {} : {
+        trainer_addon_price_kobo: input.trainerAddon ? input.trainerAddonPriceKobo : 0,
+      }),
       provider_plan_code: input.providerPlanCode ?? null,
     } as never);
     if (error) throw new Error(error.message);
