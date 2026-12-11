@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { requireStaff } from '@/lib/auth/dal';
+import { getGymPrivateSettings, requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requestOrigin } from '@/lib/request-origin';
 import { initSubscription, getSubscription, disableSubscription } from '@/lib/paystack';
@@ -43,7 +43,10 @@ export async function startPlatformSubscription(tier: string, cycle: string): Pr
   // deliberately allows and goes through — the mandate it replaces is disabled
   // by the fulfiller once the new subscription's first charge settles
   // (retireSupersededMandate in lib/platform-fulfill.ts).
-  if (gym.paystack_subscription_code && gym.subscription_status === 'active'
+  // The Paystack subscription code is a private gym column: read it through the
+  // owner/manager-only RPC rather than the session's gym row.
+  const subscriptionCode = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
+  if (subscriptionCode && gym.subscription_status === 'active'
       && gym.subscription_plan === tier && gym.subscription_billing_cycle === cycle) {
     return { ok: false, error: `You’re already on the ${CYCLE_LABEL[cycle].toLowerCase()} ${plan.name} plan.` };
   }
@@ -77,7 +80,7 @@ function backWithError(msg: string): never {
 export async function cancelPlatformSubscription(): Promise<void> {
   if (!process.env.PAYSTACK_SECRET_KEY) backWithError('Billing is not configured.');
   const { gym } = await requireStaff(OWNER_ROLES);
-  const code = gym.paystack_subscription_code;
+  const code = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
   if (!code) backWithError('No active subscription to cancel.');
 
   const sub = await getSubscription(code);

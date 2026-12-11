@@ -8,7 +8,7 @@ upstream named API for Expo Router 57's compiled CommonJS imports.
 - Tarball SHA-512: `sha512-/zO3RwuRCMTIcEgq6YMv4OrtEE1XzBG7w5N6zc6ydYnkWYOWsnLI/5894hYEzfESfMOT4cHCsRTIdxsSl1KjGg==`
 - Tarball SHA-1: `aecdc091d3dc7ce293eed83957e220d523a3d0f7`
 - License: MIT (`upstream/license`)
-- Patched decoder: official `decode-uri-component@0.5.0`
+- Patched decoder: official `decode-uri-component@0.5.1`
 - Decoder tarball SHA-512: `sha512-1BiQVoK8C9gUbQU6NzAtO/tkz2qOFpEObMWpcFvhx4fYnj4Oc5yzaJN/LD36ihkVUdXyh5ZekzX+yM+ty/SrPg==`
 - Decoder tarball SHA-1: `4592fa1e1d640ec5e2760e2e168ad2ab5f2c9da1`
 

@@ -122,17 +122,29 @@ describe('gym_staff_links write policy (prelaunch_hardening §1)', () => {
 
   it('an owner can still write staff links for their own gym', async () => {
     // The fix must not break the legitimate path the policy exists to serve.
-    const rowCount = await inTx(async (c) => {
+    // Adding ANOTHER account is the service-role Add staff action since
+    // 20261211140000_consented_gym_links (see test/audit-2026-12-access.test.ts),
+    // so the owner's direct writes here are a self-link and a role change.
+    const rowCounts = await inTx(async (c) => {
       await makeOutsider(c);
-      await becomeUser(c, IDS.ownerA);
-      const res = await c.query(
+      await c.query(
         `insert into public.gym_staff_links (gym_id, user_id, role, is_active)
          values ($1, $2, 'front_desk', true)`,
         [IDS.gymA, OUTSIDER],
       );
-      return res.rowCount;
+      await becomeUser(c, IDS.ownerA);
+      const self = await c.query(
+        `insert into public.gym_staff_links (gym_id, user_id, role, is_active)
+         values ($1, $2, 'instructor', true)`,
+        [IDS.gymA, IDS.ownerA],
+      );
+      const edit = await c.query(
+        `update public.gym_staff_links set role = 'accountant' where gym_id = $1 and user_id = $2`,
+        [IDS.gymA, OUTSIDER],
+      );
+      return [self.rowCount, edit.rowCount];
     });
-    expect(rowCount).toBe(1);
+    expect(rowCounts).toEqual([1, 1]);
   });
 
   it('a staffer can still read their own link back', async () => {

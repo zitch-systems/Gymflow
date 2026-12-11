@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireWaiverAcceptance } from '@/lib/waiver-core';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { Database } from '@/lib/database.types';
+import type { Gym } from '@/lib/gym-columns';
 import { watNow, firstName, fmtDate, fmt12Hr } from '@/lib/format';
 import { nextOccurrenceDate } from '@/lib/class-dates';
 import { GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
@@ -23,7 +23,7 @@ export type BookState = { ok: boolean; error: string | null; message?: string; w
 // The whole gym row, not a narrowed {id, name}: the confirmation mail is dressed
 // in the gym's branding and respects its notification switches, and both live on
 // columns a narrow type would drop on the floor.
-type GymRow = Database['public']['Tables']['gyms']['Row'];
+type GymRow = Gym;
 
 // Service-role client for occupancy counts + waitlist promotion: a member's RLS
 // only exposes their own bookings, so counting the seats taken by OTHER members

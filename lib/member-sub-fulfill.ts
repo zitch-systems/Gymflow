@@ -7,7 +7,8 @@ import { firstName, fmtDate, watDateISO } from '@/lib/format';
 import { GYM_EMAIL_COLUMNS } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, autoRenewEnabled, autoRenewEnded } from '@/lib/email/templates/member';
-import { resolveTrainerOptIn } from '@/lib/plan-addon';
+import { planTotalKobo, resolveTrainerOptIn } from '@/lib/plan-addon';
+import { captureServerEvent } from '@/lib/server-error';
 import { readSplit } from '@/lib/paystack-split';
 import type { Database } from '@/lib/database.types';
 
@@ -25,8 +26,9 @@ import type { Database } from '@/lib/database.types';
 //                                   grace banner) + notification
 //   * subscription.disable / not_renew — status 'expired' once Paystack gives up
 //
-// A member SUBSCRIPTION charge is distinguished from a platform SUBSCRIPTION
-// charge by the metadata.kind = 'member_subscription' stamp we set at init.
+// A member SUBSCRIPTION event is told apart from a platform one by
+// lib/paystack-routing.ts: metadata.kind, then plan code, then mandate code,
+// and the customer code only when it belongs to one flow alone.
 
 type Json = Record<string, unknown>;
 type Admin = ReturnType<typeof createAdminClient>;
@@ -38,51 +40,7 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v.length ? v : null;
 }
 
-// Is this event a MEMBER subscription event (vs platform)? Two signals:
-//   • metadata.kind === 'member_subscription' (present on charge.success)
-//   • the subscription_code / customer_code matches a member_subscriptions row
-export async function isMemberSubEvent(event: Json): Promise<boolean> {
-  const name = str(event.event) ?? '';
-  const data = (event.data as Json) ?? {};
-  const meta = (data.metadata as Json) ?? {};
-
-  // Paystack can echo our metadata on the first charge AND on
-  // subscription.create. Classify it before code lookups so the create event
-  // is not accidentally acknowledged by the platform-subscription handler.
-  const kind = str(meta.kind);
-  if (kind === 'member_subscription') return true;
-
-  // Any OTHER explicit kind (membership_renewal, platform_subscription)
-  // belongs to a different flow. Without this, a member who also has an
-  // auto-renew customer code could have an unrelated event misrouted here.
-  if (kind) return false;
-
-  if (name === 'charge.success') {
-    // Metadata-less charge.success is only ours if it's a subscription cycle,
-    // and Paystack always attaches the plan object to those.
-    if (!str((data.plan as Json)?.plan_code)) return false;
-  } else if (!name.startsWith('subscription.') && !name.startsWith('invoice.')) {
-    return false;
-  }
-
-  // No metadata to go on — match by subscription_code / customer_code
-  // against member_subscriptions.
-
-  const subCode = str(data.subscription_code) ?? str((data.subscription as Json)?.subscription_code);
-  const custCode = str((data.customer as Json)?.customer_code);
-  if (!subCode && !custCode) return false;
-
-  const admin = createAdminClient();
-  if (subCode) {
-    const { data: hit } = await admin.from('member_subscriptions').select('id').eq('paystack_subscription_code', subCode).limit(1);
-    if (hit && hit.length) return true;
-  }
-  if (custCode) {
-    const { data: hit } = await admin.from('member_subscriptions').select('id').eq('paystack_customer_code', custCode).limit(1);
-    if (hit && hit.length) return true;
-  }
-  return false;
-}
+// Which events reach this handler is decided by lib/paystack-routing.ts.
 
 async function findSub(admin: Admin, subCode: string | null, custCode: string | null, metaMemberId: string | null, metaGymId: string | null) {
   // A subscription code identifies one mandate and is always the strongest key.
@@ -146,18 +104,33 @@ async function emailMember(
 // rather than "no trainer". Later cycles need no opinion: the mandate is bound
 // to the with-trainer Paystack Plan, so the flag set on the first charge stays
 // true for as long as the subscription bills that amount.
+//
+// Metadata is attacker-shaped: anyone holding the public key can open their
+// own Paystack checkout on the base plan and stamp `trainer_addon: true` on
+// it. So the add-on is granted only when the amount Paystack actually charged
+// covers plan + add-on at the server's price. An unknown amount gives no
+// opinion; an amount that does not cover it refuses the add-on.
 async function trainerOptInFromMeta(
   admin: Admin,
   gymId: string,
   planId: string | null,
   requested: unknown,
+  paidKobo: number | null,
 ): Promise<boolean | null> {
   if (requested === undefined) return null;
   if (!planId) return null;
   const { data: plan } = await admin.from('membership_plans')
-    .select('trainer_addon_enabled, trainer_addon_price').eq('id', planId).eq('gym_id', gymId).maybeSingle();
+    .select('price, trainer_addon_enabled, trainer_addon_price').eq('id', planId).eq('gym_id', gymId).maybeSingle();
   if (!plan) return null;
-  return resolveTrainerOptIn(plan, requested);
+  if (!resolveTrainerOptIn(plan, requested)) return false;
+  if (paidKobo === null || !Number.isSafeInteger(paidKobo) || paidKobo <= 0) return null;
+  if (paidKobo < planTotalKobo(plan, true)) {
+    void captureServerEvent('member auto-renew trainer add-on not covered by settled amount', {
+      gym_id: gymId, plan_id: planId, paid_kobo: paidKobo, expected_kobo: planTotalKobo(plan, true),
+    });
+    return false;
+  }
+  return true;
 }
 
 // The plan name as the MEMBER knows it. Paystack's own plan object is named
@@ -214,7 +187,11 @@ async function onSubscriptionCreate(admin: Admin, data: Json): Promise<Result> {
   if (subCode) patch.paystack_subscription_code = subCode;
   if (emailToken) patch.paystack_email_token = emailToken;
   if (custCode) patch.paystack_customer_code = custCode;
-  const trainer = await trainerOptInFromMeta(admin, sub.gym_id, str(meta.plan_id) ?? sub.plan_id, meta.trainer_addon);
+  const createdKobo = Number(data.amount ?? (data.plan as Json | undefined)?.amount);
+  const trainer = await trainerOptInFromMeta(
+    admin, sub.gym_id, str(meta.plan_id) ?? sub.plan_id, meta.trainer_addon,
+    Number.isSafeInteger(createdKobo) ? createdKobo : null,
+  );
   if (trainer !== null) patch.trainer_addon = trainer;
 
   const { error } = await admin.from('member_subscriptions').update(patch).eq('id', sub.id);
@@ -344,7 +321,7 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   const codePatch: MemberSubUpdate = { auto_debit_enabled: true, updated_at: new Date().toISOString() };
   if (subCode) codePatch.paystack_subscription_code = subCode;
   if (custCode) codePatch.paystack_customer_code = custCode;
-  const trainer = checkout?.trainer_addon ?? await trainerOptInFromMeta(admin, boundGymId, planId, meta.trainer_addon);
+  const trainer = checkout?.trainer_addon ?? await trainerOptInFromMeta(admin, boundGymId, planId, meta.trainer_addon, amountKobo);
   if (trainer !== null) codePatch.trainer_addon = trainer;
   if (!planId) return { ok: false, handled: true, error: 'recurring plan is missing' };
   const settled = await settleMemberCharge(admin, {

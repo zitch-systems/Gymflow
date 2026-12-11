@@ -4,7 +4,8 @@ import { reserveMemberCheckout } from '@/lib/member-checkout';
 import { gymCommission } from '@/lib/paystack-payloads';
 import { offersTrainer, planTotalKobo } from '@/lib/plan-addon';
 import { isOfflineGym } from '@/lib/gym-status';
-import type { Database } from '@/lib/database.types';
+import type { Gym } from '@/lib/gym-columns';
+import { loadGymSettlement } from '@/lib/gym-settlement';
 
 // Opening a Paystack checkout for a membership renewal. Shared by the web
 // Server Action (lib/actions/renew.ts) and the Android app's /api/app/renew —
@@ -14,7 +15,7 @@ import type { Database } from '@/lib/database.types';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // See lib/checkin-core.ts for why the client type is loose here.
 type Sb = SupabaseClient<any, any, any>;
-type GymRow = Database['public']['Tables']['gyms']['Row'];
+type GymRow = Gym;
 
 export type RenewResult = { ok: true; url: string; reference?: string } | { ok: false; error: string };
 
@@ -58,6 +59,15 @@ export async function startRenewalCore(
     .maybeSingle();
   if (!plan) return { ok: false, error: 'Plan not found.' };
 
+  // Settlement routing and commission are private gym columns (the member's
+  // session can't read them); load them on the service role. Without them the
+  // split can't be built, and opening the checkout anyway would settle the
+  // gym's money to the platform account — so refuse instead.
+  const settlement = await loadGymSettlement(gym.id);
+  if (!settlement) {
+    return { ok: false, error: 'Payments are temporarily unavailable. Please try again shortly.' };
+  }
+
   const trainerAddon = withTrainer && offersTrainer(plan);
   const amountKobo = planTotalKobo(plan, trainerAddon);
   const checkout = await reserveMemberCheckout({
@@ -78,11 +88,11 @@ export async function startRenewalCore(
       kind: 'membership_renewal',
     },
     callbackUrl,
-    subaccount: (gym.paystack_subaccount_code ?? '').trim() || null,
+    subaccount: (settlement.paystack_subaccount_code ?? '').trim() || null,
     // The gym's commission arrangement travels with the charge: a fixed-mode
     // gym owes a flat fee per payment, and it has to be the same flat fee
     // whichever door the member paid through (web, WhatsApp, the app).
-    commission: gymCommission(gym),
+    commission: gymCommission(settlement),
   };
   let res = await initTransaction(txParams);
   // If the stored subaccount code is stale/invalid at Paystack, retry without

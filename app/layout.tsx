@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import { headers } from 'next/headers';
 import { PwaRegister } from '@/components/pwa-register';
 import { SITE_URL } from '@/lib/site-url';
+import { NONCE_HEADER } from '@/lib/csp';
 import './globals.css';
 
 // Fonts, served from this repo — see app/fonts/README.md for what the files are
@@ -95,11 +97,15 @@ const ORG_LD = JSON.stringify({
   description: 'Mobile-first gym management software for Nigerian gyms — check-ins, Paystack subscriptions, class booking and automated reminders.',
 });
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+// The CSP nonce proxy.ts minted for this request (lib/csp.ts). Reading it also
+// makes every page render per request, which a nonce-based CSP requires: a
+// prerendered page would ship scripts without this request's nonce.
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const nonce = (await headers()).get(NONCE_HEADER) ?? undefined;
   return (
     <html lang="en" data-theme="dark" className={`${fontDisplay.variable} ${fontBody.variable} ${fontMono.variable}`} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ORG_LD }} />
       </head>
       <body>

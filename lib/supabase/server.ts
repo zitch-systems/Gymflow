@@ -5,7 +5,7 @@ import type { Database } from '@/lib/database.types';
 // Server Supabase client for Server Components, Route Handlers, and Server
 // Actions. Bound to the request's cookies so the user's session (and therefore
 // RLS) applies. In a pure Server Component the cookie setters are no-ops
-// (Next forbids writes there) — the middleware refreshes the session instead.
+// (Next forbids writes there) — the proxy (proxy.ts) refreshes the session instead.
 export async function createClient() {
   const cookieStore = await cookies();
 

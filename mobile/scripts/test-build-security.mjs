@@ -53,7 +53,7 @@ const expoRequire = createRequire(require.resolve('expo/package.json'));
 const cliRequire = createRequire(expoRequire.resolve('@expo/cli/package.json'));
 const certRequire = createRequire(cliRequire.resolve('@expo/code-signing-certificates/package.json'));
 const forge = certRequire('node-forge');
-assert.equal(certRequire('node-forge/package.json').version, '1.4.2');
+assert.equal(certRequire('node-forge/package.json').version, '1.4.4');
 const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const privateKey = forge.pki.privateKeyFromPem(pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
 const publicKey = forge.pki.publicKeyFromPem(pair.publicKey.export({ type: 'spki', format: 'pem' }).toString());

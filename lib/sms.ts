@@ -10,6 +10,25 @@ import { normalizeNgPhone } from '@/lib/format';
 
 const TERMII_ENDPOINT = 'https://api.ng.termii.com/api/sms/send';
 
+/**
+ * A gym's name as it may appear in a message sent under the platform's own
+ * sender ID. The name is free text set by gym staff, so without this a gym
+ * could be named "GymFlow: verify your card at evil.example" and have that
+ * delivered as a GymFlow-branded SMS. Links and domain-like tokens are
+ * removed, and the name is length-capped.
+ */
+export function smsSafeGymName(name: string | null | undefined): string {
+  const cleaned = String(name ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\b(?:https?:\/\/|www\.)\S*/gi, '')
+    .replace(/\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b\S*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trim();
+  return cleaned || 'Your gym';
+}
+
 export type SendMessageResult = { ok: boolean; skipped?: boolean; error?: string };
 
 // Termii wants international digits (2348031234567). Members enter local

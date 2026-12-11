@@ -119,7 +119,7 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
 // The files allowed to name the internal route, and why.
 const ALLOWED = new Set([
   'lib/superadmin-path.ts', // defines it
-  'middleware.ts',          // rewrites onto it, and 404s direct hits
+  'proxy.ts',               // rewrites onto it, and 404s direct hits
 ]);
 
 // href="/superadmin…", href={`/superadmin…`}, redirect('/superadmin…'),

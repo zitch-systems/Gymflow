@@ -1,8 +1,9 @@
 import 'server-only';
 import { fulfillCharge } from '@/lib/paystack-fulfill';
-import { isPlatformEvent, handlePlatformEvent } from '@/lib/platform-fulfill';
+import { handlePlatformEvent } from '@/lib/platform-fulfill';
 import { handleRefundEvent, isRefundEvent } from '@/lib/paystack-refund';
-import { isMemberSubEvent, handleMemberSubEvent } from '@/lib/member-sub-fulfill';
+import { handleMemberSubEvent } from '@/lib/member-sub-fulfill';
+import { routePaystackSubscriptionEvent, type PaystackRoute } from '@/lib/paystack-routing';
 import { isTransferEvent, handleTransferEvent } from '@/lib/transfer-fulfill';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { confirmWhatsAppPayment } from '@/lib/whatsapp/notify';
@@ -61,13 +62,23 @@ export async function processPaystackEvent(event: Json): Promise<WebhookDispatch
     return { outcome: 'completed', status: 200 };
   }
 
-  if (await isMemberSubEvent(event)) {
+  // Platform and member mandates can share one Paystack customer, so the
+  // router decides by plan and mandate before it ever looks at the customer.
+  let route: PaystackRoute;
+  try {
+    route = await routePaystackSubscriptionEvent(event);
+  } catch (e) {
+    return failure('routing', event, (e as Error).message, false);
+  }
+  if (route.kind === 'ambiguous') return failure('routing', event, route.error, route.permanent);
+
+  if (route.kind === 'member') {
     const result = await handleMemberSubEvent(event);
     if (!result.ok) return failure('member sub', event, result.error ?? 'member subscription handler failed', Boolean(result.permanent));
     return { outcome: 'completed', status: 200 };
   }
 
-  if (isPlatformEvent(event)) {
+  if (route.kind === 'platform') {
     const result = await handlePlatformEvent(event);
     if (!result.ok) return failure('platform', event, result.error ?? 'platform handler failed', Boolean(result.permanent));
     return { outcome: 'completed', status: 200 };

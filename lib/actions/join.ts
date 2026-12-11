@@ -142,9 +142,11 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
     },
   });
   if (error) return { error: error.message };
-  if (data.user && (data.user.identities?.length ?? 0) === 0) {
-    return { error: 'An account with this email already exists. Sign in, then open this invite link again to join.' };
-  }
+  // An existing address comes back as a user with no identities. Answer it
+  // exactly like a new signup so the form can't be used to test which emails
+  // have accounts; the join page already says "Already have an account? Sign
+  // in, then open this link again."
+  if (data.user && (data.user.identities?.length ?? 0) === 0) redirect('/login?check-email=1');
   if (!data.user) return { error: 'Could not create the account. Please try again.' };
 
   // Never service-role-confirm a public signup. Without this boundary, anyone

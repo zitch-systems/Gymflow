@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
 import { validatePassword } from '@/lib/auth/password';
 import { logAudit } from '@/lib/audit';
@@ -81,7 +82,10 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
     // (service-role write that would silently repoint an existing user into this
     // new gym as 'owner'). Only attach the owner staff link for a pre-existing
     // account; mint a profile only for a brand-new one.
-    const { data: existing } = await admin.from('profiles').select('id, gym_id').eq('email', ownerEmail).maybeSingle();
+    // Sign-in identity, not profiles.email — see findAccountByEmail.
+    const found = await findAccountByEmail(admin, ownerEmail);
+    if (!found.ok) return { ok: true, error: null, message: `${name} created, but the owner account could not be checked — link them manually.` };
+    const existing = found.account;
     let uid: string | null = null;
     if (existing) {
       const existingGym = (existing as { gym_id: string | null }).gym_id;
@@ -105,7 +109,16 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
       // full_name is GENERATED in the live DB — write the split parts instead.
       await admin.from('profiles').upsert({ id: uid, email: ownerEmail, ...splitName(ownerName), role: 'owner', gym_id: gym.id });
     }
-    if (uid) await admin.from('gym_staff_links').upsert({ user_id: uid, gym_id: gym.id, role: 'gym_owner', is_active: true }, { onConflict: 'user_id,gym_id' });
+    if (uid) {
+      // The unique key is (gym_id, user_id, role); an upsert on (user_id,
+      // gym_id) had no matching constraint, so Postgres rejected it and the gym
+      // was created with no owner at all while this reported success.
+      const { error: linkErr } = await admin.from('gym_staff_links').upsert(
+        { user_id: uid, gym_id: gym.id, role: 'gym_owner', is_active: true },
+        { onConflict: 'gym_id,user_id,role' },
+      );
+      if (linkErr) return { ok: true, error: null, message: `${name} created, but the owner could not be linked: ${linkErr.message}` };
+    }
   }
 
   logAudit({ action: 'gym_provisioned', table: 'gyms', actorId: actor.id, gymId: gym.id, recordId: gym.id, values: { name, slug, plan, ownerEmail: ownerEmail || null } });

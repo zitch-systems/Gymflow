@@ -17,11 +17,11 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeAdmin() })
 function fakeAdmin() {
   return {
     rpc: async (name: string, args: Record<string, unknown>) => {
-      if (name !== 'apply_payment_refund') return { data: null, error: { message: `unexpected RPC ${name}` } };
+      if (name !== 'apply_paystack_refund') return { data: null, error: { message: `unexpected RPC ${name}` } };
       try {
         const data = await withSession({ role: 'service_role', commit: true }, async (client) => {
           const { rows } = await client.query(
-            `select public.apply_payment_refund($1,$2,$3,$4,$5,$6) as result`,
+            `select public.apply_paystack_refund($1,$2,$3,$4,$5,$6) as result`,
             [args.p_event_key, args.p_reference, args.p_event_name, args.p_amount_kobo, args.p_currency, args.p_full_dispute],
           );
           return rows[0].result;
@@ -150,15 +150,57 @@ describe('Paystack refund webhook adapter', () => {
     expect(evidence.rows).toEqual([{ reference: 'refund-not-settled-yet', applied_at: null, result: null }]);
   });
 
-  it('does not infer a full refund when amount or provider identity is missing', async () => {
+  it('does not infer a full refund when the amount is missing', async () => {
     expect(await handleRefundEvent(refundProcessed(MEMBER_REF, null))).toMatchObject({ ok: false, permanent: true });
-    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, '10000', null))).toMatchObject({ ok: false, permanent: true });
+    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, null, null))).toMatchObject({ ok: false, permanent: true });
     expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'successful', refunded_amount: '0.00' });
     const count = await asSuperuser(async (client) => {
       const { rows } = await client.query(`select count(*)::int n from public.payment_refund_events`);
       return rows[0].n;
     });
     expect(count).toBe(0);
+  });
+
+  async function refundEventKeys() {
+    return asSuperuser(async (client) => {
+      const { rows } = await client.query(`select event_key from public.payment_refund_events order by received_at`);
+      return rows.map((r) => r.event_key as string);
+    });
+  }
+
+  it('settles an id-less refund.processed exactly once, keyed on the charge reference and amount', async () => {
+    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, '10000', null))).toEqual({ ok: true });
+    expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'refunded', refunded_amount: '100.00' });
+    // Paystack redelivers: same derived identity, no second application.
+    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, '10000', null))).toEqual({ ok: true });
+    expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'refunded', refunded_amount: '100.00' });
+    expect(await refundEventKeys()).toEqual([`refund-derived:${MEMBER_REF}:10000`]);
+  });
+
+  it('id-less and provider-keyed events for the same refund do not double count, in either order', async () => {
+    expect(await handleRefundEvent(chargeRefund(MEMBER_REF, '3000', 'RF_A'))).toEqual({ ok: true });
+    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, '3000', null))).toEqual({ ok: true });
+    expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'successful', refunded_amount: '30.00' });
+
+    expect(await handleRefundEvent(refundProcessed(MEMBER_REF, '2000', null))).toEqual({ ok: true });
+    expect(await handleRefundEvent(chargeRefund(MEMBER_REF, '2000', 'RF_B'))).toEqual({ ok: true });
+    expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'successful', refunded_amount: '50.00' });
+    expect(await refundEventKeys()).toEqual(['refund:RF_A', `refund-derived:${MEMBER_REF}:2000`]);
+  });
+
+  it('still counts distinct provider-identified refunds of the same amount separately', async () => {
+    expect(await handleRefundEvent(chargeRefund(MEMBER_REF, '2500', 'RF_ONE'))).toEqual({ ok: true });
+    expect(await handleRefundEvent(chargeRefund(MEMBER_REF, '2500', 'RF_TWO'))).toEqual({ ok: true });
+    expect(await paymentState(MEMBER_REF)).toEqual({ payment_status: 'successful', refunded_amount: '50.00' });
+  });
+
+  it('holds an id-less refund that arrives before its charge settles, then applies it once', async () => {
+    expect(await handleRefundEvent(refundProcessed('refund-later-charge', '10000', null))).toEqual({ ok: true });
+    expect(await handleRefundEvent(refundProcessed('refund-later-charge', '10000', null))).toEqual({ ok: true });
+    const evidence = await asSuperuser((client) =>
+      client.query(`select event_key,applied_at from public.payment_refund_events where reference='refund-later-charge'`),
+    );
+    expect(evidence.rows).toEqual([{ event_key: 'refund-derived:refund-later-charge:10000', applied_at: null }]);
   });
 
   it('rejects missing charge reference, invalid amount, and non-NGN evidence permanently', async () => {

@@ -15,6 +15,7 @@ import { logAudit } from '@/lib/audit';
 import { alertGymPayoutChanged } from '@/lib/payout-alerts';
 import { resolveAccount } from '@/lib/paystack';
 import { ensureSubaccount, syncGymFromActive, type PayoutAccount as Account } from '@/lib/payout-sync';
+import { loadGymSettlement } from '@/lib/gym-settlement';
 
 export type PayoutState = { ok: boolean; error: string | null };
 
@@ -69,7 +70,7 @@ export async function addPayoutAccount(_prev: PayoutState, formData: FormData): 
     if (error) return { ok: false, error: error.message };
 
     if (makeActive && inserted) {
-      await ensureSubaccount(supabase, inserted as unknown as Account, gym.name, gym.platform_commission_pct ?? null);
+      await ensureSubaccount(supabase, inserted as unknown as Account, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
       await syncGymFromActive(supabase, gym.id);
     }
     logAudit({ action: 'payout_account_added', table: 'gym_payout_accounts', actorId: user.id, gymId: gym.id, values: { bank_name, last4: account_number.slice(-4), verified } });
@@ -110,7 +111,7 @@ export async function setActivePayoutAccount(_prev: PayoutState, formData: FormD
     const { error } = await supabase.from('gym_payout_accounts' as never).update({ is_active: true, updated_at: new Date().toISOString() } as never).eq('id', account.id);
     if (error) return { ok: false, error: error.message };
 
-    await ensureSubaccount(supabase, { ...account, is_active: true }, gym.name, gym.platform_commission_pct ?? null);
+    await ensureSubaccount(supabase, { ...account, is_active: true }, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
     await syncGymFromActive(supabase, gym.id);
     logAudit({ action: 'payout_account_activated', table: 'gym_payout_accounts', actorId: user.id, gymId: gym.id, recordId: account.id, values: { last4: account.account_number.slice(-4) } });
     await alertGymPayoutChanged({ gymId: gym.id, gymName: gym.name, action: 'activated', bankName: account.bank_name, last4: account.account_number.slice(-4), actorId: user.id });

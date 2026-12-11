@@ -353,7 +353,10 @@ export async function createTransferRecipient(params: {
 
 export type TransferResult =
   | { ok: true; transferCode: string; status: string }
-  | { ok: false; error: string };
+  // `ambiguous`: the request may have reached Paystack (timeout, dropped
+  // connection, 5xx, unreadable body). The transfer might be queued, so the
+  // caller must NOT treat it as failed and retry with a new reference.
+  | { ok: false; error: string; ambiguous?: boolean };
 
 // Move money from the Paystack balance to a recipient. `reference` is OUR
 // idempotency key — Paystack rejects a duplicate reference, so retrying a
@@ -379,15 +382,21 @@ export async function initiateTransfer(params: {
         currency: 'NGN',
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
     });
-    const json = await res.json();
+    let json: { status?: boolean; message?: string; data?: { status?: string; transfer_code?: string } };
+    try { json = await res.json(); } catch {
+      return { ok: false, error: `Paystack returned an unreadable response (${res.status})`, ambiguous: res.ok || res.status >= 500 };
+    }
+    if (res.status >= 500) return { ok: false, error: json.message ?? `Paystack error ${res.status}`, ambiguous: true };
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Transfer failed' };
     if (json.data.status === 'otp') {
       return { ok: false, error: 'This Paystack account requires an OTP for transfers. Disable "Confirm transfers with OTP" in Paystack settings to pay from the app.' };
     }
-    return { ok: true, transferCode: json.data.transfer_code, status: json.data.status };
+    return { ok: true, transferCode: json.data.transfer_code ?? '', status: json.data.status ?? '' };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    // Network failure or timeout after the request was sent: outcome unknown.
+    return { ok: false, error: (e as Error).message, ambiguous: true };
   }
 }
 

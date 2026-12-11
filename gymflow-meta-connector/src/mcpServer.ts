@@ -12,6 +12,8 @@ export interface RequestMeta {
   keyFingerprint: string;
   authMethod?: string;
   ip: string | undefined;
+  /** Whether this caller may use write tools (see AuthResult.canWrite). */
+  canWrite: boolean;
 }
 
 export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpServer {
@@ -27,7 +29,7 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
         "personal data) is ever reachable through this server — it only talks to Meta's Graph " +
         'API. Webhook subscriptions can never be changed, and no token-rotation or payment ' +
         'tools exist. ' +
-        (config.readOnly
+        (config.readOnly || !requestMeta.canWrite
           ? 'This instance is READ-ONLY: every tool below only reads.'
           : 'This instance has WRITES enabled: tools named create_/update_/delete_/publish_/' +
             'deprecate_/send_/upload_ change or send via live Meta configuration for a ' +
@@ -37,7 +39,7 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
     },
   );
 
-  for (const tool of toolsFor(config)) {
+  for (const tool of toolsFor(config, requestMeta.canWrite)) {
     server.registerTool(
       tool.name,
       {

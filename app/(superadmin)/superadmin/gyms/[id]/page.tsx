@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { GYM_COLUMNS, readGymPrivateSettings } from '@/lib/gym-columns';
+import type { Database } from '@/lib/database.types';
 import { fmtNaira, fmtDate, fmtDateTime, initialsOf, roleLabel } from '@/lib/format';
 import {
   gymBillingState, PLATFORM_PLANS, isPlanTier, normalizeCycle, planAmountKobo,
@@ -108,8 +110,15 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   await requirePlatformAdmin();
   const supabase = await createClient();
 
-  const { data: gymRow } = await supabase.from('gyms').select('*').eq('id', id).maybeSingle();
-  if (!gymRow) notFound();
+  // The end-user role can't select('*') on gyms (private settlement/billing
+  // columns are not granted); a platform admin reads those through
+  // gym_private_settings and the two halves are merged back into one row.
+  const [{ data: publicRow }, privateById] = await Promise.all([
+    supabase.from('gyms').select(GYM_COLUMNS).eq('id', id).maybeSingle(),
+    readGymPrivateSettings(supabase, [id]),
+  ]);
+  if (!publicRow) notFound();
+  const gymRow = { ...(publicRow as object), ...(privateById.get(id) ?? {}) } as unknown as Database['public']['Tables']['gyms']['Row'];
   const gym = gymRow;
   const extra = gymRow as unknown as ExtraGymCols;
 

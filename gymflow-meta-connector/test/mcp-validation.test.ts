@@ -7,7 +7,7 @@ import { buildMcpServer } from '../src/mcpServer.js';
 describe('patched MCP SDK and Zod integration', () => {
   it('lists real schemas and rejects excessive input before invoking Meta', async () => {
     const config = { readOnly: true, metaWabaId: 'test', metaPhoneNumberId: 'test' } as Config;
-    const server = buildMcpServer(config, { keyFingerprint: 'test', ip: undefined });
+    const server = buildMcpServer(config, { keyFingerprint: 'test', ip: undefined, canWrite: true });
     const client = new Client({ name: 'test', version: '1.0.0' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     try {

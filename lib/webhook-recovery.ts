@@ -111,6 +111,39 @@ export async function finishPaystackEvent(
   }
 }
 
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+const asJson = (v: unknown): Json => (v && typeof v === 'object' ? v as Json : {});
+
+/**
+ * Money facts (amount, currency, status, metadata) always come from Paystack's
+ * verify response. The routing codes do not always: /transaction/verify can
+ * omit the subscription code, and without it a recurring charge can't be tied
+ * to its mandate (plan switches never retire the old one, member renewals
+ * can't resolve their subscription). The original webhook body passed HMAC
+ * verification and was stored encrypted, so its codes are trusted to fill a
+ * gap. They never replace a code that verify did return.
+ */
+export function withSignedRouting(verified: Json, signed: unknown): Json {
+  const s = asJson(signed);
+  if (s.reference !== undefined && s.reference !== verified.reference) return verified;
+  const out: Json = { ...verified };
+  const vCustomer = asJson(verified.customer);
+  const sCustomer = asJson(s.customer);
+  if (!nonEmpty(vCustomer.customer_code) && nonEmpty(sCustomer.customer_code)) {
+    out.customer = { ...vCustomer, customer_code: sCustomer.customer_code };
+  }
+  const signedSub = nonEmpty(s.subscription_code) ? s.subscription_code
+    : nonEmpty(asJson(s.subscription).subscription_code) ? asJson(s.subscription).subscription_code as string : null;
+  const verifiedSub = nonEmpty(verified.subscription_code) ? verified.subscription_code
+    : nonEmpty(asJson(verified.subscription).subscription_code) ? asJson(verified.subscription).subscription_code : null;
+  if (!verifiedSub && signedSub) {
+    out.subscription_code = signedSub;
+    out.subscription = { ...asJson(verified.subscription), subscription_code: signedSub };
+  }
+  if (!nonEmpty(asJson(verified.plan).plan_code) && !nonEmpty(verified.plan) && s.plan) out.plan = s.plan;
+  return out;
+}
+
 export async function processClaimedPaystackEvent(admin: Admin, job: WebhookJob): Promise<WebhookDispatchResult> {
   let result: WebhookDispatchResult;
   try {
@@ -127,7 +160,7 @@ export async function processClaimedPaystackEvent(admin: Admin, job: WebhookJob)
         else if (verified.status !== 'success') result = { outcome: 'permanent_failure', status: 422, error: `provider status is ${verified.status}` };
         else result = await processPaystackEvent({
           event: 'charge.success',
-          data: { ...verified.memberEventData, channel: verified.channel },
+          data: { ...withSignedRouting(verified.memberEventData, event.data), channel: verified.channel },
         });
       }
     } else {

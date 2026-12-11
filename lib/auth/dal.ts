@@ -6,8 +6,8 @@ import { gymLaunchUrl, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { sa } from '@/lib/superadmin-path';
 import type { Database } from '@/lib/database.types';
 import { issueChallenge, readPendingChallenge } from '@/lib/auth/two-factor';
+import { GYM_COLUMNS, readGymPrivateSettings, type Gym, type GymPrivateSettings } from '@/lib/gym-columns';
 
-type Gym = Database['public']['Tables']['gyms']['Row'];
 type Profile = Database['public']['Tables']['profiles']['Row'];
 
 // Cookie that pins which gym a multi-gym staff member is currently acting as.
@@ -86,11 +86,12 @@ export const requireMember = cache(async (): Promise<{ user: NonNullable<Awaited
   // One round-trip: the membership link with its gym embedded via the
   // gym_member_links.gym_id → gyms FK. Falls back to a separate fetch if the
   // embed ever returns null, so it's never slower than the old two queries.
-  // select('*') on both stays — requireMember returns the full link + Gym rows
-  // wholesale to every member surface.
+  // The link row is returned wholesale; the gym carries every column an
+  // end-user session may read (GYM_COLUMNS — the private settlement/billing
+  // columns are not granted, so gyms(*) would fail).
   const { data: link } = await supabase
     .from('gym_member_links')
-    .select('*, gyms(*)')
+    .select(`*, gyms(${GYM_COLUMNS})`)
     .eq('user_id', user.id)
     .eq('is_active', true)
     .order('joined_at', { ascending: false })
@@ -99,12 +100,11 @@ export const requireMember = cache(async (): Promise<{ user: NonNullable<Awaited
   // Signed-in but not a member here → /launch routes them to their own surface
   // (staff → /admin, instructor → /coach) instead of a /login dead-end.
   if (!link) redirect('/launch');
-  const { gyms: embeddedGym, ...linkRow } = link as Database['public']['Tables']['gym_member_links']['Row'] & { gyms: Gym | null };
+  const { gyms: embeddedGym, ...linkRow } = link as unknown as Database['public']['Tables']['gym_member_links']['Row'] & { gyms: Gym | null };
   let gym: Gym | null = embeddedGym ?? null;
   if (!gym && linkRow.gym_id) {
-    // Fallback still returns the full Gym row wholesale — keep select('*').
-    const { data } = await supabase.from('gyms').select('*').eq('id', linkRow.gym_id).maybeSingle();
-    gym = (data as Gym) ?? null;
+    const { data } = await supabase.from('gyms').select(GYM_COLUMNS).eq('id', linkRow.gym_id).maybeSingle();
+    gym = (data as unknown as Gym) ?? null;
   }
   if (!gym) redirect('/launch');
 
@@ -151,15 +151,15 @@ const resolveStaff = cache(async (roles?: readonly string[]): Promise<{ user: No
   const activeId = await readActiveGymCookie();
   const chosen = eligible.find((l) => l.gym_id === activeId) ?? eligible[0];
   const role = chosen.role ?? '';
-  // Full Gym row — requireStaff returns it wholesale to every admin surface, so
-  // select('*') stays.
+  // The end-user view of the gym (GYM_COLUMNS). Owner/manager surfaces that
+  // need the settlement/billing columns call getGymPrivateSettings().
   const { data: gym } = await supabase
     .from('gyms')
-    .select('*')
+    .select(GYM_COLUMNS)
     .eq('id', chosen.gym_id as string)
     .maybeSingle();
   if (!gym) redirect('/launch');
-  return { user, gym: gym as Gym, role };
+  return { user, gym: gym as unknown as Gym, role };
 });
 
 // The set of gyms a staff member can act as on a given surface (the roles
@@ -185,6 +185,15 @@ export const getStaffGyms = cache(async (roles?: readonly string[]): Promise<{ g
   const gyms = ids.map((id) => ({ id, name: nameById.get(id) ?? 'Gym' }));
   const activeId = await readActiveGymCookie();
   return { gyms, activeId: gyms.find((g) => g.id === activeId)?.id ?? gyms[0].id };
+});
+
+/** The gym's private settlement / commission / CAC columns, for owner and
+ *  manager surfaces. Read through the gym_private_settings RPC, which returns
+ *  nothing unless the caller is an owner/manager of this gym (or a platform
+ *  admin) on a verified session — so a null here means "not yours to see". */
+export const getGymPrivateSettings = cache(async (gymId: string): Promise<GymPrivateSettings | null> => {
+  const supabase = await createClient();
+  return (await readGymPrivateSettings(supabase, [gymId])).get(gymId) ?? null;
 });
 
 export async function requireStaff(roles?: readonly string[]) {
