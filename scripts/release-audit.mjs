@@ -283,7 +283,11 @@ async function databaseSnapshot(connectionString) {
           and p.prosrc ~ '(gym_staff_links|platform_admins)'
           and p.prosrc not like '%privileged_session_verified%'
           and p.prosrc !~ 'private\\.(has_gym_role|is_gym_staff|is_platform_admin)'
-          and p.proname <> 'handle_new_user'`);
+          and p.proname <> 'handle_new_user'
+          -- The invitee has no staff session yet; the RPC instead requires the
+          -- caller's confirmed email to match the invite (same exemption as
+          -- test/privileged-session.test.ts).
+          and p.proname <> 'accept_staff_invite'`);
     const buckets = await client.query(`select id,public from storage.buckets where id in ('gym-assets','gym-backups') order by id`);
     const storagePolicies = await client.query(`select count(*)::integer as count from pg_policies
         where schemaname='storage' and tablename='objects'
