@@ -116,7 +116,7 @@ describe('payment refund allocation accounting', () => {
     expect(after.coverage_start).toBe(purchased.coverage_start);
     expect(after.coverage_end).toBe(purchased.coverage_end);
     const yesterday = await asSuperuser(async (client) => {
-      const { rows } = await client.query(`select to_char(current_date-1,'YYYY-MM-DD') as calendar_day`);
+      const { rows } = await client.query(`select to_char((now() at time zone 'Africa/Lagos')::date-1,'YYYY-MM-DD') as calendar_day`);
       return rows[0].calendar_day as string;
     });
     expect(after.subscription_end).toBe(yesterday);
