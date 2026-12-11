@@ -37,7 +37,7 @@ const forbiddenLegacyRouterSources = [
 const requiredPatchedSources = new Map([
   ['query-string compatibility adapter', '/vendor/query-string-compat/index.js'],
   ['query-string 9.5.1 implementation', '/vendor/query-string-compat/upstream/base.js'],
-  ['decode-uri-component 0.5.0 implementation', '/node_modules/decode-uri-component/index.js'],
+  ['decode-uri-component 0.5.1 implementation', '/node_modules/decode-uri-component/index.js'],
 ]);
 const seenPatchedSources = new Set();
 const matches = [];
