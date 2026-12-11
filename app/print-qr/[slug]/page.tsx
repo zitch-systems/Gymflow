@@ -1,7 +1,6 @@
 import type { CSSProperties } from 'react';
-import type { Metadata, Route } from 'next';
+import type { Metadata } from 'next';
 import Image from 'next/image';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import QRCode from 'qrcode';
 import { ArrowLeft, Globe2, ScanLine } from 'lucide-react';
@@ -127,10 +126,13 @@ export default async function PrintQrPoster({
   return (
     <main id="main-content" className="qr-print-shell" style={style}>
       <nav className="qr-print-toolbar" aria-label="Print poster controls">
-        <Link href={`/g/${gym.slug}` as Route} className="qr-print-back">
+        {/* A full page load, not a client-side <Link>: the landing page gets its
+            own CSP (live-chat widgets need inline <style>, lib/csp.ts), and a
+            client-side navigation would keep this page's stricter one. */}
+        <a href={`/g/${gym.slug}`} className="qr-print-back">
           <ArrowLeft aria-hidden="true" strokeWidth={2} />
           Back to gym page
-        </Link>
+        </a>
         <PrintQrButton />
       </nav>
 
