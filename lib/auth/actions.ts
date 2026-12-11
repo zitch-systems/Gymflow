@@ -270,11 +270,10 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
   if (error) return { error: error.message };
 
   // With confirmations enabled Supabase obfuscates "email already registered"
-  // by returning a user with no identities. Surface it honestly instead of
-  // letting the person wait for an email that will never come.
-  if (data.user && (data.user.identities?.length ?? 0) === 0) {
-    return { error: 'An account with this email already exists. Sign in instead (or reset your password).' };
-  }
+  // by returning a user with no identities. Keep it obfuscated: answering
+  // differently here would let anyone test which addresses have an account.
+  // The check-email notice tells an existing owner to sign in instead.
+  if (data.user && (data.user.identities?.length ?? 0) === 0) redirect('/login?check-email=1');
   if (!data.user) return { error: 'Could not create the account. Please try again.' };
 
   // No gym is provisioned here. If the project has confirmations turned off,
@@ -388,6 +387,13 @@ export async function updatePassword(_prev: AuthState, formData: FormData): Prom
   const supabase = await createClient();
   const { error } = await supabase.auth.updateUser({ password });
   if (error) return { error: error.message };
+  // A reset is how someone takes their account back. Any session minted with
+  // the old password (a stolen laptop, a phished login) must die with it, so
+  // revoke every refresh token except the one this browser is using.
+  const { error: revokeError } = await supabase.auth.signOut({ scope: 'others' });
+  if (revokeError) {
+    return { error: 'Your password was changed, but we could not sign out your other devices. Reset it once more (with a different password) to sign them out.' };
+  }
   redirect('/login?reset=1');
 }
 
