@@ -12,12 +12,15 @@ import { Client } from 'pg';
 //      POSTGRES_PASSWORD (CI service pattern)
 //   3. postgres://postgres:postgres@127.0.0.1:5432/postgres (Homebrew default)
 //
-// The DB name is always `gymflow_test`; anything already in it is dropped.
+// The DB name is `gymflow_test` (override with TEST_DB_NAME to run several
+// suites side by side); anything already in it is dropped.
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const MIGRATIONS_DIR = join(REPO_ROOT, 'supabase', 'migrations');
 const PREREQS_PATH = join(REPO_ROOT, 'test', 'setup', 'prereqs.sql');
-const TEST_DB = 'gymflow_test';
+const TEST_DB = /^[a-z_][a-z0-9_]*$/.test(process.env.TEST_DB_NAME ?? '')
+  ? process.env.TEST_DB_NAME!
+  : 'gymflow_test';
 
 function baseUrl(): string {
   if (process.env.TEST_DATABASE_URL) {
