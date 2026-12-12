@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/database.types';
+import { withScreenFlags } from '@/lib/whatsapp/flow-json';
 
 // Thin wrapper over the WhatsApp Cloud API send endpoint.
 //
@@ -198,7 +199,7 @@ export async function sendWhatsAppFlow(params: {
             // 'navigate' hands the client an entry screen and its initial data;
             // every subsequent screen comes from our data-exchange endpoint.
             flow_action: 'navigate',
-            flow_action_payload: { screen: params.screen, ...(params.data ? { data: params.data } : {}) },
+            flow_action_payload: { screen: params.screen, ...(params.data ? { data: withScreenFlags(params.data) } : {}) },
           },
         },
       },
