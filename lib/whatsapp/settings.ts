@@ -34,6 +34,8 @@ export type WhatsAppGymSettings = {
   welcomeMessage: string | null;
   aiEnabled: boolean;
   qrCheckinEnabled: boolean;
+  /** Only the live, time-limited door QR is accepted (checkin.ts). */
+  qrRotating: boolean;
 };
 
 export const GYM_COLUMNS =
@@ -63,13 +65,14 @@ export function gymHomeUrl(gym: Pick<WhatsAppGym, 'slug'>): string {
 export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): Promise<WhatsAppGymSettings> {
   const { data } = await admin
     .from('gym_whatsapp_settings')
-    .select('enabled, support_phone, app_home_url, welcome_message, ai_enabled, qr_checkin_enabled')
+    .select('enabled, support_phone, app_home_url, welcome_message, ai_enabled, qr_checkin_enabled, qr_rotating')
     .eq('gym_id', gym.id)
     .maybeSingle();
 
   const row = data as {
     enabled: boolean; support_phone: string | null; app_home_url: string | null;
     welcome_message: string | null; ai_enabled: boolean; qr_checkin_enabled: boolean;
+    qr_rotating: boolean;
   } | null;
 
   return {
@@ -83,6 +86,7 @@ export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): P
     welcomeMessage: row?.welcome_message ?? null,
     aiEnabled: row?.ai_enabled ?? false,
     qrCheckinEnabled: row?.qr_checkin_enabled ?? true,
+    qrRotating: row?.qr_rotating ?? false,
   };
 }
 

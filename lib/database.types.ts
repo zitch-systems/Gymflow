@@ -1242,6 +1242,7 @@ export type Database = {
           enabled: boolean
           gym_id: string
           qr_checkin_enabled: boolean
+          qr_rotating: boolean
           support_phone: string | null
           updated_at: string
           welcome_message: string | null
@@ -1254,6 +1255,7 @@ export type Database = {
           enabled?: boolean
           gym_id: string
           qr_checkin_enabled?: boolean
+          qr_rotating?: boolean
           support_phone?: string | null
           updated_at?: string
           welcome_message?: string | null
@@ -1265,6 +1267,7 @@ export type Database = {
           enabled?: boolean
           gym_id?: string
           qr_checkin_enabled?: boolean
+          qr_rotating?: boolean
           support_phone?: string | null
           updated_at?: string
           welcome_message?: string | null
@@ -3781,9 +3784,47 @@ export type Database = {
         }
         Relationships: []
       }
+      whatsapp_contact_gyms: {
+        Row: {
+          contact_id: string
+          first_seen_at: string
+          gym_id: string
+          last_seen_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          first_seen_at?: string
+          gym_id: string
+          last_seen_at?: string
+        }
+        Update: {
+          contact_id?: string
+          first_seen_at?: string
+          gym_id?: string
+          last_seen_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "whatsapp_contact_gyms_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "whatsapp_contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "whatsapp_contact_gyms_gym_id_fkey"
+            columns: ["gym_id"]
+            isOneToOne: false
+            referencedRelation: "gyms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       whatsapp_contacts: {
         Row: {
           active_gym_id: string | null
+          autolink_blocked_profile_id: string | null
           blocked: boolean
           created_at: string
           display_name: string | null
@@ -3801,6 +3842,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           active_gym_id?: string | null
+          autolink_blocked_profile_id?: string | null
           blocked?: boolean
           created_at?: string
           display_name?: string | null
@@ -3817,6 +3859,7 @@ export type Database = {
         }
         Update: {
           active_gym_id?: string | null
+          autolink_blocked_profile_id?: string | null
           blocked?: boolean
           created_at?: string
           display_name?: string | null
@@ -3837,6 +3880,13 @@ export type Database = {
             columns: ["active_gym_id"]
             isOneToOne: false
             referencedRelation: "gyms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "whatsapp_contacts_autolink_blocked_profile_id_fkey"
+            columns: ["autolink_blocked_profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
           {

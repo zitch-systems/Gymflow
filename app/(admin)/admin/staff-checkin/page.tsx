@@ -8,7 +8,8 @@ import { createClient } from '@/lib/supabase/server';
 import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { CheckInButton } from '@/components/admin/checkin-button';
 import { CodeRedeem } from '@/components/admin/code-redeem';
-import { qrDeepLink } from '@/lib/whatsapp/checkin';
+import { qrDeepLink, QR_WINDOW_SECONDS } from '@/lib/whatsapp/checkin';
+import { AutoRefresh } from '@/components/admin/auto-refresh';
 import { checkInMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Check-In' };
@@ -39,7 +40,12 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
   // the door. Null when the platform number or signing secret isn't configured,
   // and the panel simply doesn't render.
   const waNumber = process.env.WHATSAPP_BUSINESS_NUMBER || process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null;
-  const waLink = waNumber ? qrDeepLink(gym, waNumber) : null;
+  // A gym on "Live QR only" gets a time-limited code here instead of the
+  // printable one, and the page refreshes itself to keep it current.
+  const { data: waSettings } = await supabase
+    .from('gym_whatsapp_settings').select('qr_rotating').eq('gym_id', gym.id).maybeSingle();
+  const waRotating = Boolean((waSettings as { qr_rotating: boolean } | null)?.qr_rotating);
+  const waLink = waNumber ? qrDeepLink(gym, waNumber, { rotating: waRotating }) : null;
 
   // WAT day start, matching the open-visits query below and every other
   // check-in boundary in the codebase. This was `new Date(); setHours(0,0,0,0)`
@@ -142,21 +148,34 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
                 {/* eslint-disable-next-line @next/next/no-img-element -- generated data-URL QR */}
                 <img src={waQr} alt={`WhatsApp check-in QR for ${gym.name}`} width={132} height={132} />
               </div>
-              <p style={{ margin: 0 }}>
-                <strong>WhatsApp check-in.</strong> Members point their camera at this one — WhatsApp opens with the
-                message ready, they hit send, and they’re in. It writes the same visit record as the QR above, so your
-                numbers and history stay in one place.
-              </p>
-              <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
-                <a
-                  className="gf-btn gf-btn-secondary gf-btn-sm"
-                  href={waQr}
-                  download={`gymflow-${gym.slug}-whatsapp-qr.png`}
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Download strokeWidth={2} size={15} /> Download PNG
-                </a>
-              </div>
+              {waRotating ? (
+                <>
+                  <AutoRefresh seconds={60} />
+                  <p style={{ margin: 0 }}>
+                    <strong>Live WhatsApp check-in.</strong> Keep this screen at reception. The code changes every{' '}
+                    {Math.round(QR_WINDOW_SECONDS / 60)} minutes, so a photo of it stops working. Members point their camera at it,
+                    hit send in WhatsApp, and they’re in.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: 0 }}>
+                    <strong>WhatsApp check-in.</strong> Members point their camera at this one — WhatsApp opens with the
+                    message ready, they hit send, and they’re in. It writes the same visit record as the QR above, so your
+                    numbers and history stay in one place.
+                  </p>
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+                    <a
+                      className="gf-btn gf-btn-secondary gf-btn-sm"
+                      href={waQr}
+                      download={`gymflow-${gym.slug}-whatsapp-qr.png`}
+                      style={{ textDecoration: 'none' }}
+                    >
+                      <Download strokeWidth={2} size={15} /> Download PNG
+                    </a>
+                  </div>
+                </>
+              )}
             </div>
           )}
           <CodeRedeem />

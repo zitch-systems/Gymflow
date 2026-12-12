@@ -259,14 +259,16 @@ async function handleSignin(
     return screen(SCREEN.signIn, { gym_name: gymName, error: res.error });
   }
 
-  await attachContact(admin, session, res.userId, res.gym.id);
+  await attachContact(admin, session, res.userId, res.gym?.id ?? null);
   await consumeFlowSession(admin, session.flow_token);
 
   const first = (res.fullName ?? '').trim().split(/\s+/)[0];
   return screen(SCREEN.done, {
     headline: first ? `Welcome back, ${first}` : 'Welcome back',
-    detail:
-      `You're signed in to ${res.gym.name}. Close this and send “menu” to check in, see your remaining days, or renew.`,
+    detail: res.gym
+      ? `You're signed in to ${res.gym.name}. Close this and send “menu” to check in, see your remaining days, or renew.`
+      // Several gyms on this account and none named: the chat asks which.
+      : `You're signed in. Close this and send “menu” — I'll ask which of your gyms you mean.`,
   });
 }
 
@@ -275,7 +277,7 @@ async function attachContact(
   admin: ReturnType<typeof createAdminClient>,
   session: FlowSession,
   profileId: string,
-  gymId: string,
+  gymId: string | null,
 ) {
   const contact = await contactByWaId(admin, session.wa_id);
   if (contact) await linkContact(admin, contact.id, { profileId, gymId });

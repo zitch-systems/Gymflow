@@ -19,10 +19,13 @@ export type WhatsAppContact = {
    *  contact that was merely auto-linked by phone-number match — that proves
    *  read access to membership state, not the right to spend on it. */
   verified_at: string | null;
+  /** The profile this number was signed out of. Phone auto-link never
+   *  re-attaches it (see unlinkContact); a Flow sign-in clears it. */
+  autolink_blocked_profile_id: string | null;
 };
 
 const CONTACT_COLS =
-  'id, wa_id, profile_id, active_gym_id, display_name, state, opted_in, blocked, last_inbound_at, verified_at';
+  'id, wa_id, profile_id, active_gym_id, display_name, state, opted_in, blocked, last_inbound_at, verified_at, autolink_blocked_profile_id';
 
 /**
  * Find or create the contact row for an inbound WhatsApp message.
@@ -60,9 +63,11 @@ export async function upsertContact(
     }
     // An unlinked contact gets another chance to be recognised on every
     // message — the gym may have added their number since they last wrote.
+    // ...except the account it was signed out of: re-linking that one would
+    // undo "Sign out" / "Not me" on the very next message.
     if (!contact.profile_id) {
       const found = await findProfileByWaId(admin, waId);
-      if (found) {
+      if (found && found.profileId !== contact.autolink_blocked_profile_id) {
         patch.profile_id = found.profileId;
         if (!contact.active_gym_id && found.gymId) patch.active_gym_id = found.gymId;
       }
@@ -106,11 +111,13 @@ export async function findProfileByWaId(
   admin: Admin,
   waId: string,
 ): Promise<{ profileId: string; gymId: string | null } | null> {
+  // Nigerian numbers are stored in several spellings; anyone else's only as
+  // "+<digits>" or "<digits>".
   const local = waIdToLocal(waId);
-  if (!local) return null;
+  const variants = local ? phoneVariants(local) : [`+${waId}`, waId];
 
   const { data: profiles } = await admin
-    .from('profiles').select('id').in('phone', phoneVariants(local)).limit(2);
+    .from('profiles').select('id').in('phone', variants).limit(2);
   const rows = (profiles as { id: string }[] | null) ?? [];
   // Two profiles sharing a phone number is a data problem, not something to
   // resolve by coin flip — linking the wrong one would expose one member's
@@ -134,16 +141,19 @@ export async function activeGymIds(admin: Admin, profileId: string): Promise<str
   return Array.from(new Set(ids));
 }
 
-/** Attach a contact to a profile + gym after a successful Flow sign-in/up. */
 /**
  * Bind a contact to the account it just proved itself as, through the Flow.
  * This is the ONLY writer of verified_at — everything that gates a
  * money-moving action on being verified relies on that being true.
+ *
+ * gymId is null when the account belongs to several gyms and none was named:
+ * the conversation then asks which one (router.ts resolveGym) rather than this
+ * picking one for them. A proven sign-in also lifts any sign-out marker.
  */
 export async function linkContact(
   admin: Admin,
   contactId: string,
-  params: { profileId: string; gymId: string },
+  params: { profileId: string; gymId: string | null },
 ): Promise<void> {
   const now = new Date().toISOString();
   await admin
@@ -152,9 +162,11 @@ export async function linkContact(
       profile_id: params.profileId,
       active_gym_id: params.gymId,
       verified_at: now,
+      autolink_blocked_profile_id: null,
       updated_at: now,
     })
     .eq('id', contactId);
+  if (params.gymId) await touchContactGym(admin, contactId, params.gymId);
 }
 
 /**
@@ -166,11 +178,24 @@ export async function linkContact(
  * active_gym_id is deliberately kept: the person is still standing in the same
  * gym, and asking them for the code again to sign back in would be pointless.
  */
-export async function unlinkContact(admin: Admin, contactId: string): Promise<void> {
+/**
+ * The profile it was attached to is remembered in autolink_blocked_profile_id,
+ * so upsertContact's phone-number match does not quietly link it straight back
+ * on the next message. Without that marker "Sign out" and "Not me" lasted
+ * exactly one message.
+ */
+export async function unlinkContact(
+  admin: Admin,
+  contact: Pick<WhatsAppContact, 'id' | 'profile_id'>,
+): Promise<void> {
+  const patch: Record<string, unknown> = {
+    profile_id: null, verified_at: null, updated_at: new Date().toISOString(),
+  };
+  if (contact.profile_id) patch.autolink_blocked_profile_id = contact.profile_id;
   await admin
     .from('whatsapp_contacts')
-    .update({ profile_id: null, verified_at: null, updated_at: new Date().toISOString() })
-    .eq('id', contactId);
+    .update(patch as never)
+    .eq('id', contact.id);
 }
 
 export async function setActiveGym(admin: Admin, contactId: string, gymId: string): Promise<void> {
@@ -178,6 +203,32 @@ export async function setActiveGym(admin: Admin, contactId: string, gymId: strin
     .from('whatsapp_contacts')
     .update({ active_gym_id: gymId, updated_at: new Date().toISOString() })
     .eq('id', contactId);
+}
+
+/**
+ * Record that this contact is talking to this gym. The staff inbox, its RLS
+ * policy and the reply action all read this table, so a member who switches
+ * to another gym stays visible to the first one's staff.
+ *
+ * Returns true the first time the pair is seen — the moment a gym's welcome
+ * message belongs to.
+ */
+export async function touchContactGym(admin: Admin, contactId: string, gymId: string): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { data: inserted } = await admin
+    .from('whatsapp_contact_gyms')
+    .upsert(
+      { contact_id: contactId, gym_id: gymId, first_seen_at: now, last_seen_at: now },
+      { onConflict: 'contact_id,gym_id', ignoreDuplicates: true },
+    )
+    .select('contact_id');
+  if ((inserted as unknown[] | null)?.length) return true;
+  await admin
+    .from('whatsapp_contact_gyms')
+    .update({ last_seen_at: now })
+    .eq('contact_id', contactId)
+    .eq('gym_id', gymId);
+  return false;
 }
 
 /**
@@ -237,9 +288,23 @@ export async function contactForProfile(
   profileId: string,
   phone: string | null,
 ): Promise<WhatsAppContact | null> {
+  // profile_id is not unique (a member can sign in from two numbers), so take
+  // the most recently active one rather than letting maybeSingle() error out
+  // and silently fall through to the phone match.
   const { data } = await admin
-    .from('whatsapp_contacts').select(CONTACT_COLS).eq('profile_id', profileId).maybeSingle();
+    .from('whatsapp_contacts').select(CONTACT_COLS).eq('profile_id', profileId)
+    .order('last_inbound_at', { ascending: false, nullsFirst: false })
+    .limit(1).maybeSingle();
   if (data) return data as WhatsAppContact;
   const waId = canonicalWaId(phone ?? '');
-  return waId ? contactByWaId(admin, waId) : null;
+  if (!waId) return null;
+  const byPhone = await contactByWaId(admin, waId);
+  // The number on file is only this member's to message if the contact behind
+  // it is not someone else's account and has not disowned this one. A number
+  // that signed out, said "Not me", or now belongs to another profile gets
+  // nothing about this membership.
+  if (!byPhone) return null;
+  if (byPhone.profile_id && byPhone.profile_id !== profileId) return null;
+  if (byPhone.autolink_blocked_profile_id === profileId) return null;
+  return byPhone;
 }

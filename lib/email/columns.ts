@@ -9,7 +9,9 @@
 /** Columns branding + gating need. Mirrors what templates actually read. */
 export const GYM_EMAIL_COLUMNS =
   'id, name, slug, email, phone, city, state, address, logo_url, brand_color, subscription_plan, '
-  + 'notif_renewal_nudges, notif_payment_receipts, notif_class_reminders, notif_membership_updates';
+  + 'notif_renewal_nudges, notif_payment_receipts, notif_class_reminders, notif_membership_updates, '
+  // Not branding, but the renewal path gates WhatsApp on gymCanUse, which needs it.
+  + 'legacy_full_access';
 
 export type EmailGym = {
   id: string;
@@ -27,6 +29,7 @@ export type EmailGym = {
   notif_payment_receipts: boolean | null;
   notif_class_reminders: boolean | null;
   notif_membership_updates: boolean | null;
+  legacy_full_access?: boolean | null;
 };
 
 export type EmailContact = {

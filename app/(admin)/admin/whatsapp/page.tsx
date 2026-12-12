@@ -51,16 +51,22 @@ export default async function AdminWhatsApp() {
     { data: aiSettingsRow },
     { data: providerRows },
   ] = await Promise.all([
-    supabase.from('whatsapp_contacts').select('id', { count: 'exact', head: true }).eq('active_gym_id', gym.id),
-    supabase.from('whatsapp_contacts').select('id', { count: 'exact', head: true }).eq('active_gym_id', gym.id).not('profile_id', 'is', null),
+    // Scoped by whatsapp_contact_gyms — every contact that has talked to this
+    // gym — not by active_gym_id, which follows the member to whichever gym
+    // they named last and used to drop them out of this inbox mid-conversation.
+    supabase.from('whatsapp_contact_gyms').select('contact_id', { count: 'exact', head: true }).eq('gym_id', gym.id),
+    supabase.from('whatsapp_contact_gyms').select('contact_id, whatsapp_contacts!inner(profile_id)', { count: 'exact', head: true })
+      .eq('gym_id', gym.id).not('whatsapp_contacts.profile_id', 'is', null),
     supabase.from('whatsapp_messages').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id).gte('created_at', sevenDaysAgoIso),
     supabase.from('whatsapp_payment_intents').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id).eq('status', 'pending'),
     // profiles rides along via the whatsapp_contacts_profile_id_fkey embed so
-    // the Members tab can show a real name/email without an N+1 fetch.
-    supabase.from('whatsapp_contacts')
-      .select('id, wa_id, display_name, profile_id, opted_in, blocked, last_inbound_at, last_outbound_at, profiles(full_name, email)')
-      .eq('active_gym_id', gym.id)
-      .order('last_inbound_at', { ascending: false, nullsFirst: false })
+    // the Members tab can show a real name/email without an N+1 fetch. The FK
+    // is named because the contact has a second one to profiles
+    // (autolink_blocked_profile_id), which makes a bare embed ambiguous.
+    supabase.from('whatsapp_contact_gyms')
+      .select('last_seen_at, whatsapp_contacts!inner(id, wa_id, display_name, profile_id, opted_in, blocked, last_inbound_at, last_outbound_at, profiles!whatsapp_contacts_profile_id_fkey(full_name, email))')
+      .eq('gym_id', gym.id)
+      .order('last_seen_at', { ascending: false })
       .limit(200),
     supabase.from('gym_whatsapp_settings').select('*').eq('gym_id', gym.id).maybeSingle(),
     // api_key_encrypted is intentionally absent — the column-scoped SELECT
@@ -80,7 +86,10 @@ export default async function AdminWhatsApp() {
     opted_in: boolean; blocked: boolean; last_inbound_at: string | null; last_outbound_at: string | null;
     profiles: { full_name: string | null; email: string | null } | null;
   };
-  const contacts: ContactRow[] = ((contactRows ?? []) as unknown as RawContact[]).map((c) => ({
+  const rawContacts = ((contactRows ?? []) as unknown as { whatsapp_contacts: RawContact | null }[])
+    .map((r) => r.whatsapp_contacts)
+    .filter((c): c is RawContact => Boolean(c));
+  const contacts: ContactRow[] = rawContacts.map((c) => ({
     id: c.id,
     waId: c.wa_id,
     displayName: c.display_name,
@@ -94,7 +103,7 @@ export default async function AdminWhatsApp() {
 
   const wa = waSettingsRow as {
     enabled: boolean; support_phone: string | null; app_home_url: string | null;
-    welcome_message: string | null; qr_checkin_enabled: boolean;
+    welcome_message: string | null; qr_checkin_enabled: boolean; qr_rotating: boolean | null;
   } | null;
 
   const ai = aiSettingsRow as {
@@ -127,6 +136,7 @@ export default async function AdminWhatsApp() {
         appHomeUrl: wa?.app_home_url ?? null,
         welcomeMessage: wa?.welcome_message ?? null,
         qrCheckinEnabled: wa?.qr_checkin_enabled ?? true,
+        qrRotating: wa?.qr_rotating ?? false,
       }}
       aiSettings={{
         providerSlug: ai?.provider_slug ?? null,

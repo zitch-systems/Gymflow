@@ -47,14 +47,29 @@ describe('canonicalWaId', () => {
     const canonical = new Set(spellings.map((s) => canonicalWaId(s)));
     expect(canonical.size).toBe(1);
   });
+  it('keeps a foreign number instead of dropping the member', () => {
+    // Meta sends wa_ids as international digits. A member on a UK or US SIM
+    // used to get null here, and every message from them vanished.
+    expect(canonicalWaId('447700900123')).toBe('447700900123');
+    expect(canonicalWaId('+1 202 555 0123')).toBe('12025550123');
+    expect(canonicalWaId(canonicalWaId('447700900123'))).toBe('447700900123');
+  });
+  it('refuses a local spelling with no country code, and junk', () => {
+    expect(canonicalWaId('0000000000')).toBeNull();
+    expect(canonicalWaId('12345')).toBeNull();
+    expect(canonicalWaId('')).toBeNull();
+  });
 });
 
 describe('formatWaId', () => {
   it('renders a readable number for the admin table', () => {
     expect(formatWaId('2348031234567')).toBe('+234 803 123 4567');
   });
+  it('shows a foreign number in E.164 form', () => {
+    expect(formatWaId('12025550123')).toBe('+12025550123');
+  });
   it('passes unrecognised input straight through rather than losing it', () => {
-    expect(formatWaId('12025550123')).toBe('12025550123');
+    expect(formatWaId('abc')).toBe('abc');
   });
 });
 

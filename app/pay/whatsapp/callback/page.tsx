@@ -6,7 +6,10 @@ export const metadata = { title: 'Payment', robots: { index: false, follow: fals
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const WA_NUMBER = (process.env.WHATSAPP_BUSINESS_NUMBER ?? '2349169582776').replace(/\D/g, '');
+// No hard-coded fallback: a preview or staging deploy without the variable
+// used to send paying members to the production number. Unset means no
+// "Return to WhatsApp" button, not a guess.
+const WA_NUMBER = (process.env.WHATSAPP_BUSINESS_NUMBER ?? '').replace(/\D/g, '') || null;
 
 // Paystack redirects here after a checkout started from WhatsApp. Unlike
 // /dashboard/renew/callback, this page must NOT require a signed-in web
@@ -49,14 +52,14 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
     }
   }
 
-  const waUrl = `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent('menu')}`;
+  const waUrl = WA_NUMBER ? `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent('menu')}` : null;
 
   return (
     <div className="ds-member">
       <main id="main-content" className="view on" data-v="whatsapp-pay-callback">
         {/* Best-effort auto-return; the button below is the reliable path on
             browsers (mostly in-app WebViews) that block a scripted redirect. */}
-        {outcome === 'paid' && <meta httpEquiv="refresh" content={`2;url=${waUrl}`} />}
+        {outcome === 'paid' && waUrl && <meta httpEquiv="refresh" content={`2;url=${waUrl}`} />}
         <div className="pay-result">
           <div className={`pay-ic ${outcome === 'failed' ? 'bad' : 'ok'}`}>
             {outcome === 'paid' ? <CheckCircle2 strokeWidth={1.7} />
@@ -65,9 +68,13 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
           </div>
           <h1>{outcome === 'paid' ? 'Payment successful' : outcome === 'pending' ? 'Payment received' : 'Payment not completed'}</h1>
           <p>{msg}</p>
-          <a href={waUrl} className="gf-btn gf-btn-primary gf-btn-full gf-btn-lg" style={{ textDecoration: 'none', marginTop: 6 }}>
-            Return to WhatsApp <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
-          </a>
+          {waUrl ? (
+            <a href={waUrl} className="gf-btn gf-btn-primary gf-btn-full gf-btn-lg" style={{ textDecoration: 'none', marginTop: 6 }}>
+              Return to WhatsApp <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
+            </a>
+          ) : (
+            <p>You can close this page and go back to your WhatsApp chat.</p>
+          )}
         </div>
       </main>
     </div>

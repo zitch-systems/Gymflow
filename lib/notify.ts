@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { gymHasFeature } from '@/lib/entitlements';
+import { gymCanUse } from '@/lib/entitlements';
 import { firstName, fmtDate, watDateISO } from '@/lib/format';
 import { sendMessage, smsSafeGymName } from '@/lib/sms';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -56,6 +56,8 @@ export type NotifyGym = {
   address?: string | null;
   logo_url?: string | null;
   brand_color?: string | null;
+  /** Grandfathered gyms keep WhatsApp reminders below Growth (gymCanUse). */
+  legacy_full_access?: boolean | null;
 };
 
 /**
@@ -177,7 +179,10 @@ export async function deliverRenewalReminder(
     }));
   }
 
-  if (to.phone && gymHasFeature({ subscription_plan: gym.subscription_plan ?? null }, 'whatsapp_reminders')) {
+  // gymCanUse, not gymHasFeature: legacy gyms were promised continued WhatsApp
+  // access, and every other WhatsApp surface (the console, its actions, the
+  // channel itself) already honours that. This one alone dropped their reminders.
+  if (to.phone && gymCanUse({ subscription_plan: gym.subscription_plan ?? null, legacy_full_access: gym.legacy_full_access ?? null }, 'whatsapp_reminders')) {
     // Prefer the WhatsApp Cloud API: it reaches the member in the same thread
     // they check in and pay from, carries Renew / My membership buttons that
     // lead straight back into the flow, and honours their opt-out. Termii
