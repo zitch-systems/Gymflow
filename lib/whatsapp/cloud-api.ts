@@ -19,7 +19,7 @@ export type WhatsAppSendResult =
 
 type Admin = SupabaseClient<Database>;
 
-const GRAPH_VERSION = process.env.WHATSAPP_GRAPH_VERSION || 'v25.0';
+const GRAPH_VERSION = process.env.WHATSAPP_GRAPH_VERSION || 'v27.0';
 
 /** The number every gym's members message. One WABA fronts the whole platform. */
 export function defaultPhoneNumberId(): string | null {

@@ -132,7 +132,7 @@ export function loadConfig(): Config {
     metaAppSecret: optionalEnv('META_APP_SECRET'),
     connectorApiKey,
     port: intEnv('PORT', 8787),
-    graphApiVersion: optionalEnv('META_GRAPH_API_VERSION') ?? 'v21.0',
+    graphApiVersion: optionalEnv('META_GRAPH_API_VERSION') ?? 'v27.0',
     graphApiBaseUrl,
     graphTimeoutMs: intEnv('GRAPH_TIMEOUT_MS', 10_000),
     rateLimitWindowMs: intEnv('RATE_LIMIT_WINDOW_MS', 60_000),
