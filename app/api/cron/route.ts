@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import { createClient as createSb } from '@supabase/supabase-js';
-import { deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
+import { deliverMembershipExpired, deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
 import { expireStaleIntents } from '@/lib/whatsapp/payments';
 import { firstName, fmt12Hr, fmtDate, watDateISO, watDayStartUtc } from '@/lib/format';
 import { gymBillingState } from '@/lib/platform-plans';
@@ -458,6 +458,79 @@ export async function GET(req: Request) {
     } catch { bestEffortWarnings++; }
   }
 
+  // Membership expired — one notice, the day after the end date. Best-effort:
+  // unlike the reminder above it is not the message that keeps someone
+  // training, so a failure here is a warning, not a failed run.
+  //
+  // The notifications row doubles as the send ledger, the way it does for
+  // reminders: a second run on the same day finds it and sends nothing. A
+  // member who already holds a later subscription at the gym renewed in time
+  // and is skipped — "your membership ended" is false for them.
+  let expiredNoticesSent = 0;
+  if (admin) {
+    try {
+      const yesterday = watDay(-1);
+      const { data: lapsed, error: lapsedError } = await admin.from('member_subscriptions')
+        .select('id, member_id, gym_id, end_date, membership_plans(name)')
+        .in('status', ['active', 'past_due', 'expired']).eq('end_date', yesterday);
+      if (lapsedError) throw new Error(lapsedError.message);
+
+      const ended = (lapsed ?? []).filter((s) => s.member_id && s.gym_id).slice(0, 200);
+      if (ended.length) {
+        const memberIds = [...new Set(ended.map((s) => s.member_id as string))];
+        const [{ data: renewed, error: renewedError }, { data: already, error: alreadyError }] = await Promise.all([
+          admin.from('member_subscriptions').select('member_id, gym_id')
+            .in('member_id', memberIds).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
+            .gt('end_date', yesterday),
+          admin.from('notifications').select('user_id, metadata->>subscription_id')
+            .eq('metadata->>kind', 'membership_expired').in('user_id', memberIds),
+        ]);
+        if (renewedError || alreadyError) throw new Error((renewedError ?? alreadyError)!.message);
+
+        const stillCovered = new Set((renewed ?? []).map((r) => `${r.member_id}:${r.gym_id}`));
+        const told = new Set(
+          (already ?? []).map((d: { user_id: string | null; subscription_id?: string | null }) => `${d.user_id}:${d.subscription_id}`),
+        );
+        const fresh = ended.filter((s) => !stillCovered.has(`${s.member_id}:${s.gym_id}`) && !told.has(`${s.member_id}:${s.id}`));
+
+        if (fresh.length) {
+          const [{ data: contacts, error: contactsError }, { data: gyms, error: gymsError }] = await Promise.all([
+            admin.from('profiles').select('id, email, phone, full_name, notification_email').in('id', fresh.map((s) => s.member_id as string)),
+            admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', [...new Set(fresh.map((s) => s.gym_id as string))])
+              .not('status', 'in', OFFLINE_GYM_FILTER),
+          ]);
+          if (contactsError || gymsError) throw new Error((contactsError ?? gymsError)!.message);
+          const contactById = new Map((contacts ?? []).map((c) => [c.id, c]));
+          const gymById = new Map(((gyms ?? []) as unknown as NotifyGym[]).map((g) => [g.id, g]));
+          const sendable = fresh.filter((s) => contactById.has(s.member_id as string) && gymById.has(s.gym_id as string));
+
+          if (sendable.length) {
+            const { error: ledgerError } = await admin.from('notifications').insert(sendable.map((s) => ({
+              gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
+              title: 'Membership expired',
+              body: `Your membership ended on ${fmtDate(s.end_date)}. Renew to start training again.`,
+              metadata: { kind: 'membership_expired', subscription_id: s.id },
+            })));
+            if (ledgerError) throw new Error(ledgerError.message);
+
+            await inSlices(sendable, 10, async (s) => {
+              const c = contactById.get(s.member_id as string)!;
+              const g = gymById.get(s.gym_id as string)!;
+              const planRel = s.membership_plans as { name: string } | { name: string }[] | null;
+              const planName = Array.isArray(planRel) ? planRel[0]?.name ?? null : planRel?.name ?? null;
+              const outcome = await deliverMembershipExpired(
+                g,
+                { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
+                { endDate: s.end_date as string, planName },
+              );
+              if (outcome.email || outcome.whatsapp) expiredNoticesSent++;
+            });
+          }
+        }
+      }
+    } catch { bestEffortWarnings++; }
+  }
+
   // WhatsApp housekeeping. Checkouts that were started and never finished are
   // marked abandoned so the gym's WhatsApp tab shows the truth rather than an
   // ever-growing list of things that look in-flight; expired Flow sessions and
@@ -482,7 +555,7 @@ export async function GET(req: Request) {
   return Response.json({
     ok: true, warmed: true, serviceRole: Boolean(admin),
     remindersCreated, trialNoticesSent, classDigestsSent, freezesResumed, freezeNoticesSent, staleVisitsClosed,
-    intentsExpired, bestEffortWarnings,
+    expiredNoticesSent, intentsExpired, bestEffortWarnings,
   });
   } catch (error) {
     if (admin) await markJobFailed(admin, 'notifications', error).catch(() => undefined);

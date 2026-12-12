@@ -163,7 +163,7 @@ export async function confirmWhatsAppPayment(
       components: [{ type: 'body', parameters: [
         { type: 'text', text: gymName },
         { type: 'text', text: amount },
-        { type: 'text', text: endDate ?? 'your current end date' },
+        { type: 'text', text: endDate ? fmtDate(endDate) : 'your current end date' },
       ] }],
     });
     await logOutbound(admin, {
@@ -224,7 +224,7 @@ async function confirmForMember(
     components: [{ type: 'body', parameters: [
       { type: 'text', text: gym.name },
       { type: 'text', text: amount },
-      { type: 'text', text: endDate ?? 'your current end date' },
+      { type: 'text', text: endDate ? fmtDate(endDate) : 'your current end date' },
     ] }],
   });
   await logOutbound(admin, {
@@ -413,6 +413,78 @@ export async function sendRenewalReminder(
     await logOutbound(admin, {
       contactId: contact.id, gymId: params.gymId, kind: 'template',
       body: `Renewal reminder — ${params.daysLeft}d`, authoredBy: 'system', result: res,
+    });
+    return { sent: res.ok, skipped: res.ok ? null : res.error };
+  } catch (e) {
+    return { sent: false, skipped: (e as Error).message };
+  }
+}
+
+/**
+ * Tell a member their membership has ended, once, the day after it lapses.
+ *
+ * The template for this was approved on Meta long before anything sent it, so
+ * a lapsed member heard nothing on the channel they renew from. Same stops as
+ * the renewal reminder — it is a nudge, so "stop" silences it.
+ */
+export async function sendMembershipExpired(
+  admin: Admin,
+  params: {
+    memberId: string;
+    memberPhone: string | null;
+    memberFirstName: string | null;
+    gymId: string;
+    endDate: string;
+  },
+): Promise<ReminderOutcome> {
+  try {
+    const contact = await contactForProfile(admin, params.memberId, params.memberPhone);
+    if (!contact) return { sent: false, skipped: 'no whatsapp contact' };
+    if (!contact.opted_in) return { sent: false, skipped: 'opted out' };
+    if (contact.blocked) return { sent: false, skipped: 'blocked' };
+
+    const gym = await gymById(admin, params.gymId);
+    if (!gym) return { sent: false, skipped: 'gym missing' };
+    const settings = await loadGymWhatsAppSettings(admin, gym);
+    if (!settings.enabled) return { sent: false, skipped: 'channel disabled' };
+
+    const name = params.memberFirstName ?? 'there';
+    const endDate = fmtDate(params.endDate) || params.endDate;
+
+    if (insideWindow(contact.last_inbound_at)) {
+      const res = await sendWhatsAppButtons({
+        to: contact.wa_id,
+        body: `Hi ${name} — your ${gym.name} membership ended on ${endDate}.\n\nRenew any time to pick up where you left off.`,
+        buttons: [
+          { id: 'menu:renew', title: 'Renew now' },
+          { id: 'menu:support', title: 'Contact gym' },
+        ],
+      });
+      await logOutbound(admin, {
+        contactId: contact.id, gymId: params.gymId, kind: 'buttons',
+        body: 'Membership expired notice', authoredBy: 'system', result: res,
+      });
+      return { sent: res.ok, skipped: res.ok ? null : res.error };
+    }
+
+    const res = await sendWhatsAppTemplate({
+      to: contact.wa_id,
+      name: TEMPLATES.membershipExpired.name,
+      language: TEMPLATES.membershipExpired.language,
+      components: [
+        { type: 'body', parameters: [
+          { type: 'text', text: name },
+          { type: 'text', text: gym.name },
+          { type: 'text', text: endDate },
+        ] },
+        // One QUICK_REPLY button on the approved template; the payload is what
+        // makes the tap route like the in-window "Renew now".
+        { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'menu:renew' }] },
+      ],
+    });
+    await logOutbound(admin, {
+      contactId: contact.id, gymId: params.gymId, kind: 'template',
+      body: 'Membership expired notice', authoredBy: 'system', result: res,
     });
     return { sent: res.ok, skipped: res.ok ? null : res.error };
   } catch (e) {

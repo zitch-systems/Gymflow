@@ -5,10 +5,10 @@ import { firstName, fmtDate, watDateISO } from '@/lib/format';
 import { sendMessage, smsSafeGymName } from '@/lib/sms';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { whatsappConfigured } from '@/lib/whatsapp/cloud-api';
-import { notifyDoorEvent, sendRenewalReminder, type DoorAction } from '@/lib/whatsapp/notify';
+import { notifyDoorEvent, sendMembershipExpired, sendRenewalReminder, type DoorAction } from '@/lib/whatsapp/notify';
 import type { EmailContent } from '@/lib/email/layout';
 import { memberAppUrl, sendGymEmail, type EmailCategory } from '@/lib/email/send';
-import { MEMBER_TEMPLATES, paymentFailed, receipt, renewalReminder } from '@/lib/email/templates/member';
+import { MEMBER_TEMPLATES, membershipExpired, paymentFailed, receipt, renewalReminder } from '@/lib/email/templates/member';
 
 // Member-facing delivery beyond the in-app inbox. Until now every
 // notification was channel:'in_app' only — reminders and receipts never
@@ -218,6 +218,52 @@ export async function deliverRenewalReminder(
       delivered = r.ok;
     }
     out.whatsapp = delivered;
+  }
+
+  return out;
+}
+
+// Membership expired: the one message after the end date, email on every tier
+// and WhatsApp on Growth+. Same renewal-nudges toggle as the reminder — a gym
+// that switched nudges off does not want the follow-up either.
+//
+// WhatsApp goes through the Cloud API only. There is no Termii fallback here:
+// the reminder before the end date already covered members with no thread,
+// and a second cold message after it is the one people report as spam.
+export async function deliverMembershipExpired(
+  gym: NotifyGym,
+  to: NotifyRecipient,
+  opts: { endDate: string; planName?: string | null },
+): Promise<DeliveryOutcome> {
+  const out: DeliveryOutcome = { email: false, whatsapp: false };
+  if (gym.notif_renewal_nudges === false) return out;
+
+  if (to.email) {
+    out.email = await sendMemberTemplate(gym, to, MEMBER_TEMPLATES.membershipExpired, membershipExpired({
+      gymName: gymNameOf(gym),
+      firstName: firstName(to.fullName),
+      endDate: fmtDate(opts.endDate),
+      renewUrl: memberAppUrl(gym, '/dashboard/renew'),
+      planName: opts.planName ?? null,
+    }));
+  }
+
+  if (
+    to.memberId && whatsappConfigured()
+    && gymCanUse({ subscription_plan: gym.subscription_plan ?? null, legacy_full_access: gym.legacy_full_access ?? null }, 'whatsapp_reminders')
+  ) {
+    try {
+      const res = await sendMembershipExpired(createAdminClient(), {
+        memberId: to.memberId,
+        memberPhone: to.phone ?? null,
+        memberFirstName: firstName(to.fullName),
+        gymId: gym.id,
+        endDate: opts.endDate,
+      });
+      out.whatsapp = res.sent;
+    } catch (e) {
+      console.error('[notify] whatsapp expired notice failed:', (e as Error).message);
+    }
   }
 
   return out;

@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fmtNaira } from '@/lib/format';
+import { fmtDate, fmtNaira } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
   logInbound, logOutbound, markRead,
@@ -501,7 +501,7 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   if (!snap.active) {
     return ctx.buttons(
-      `Your ${gym.name} membership expired on ${snap.endDate}.\n\nRenew to start training again.`,
+      `Your ${gym.name} membership expired on ${fmtDate(snap.endDate)}.\n\nRenew to start training again.`,
       [{ id: 'menu:renew', title: 'Renew now' }, { id: 'menu:support', title: 'Contact gym' }],
     );
   }
@@ -510,7 +510,7 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
   const lines = [
     `${gym.name} — membership active`,
     snap.planName ? `Package: ${snap.planName}` : null,
-    `Expires: ${snap.endDate}`,
+    `Expires: ${fmtDate(snap.endDate)}`,
     `Days left: ${days}`,
     snap.inGracePeriod ? '\nYour last payment didn’t clear, but you can still train until the date above.' : null,
     days <= 7 ? '\nRenewing early adds to your current end date — you don’t lose the days you’ve paid for.' : null,
@@ -606,7 +606,7 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
 
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const intro = snap.active && snap.endDate
-    ? `Your membership runs to ${snap.endDate}. Renewing adds to that date.\n\nPick a package:`
+    ? `Your membership runs to ${fmtDate(snap.endDate)}. Renewing adds to that date.\n\nPick a package:`
     : 'Pick a package to get started:';
 
   await ctx.list(
@@ -687,7 +687,7 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
   // starts now, and finds it starts in three weeks, has been misled by silence.
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const stacking = snap.active && snap.endDate
-    ? `\n\nThis is a renewal — your membership runs to ${snap.endDate}, and these days are added on top of that date. You don’t lose what you’ve already paid for.`
+    ? `\n\nThis is a renewal — your membership runs to ${fmtDate(snap.endDate)}, and these days are added on top of that date. You don’t lose what you’ve already paid for.`
     : '';
   const trainerLine = withTrainer ? '\nIncludes a private trainer.' : '';
 

@@ -7,7 +7,7 @@ import { IDS, seed } from './seed';
 import { handleInboundMessage } from '@/lib/whatsapp/router';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { QR_WINDOW_SECONDS, signGymQrToken, signRotatingGymQrToken, verifyGymQrToken } from '@/lib/whatsapp/checkin';
-import { sendRenewalReminder } from '@/lib/whatsapp/notify';
+import { sendMembershipExpired, sendRenewalReminder } from '@/lib/whatsapp/notify';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import type { IncomingWhatsAppMessage } from '@/lib/whatsapp/inbound';
 
@@ -415,6 +415,26 @@ describe('audit fixes', () => {
     );
     // The date reads like a date, not an ISO string.
     expect(fetchedBodies.at(-1)).not.toContain('2026-12-20');
+  });
+
+  it('sends the expired template with a renew payload and a readable date', async () => {
+    await seedContact(IDS.gymA); // never messaged in: outside the window → template
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-token';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '1245745388626014';
+    fetchReply = () => ({ messages: [{ id: 'wamid.OUT-EXP' }] });
+
+    const res = await asSuperuser((c) => sendMembershipExpired(pgrest(c) as never, {
+      memberId: IDS.memberA, memberPhone: null, memberFirstName: 'Ada',
+      gymId: IDS.gymA, endDate: '2026-12-11',
+    }));
+    expect(res.sent).toBe(true);
+
+    const sent = JSON.parse(fetchedBodies.at(-1)!);
+    expect(sent.template.name).toBe('gymflow_membership_expired');
+    expect(sent.template.components).toContainEqual(
+      { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'menu:renew' }] },
+    );
+    expect(fetchedBodies.at(-1)).not.toContain('2026-12-11');
   });
 
   it('routes the bare button text of an older reminder like the button', async () => {
