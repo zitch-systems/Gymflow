@@ -1,5 +1,6 @@
 'use client';
 
+import { inkFor, normalizeHex } from '@/lib/accent';
 import type { CSSProperties } from 'react';
 import { useState, useTransition, useActionState } from 'react';
 import Link from 'next/link';
@@ -86,6 +87,7 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null }: {
         '--gf-brand': gym.brand_color,
         '--gf-brand-glow': `color-mix(in srgb, ${gym.brand_color} 32%, transparent)`,
         '--gf-brand-soft': `color-mix(in srgb, ${gym.brand_color} 14%, transparent)`,
+        ...(normalizeHex(gym.brand_color) ? { '--gf-on-brand': inkFor(normalizeHex(gym.brand_color)!) } : {}),
       } as CSSProperties)
     : undefined;
 
