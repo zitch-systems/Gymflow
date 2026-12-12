@@ -9,7 +9,7 @@ import {
   type FlowCryptoContext,
   type FlowRequestBody,
 } from '@/lib/whatsapp/flow-crypto';
-import { SCREEN } from '@/lib/whatsapp/flow-json';
+import { SCREEN, withScreenFlags } from '@/lib/whatsapp/flow-json';
 import { consumeFlowSession, loadFlowSession, patchFlowSession, type FlowSession } from '@/lib/whatsapp/flow-session';
 import {
   FLOW_RESPONSE_FLOOR_MS,
@@ -284,7 +284,7 @@ async function attachContact(
 // ── Screen helpers ─────────────────────────────────────────────────────────
 
 function screen(name: string, data: Record<string, unknown>) {
-  return { version: FLOW_DATA_API_VERSION, screen: name, data };
+  return { version: FLOW_DATA_API_VERSION, screen: name, data: withScreenFlags(data) };
 }
 
 function initialScreen(name: string | undefined, session: FlowSession) {
