@@ -12,6 +12,7 @@ import { GalleryManager } from '@/components/admin/gallery-manager';
 import { BackupSettings, type BackupRow } from '@/components/admin/backup-settings';
 import type { Bank } from '@/lib/paystack';
 import { fmt12Hr } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const GYM_INIT: GymSaveState = { ok: false, error: null };
 const SWATCHES = ['#11d18b', '#4080ff', '#ff4560', '#c6f24e', '#b67bf3', '#f59e0b', '#06b6d4'];
@@ -169,9 +170,9 @@ function MemberCodeField({ code }: { code: string }) {
   }
   return (
     <div className="gf-form-group">
-      <label className="gf-form-label"><Smartphone size={13} strokeWidth={2} style={{ verticalAlign: '-2px', marginRight: 5 }} />Mobile app code</label>
+      <label className="gf-form-label" htmlFor="set-mobile-app-code"><Smartphone size={13} strokeWidth={2} style={{ verticalAlign: '-2px', marginRight: 5 }} />Mobile app code</label>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input className="gf-input" value={code} readOnly style={{ maxWidth: 180, fontFamily: 'var(--gf-font-mono, monospace)', fontWeight: 700, letterSpacing: '0.12em', fontSize: '1.05rem' }} onFocus={(e) => e.currentTarget.select()} />
+        <input id="set-mobile-app-code" className="gf-input" value={code} readOnly style={{ maxWidth: 180, fontFamily: 'var(--gf-font-mono, monospace)', fontWeight: 700, letterSpacing: '0.12em', fontSize: '1.05rem' }} onFocus={(e) => e.currentTarget.select()} />
         <button type="button" className="gf-btn gf-btn-secondary gf-btn-sm" onClick={copy}>
           {copied ? <><Check size={14} strokeWidth={2.4} /> Copied</> : <><Copy size={14} strokeWidth={2} /> Copy</>}
         </button>
@@ -197,20 +198,26 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
     if (requestedSection && VALID_SECTIONS.has(requestedSection)) setSec(requestedSection);
   }
   const [gymState, gymAction, gymPending] = useActionState(updateGym, GYM_INIT);
+  const gymKeep = useKeepFormValues(gymState);
   const [brandState, brandAction, brandPending] = useActionState(updateBranding, GYM_INIT);
+  const brandKeep = useKeepFormValues(brandState);
   const [logoState, logoAction, logoPending] = useActionState(uploadLogo, GYM_INIT);
   const [hoursState, hoursAction, hoursPending] = useActionState(saveBusinessHours, GYM_INIT);
+  const hoursKeep = useKeepFormValues(hoursState);
   const [freezeState, freezeAction, freezePending] = useActionState(updateFreezePolicy, GYM_INIT);
+  const freezeKeep = useKeepFormValues(freezeState);
   const [notifState, notifAction, notifPending] = useActionState(updateNotifications, GYM_INIT);
+  const notifKeep = useKeepFormValues(notifState);
   const [cacState, cacAction, cacPending] = useActionState(uploadCacCertificate, GYM_INIT);
   const [mktState, mktAction, mktPending] = useActionState(updateMarketing, GYM_INIT);
+  const mktKeep = useKeepFormValues(mktState);
 
   return (
     <>
       <div className="page-h"><div><h1>Settings</h1><p>{gym.name} · manage your gym, branding and integrations</p></div></div>
 
       <div className="set-wrap">
-        <nav className="subnav">
+        <nav className="subnav" aria-label="Settings sections">
           {NAV.map((n) => {
             const Icon = n.icon;
             return (
@@ -224,27 +231,27 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
         <div>
           {sec === 'profile' && (
             <section className="sec on">
-              <form className="panel" action={gymAction}>
+              <form {...gymKeep} className="panel" action={gymAction}>
                 <div className="panel-title">Gym profile</div>
                 <div className="panel-desc">Public details shown to members on your subdomain. Membership prices live under Pricing and classes under Classes.</div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">Gym name</label><input className="gf-input" name="name" defaultValue={gym.name} required /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">Subdomain</label><input className="gf-input" defaultValue={`${gym.slug}.gymflow.ng`} disabled /><a href={`/g/${gym.slug}`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 7, fontSize: '0.78rem', fontWeight: 600, color: 'var(--gf-brand)', textDecoration: 'none' }}>View public page ↗</a></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-name">Gym name</label><input id="set-name" className="gf-input" name="name" defaultValue={gym.name} required /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-subdomain">Subdomain</label><input id="set-subdomain" className="gf-input" defaultValue={`${gym.slug}.gymflow.ng`} disabled /><a href={`/g/${gym.slug}`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 7, fontSize: '0.78rem', fontWeight: 600, color: 'var(--gf-brand)', textDecoration: 'none' }}>View public page ↗</a></div>
                 </div>
                 {gym.member_code && <MemberCodeField code={gym.member_code} />}
-                <div className="gf-form-group"><label className="gf-form-label">Tagline</label><input className="gf-input" name="tagline" defaultValue={gym.tagline ?? ''} placeholder="One line shown under your gym name" maxLength={120} /></div>
-                <div className="gf-form-group"><label className="gf-form-label">About</label><textarea className="gf-input" name="description" defaultValue={gym.description ?? ''} rows={4} placeholder="Tell members what makes your gym different." style={{ resize: 'vertical', minHeight: 92 }} /></div>
+                <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-tagline">Tagline</label><input id="set-tagline" className="gf-input" name="tagline" defaultValue={gym.tagline ?? ''} placeholder="One line shown under your gym name" maxLength={120} /></div>
+                <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-description">About</label><textarea id="set-description" className="gf-input" name="description" defaultValue={gym.description ?? ''} rows={4} placeholder="Tell members what makes your gym different." style={{ resize: 'vertical', minHeight: 92 }} /></div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">City</label><input className="gf-input" name="city" defaultValue={gym.city ?? ''} /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">State</label><input className="gf-input" name="state" defaultValue={gym.state ?? ''} /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-city">City</label><input id="set-city" className="gf-input" name="city" defaultValue={gym.city ?? ''} /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-state">State</label><input id="set-state" className="gf-input" name="state" defaultValue={gym.state ?? ''} /></div>
                 </div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">Phone</label><input className="gf-input" name="phone" defaultValue={gym.phone ?? ''} /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">Email</label><input className="gf-input" name="email" type="email" defaultValue={gym.email ?? ''} /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-phone">Phone</label><input id="set-phone" className="gf-input" name="phone" defaultValue={gym.phone ?? ''} /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-email">Email</label><input id="set-email" className="gf-input" name="email" type="email" defaultValue={gym.email ?? ''} /></div>
                 </div>
-                <div className="gf-form-group"><label className="gf-form-label">Address</label><input className="gf-input" name="address" defaultValue={gym.address ?? ''} /></div>
-                <div className="gf-form-group"><label className="gf-form-label">Website</label><input className="gf-input" name="website" type="url" defaultValue={gym.website ?? ''} placeholder="https://" /></div>
-                <div className="gf-form-group"><label className="gf-form-label">Amenities</label><input className="gf-input" name="amenities" defaultValue={(gym.amenities ?? []).join(', ')} placeholder="Free parking, Sauna, 24/7 access" /><small style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)', fontSize: '0.78rem' }}>Separate each with a comma. Shown as tags on your public page.</small></div>
+                <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-address">Address</label><input id="set-address" className="gf-input" name="address" defaultValue={gym.address ?? ''} /></div>
+                <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-website">Website</label><input id="set-website" className="gf-input" name="website" type="text" inputMode="url" autoComplete="url" defaultValue={gym.website ?? ''} placeholder="yourgym.com" /></div>
+                <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-amenities">Amenities</label><input id="set-amenities" className="gf-input" name="amenities" defaultValue={(gym.amenities ?? []).join(', ')} placeholder="Free parking, Sauna, 24/7 access" /><small style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)', fontSize: '0.78rem' }}>Separate each with a comma. Shown as tags on your public page.</small></div>
 
                 <div className="gf-form-group">
                   <label className="gf-form-label" htmlFor="cac-number">CAC registration number</label>
@@ -257,29 +264,29 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 <div className="panel-title" style={{ marginTop: 8 }}>Social media</div>
                 <div className="panel-desc">Handle or full link — shown as icons on your public page.</div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">Instagram</label><input className="gf-input" name="social_instagram" defaultValue={gym.social_links?.instagram ?? ''} placeholder="@yourgym" /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">Facebook</label><input className="gf-input" name="social_facebook" defaultValue={gym.social_links?.facebook ?? ''} placeholder="yourgym or link" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-instagram">Instagram</label><input id="set-social-instagram" className="gf-input" name="social_instagram" defaultValue={gym.social_links?.instagram ?? ''} placeholder="@yourgym" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-facebook">Facebook</label><input id="set-social-facebook" className="gf-input" name="social_facebook" defaultValue={gym.social_links?.facebook ?? ''} placeholder="yourgym or link" /></div>
                 </div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">TikTok</label><input className="gf-input" name="social_tiktok" defaultValue={gym.social_links?.tiktok ?? ''} placeholder="@yourgym" /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">X (Twitter)</label><input className="gf-input" name="social_x" defaultValue={gym.social_links?.x ?? ''} placeholder="@yourgym" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-tiktok">TikTok</label><input id="set-social-tiktok" className="gf-input" name="social_tiktok" defaultValue={gym.social_links?.tiktok ?? ''} placeholder="@yourgym" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-x">X (Twitter)</label><input id="set-social-x" className="gf-input" name="social_x" defaultValue={gym.social_links?.x ?? ''} placeholder="@yourgym" /></div>
                 </div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label">YouTube</label><input className="gf-input" name="social_youtube" defaultValue={gym.social_links?.youtube ?? ''} placeholder="channel or link" /></div>
-                  <div className="gf-form-group"><label className="gf-form-label">WhatsApp</label><input className="gf-input" name="social_whatsapp" defaultValue={gym.social_links?.whatsapp ?? ''} placeholder="2348012345678" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-youtube">YouTube</label><input id="set-social-youtube" className="gf-input" name="social_youtube" defaultValue={gym.social_links?.youtube ?? ''} placeholder="channel or link" /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-social-whatsapp">WhatsApp</label><input id="set-social-whatsapp" className="gf-input" name="social_whatsapp" defaultValue={gym.social_links?.whatsapp ?? ''} placeholder="2348012345678" /></div>
                 </div>
 
-                <div className="panel-title" style={{ marginTop: 8 }}>Featured Instagram posts</div>
-                <div className="panel-desc">Paste up to 6 Instagram post or reel links (one per line) to feature them in an &ldquo;On Instagram&rdquo; section on your public page. Open a post on Instagram → Share → Copy link. Swap the links whenever you want to feature newer posts.</div>
+                <div className="panel-title" id="set-ig-title" style={{ marginTop: 8 }}>Featured Instagram posts</div>
+                <div className="panel-desc" id="set-ig-desc">Paste up to 6 Instagram post or reel links (one per line) to feature them in an &ldquo;On Instagram&rdquo; section on your public page. Open a post on Instagram → Share → Copy link. Swap the links whenever you want to feature newer posts.</div>
                 <div className="gf-form-group">
-                  <textarea className="gf-input" name="instagram_posts" rows={4} defaultValue={(gym.instagram_posts ?? []).join('\n')} placeholder={'https://www.instagram.com/p/XXXXXXXXX/\nhttps://www.instagram.com/reel/YYYYYYYYY/'} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
+                  <textarea className="gf-input" name="instagram_posts" aria-labelledby="set-ig-title" aria-describedby="set-ig-desc" rows={4} defaultValue={(gym.instagram_posts ?? []).join('\n')} placeholder={'https://www.instagram.com/p/XXXXXXXXX/\nhttps://www.instagram.com/reel/YYYYYYYYY/'} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
                   <small style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)', fontSize: '0.78rem' }}>Only valid instagram.com post/reel links are kept. Posts must be public to display.</small>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={gymPending}>{gymPending ? 'Saving…' : 'Save changes'}</button>
-                  {gymState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {gymState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{gymState.error}</span>}
+                  {gymState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {gymState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{gymState.error}</span>}
                 </div>
               </form>
             </section>
@@ -317,8 +324,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={cacPending}>{cacPending ? 'Uploading…' : 'Upload'}</button>
-                  {cacState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Uploaded ✓</span>}
-                  {cacState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{cacState.error}</span>}
+                  {cacState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Uploaded ✓</span>}
+                  {cacState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{cacState.error}</span>}
                 </div>
               </form>
             </section>
@@ -327,8 +334,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
           {sec === 'branding' && (
             <section className="sec on">
               <form className="panel" action={logoAction} style={{ marginBottom: 18 }}>
-                <div className="panel-title">Logo</div>
-                <div className="panel-desc">Appears across the member app.</div>
+                <div className="panel-title" id="set-logo-title">Logo</div>
+                <div className="panel-desc" id="set-logo-desc">Appears across the member app.</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 14, flexWrap: 'wrap' }}>
                   {/* Placeholder is deliberately neutral, not GymFlow's mark: this
                       slot is the GYM's logo, and showing Flowbell here reads as
@@ -340,15 +347,15 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                         <Dumbbell strokeWidth={1.75} />
                       </span>
                     )}
-                  <input type="file" name="logo" accept="image/*" className="gf-input" style={{ padding: 8 }} />
+                  <input type="file" name="logo" accept="image/*" className="gf-input" style={{ padding: 8 }} aria-labelledby="set-logo-title" aria-describedby="set-logo-desc" />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={logoPending}>{logoPending ? 'Uploading…' : 'Upload logo'}</button>
-                  {logoState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Uploaded ✓</span>}
-                  {logoState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{logoState.error}</span>}
+                  {logoState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Uploaded ✓</span>}
+                  {logoState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{logoState.error}</span>}
                 </div>
               </form>
-              <form className="panel" action={brandAction}>
+              <form {...brandKeep} className="panel" action={brandAction}>
                 <div className="panel-title">Accent colour</div>
                 <div className="panel-desc">Re-tints the member app.</div>
                 <div className="swatches">
@@ -360,8 +367,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 20 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={brandPending}>{brandPending ? 'Saving…' : 'Save colour'}</button>
-                  {brandState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {brandState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{brandState.error}</span>}
+                  {brandState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {brandState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{brandState.error}</span>}
                 </div>
               </form>
               <div style={{ marginTop: 18 }}>
@@ -372,7 +379,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
 
           {sec === 'hours' && (
             <section className="sec on">
-              <form className="panel" action={hoursAction}>
+              <form {...hoursKeep} className="panel" action={hoursAction}>
                 <div className="panel-title">Business hours</div>
                 <div className="panel-desc">When members can check in and book. Times display in AM/PM. Pick <em>Open all day</em> for one range, or <em>Split sessions</em> to open only for morning, afternoon, or evening slots.</div>
                 <div className="hours-edit">
@@ -382,8 +389,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 18 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={hoursPending}>{hoursPending ? 'Saving…' : 'Save hours'}</button>
-                  {hoursState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {hoursState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{hoursState.error}</span>}
+                  {hoursState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {hoursState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{hoursState.error}</span>}
                 </div>
               </form>
             </section>
@@ -391,7 +398,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
 
           {sec === 'membership' && (
             <section className="sec on">
-              <form className="panel" action={freezeAction}>
+              <form {...freezeKeep} className="panel" action={freezeAction}>
                 <div className="panel-title">Membership freezes</div>
                 <div className="panel-desc">Control whether members can pause their own membership from the app. Staff can always freeze a membership manually from the member page.</div>
                 <label className="set-row" style={{ cursor: 'pointer' }}>
@@ -403,8 +410,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={freezePending}>{freezePending ? 'Saving…' : 'Save changes'}</button>
-                  {freezeState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {freezeState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{freezeState.error}</span>}
+                  {freezeState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {freezeState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{freezeState.error}</span>}
                 </div>
               </form>
             </section>
@@ -422,7 +429,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
 
           {sec === 'notif' && (
             <section className="sec on">
-              <form className="panel" action={notifAction}>
+              <form {...notifKeep} className="panel" action={notifAction}>
                 <div className="panel-title">Notifications</div>
                 <div className="panel-desc">Automated reminders sent to members. Toggle a channel off to stop those messages platform-wide for this gym.</div>
                 <label className="set-row" style={{ cursor: 'pointer' }}>
@@ -443,8 +450,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={notifPending}>{notifPending ? 'Saving…' : 'Save changes'}</button>
-                  {notifState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {notifState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{notifState.error}</span>}
+                  {notifState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {notifState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{notifState.error}</span>}
                 </div>
               </form>
             </section>
@@ -495,43 +502,43 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 })}
               </div>
 
-              <form className="panel" action={mktAction} style={{ marginTop: 16 }}>
+              <form {...mktKeep} className="panel" action={mktAction} style={{ marginTop: 16 }}>
                 <div className="panel-title">Marketing, tracking &amp; live chat</div>
                 <div className="panel-desc">Add these to your public gym page ({gym.slug}.gymflow.ng) to measure sign-ups and chat with visitors. All are optional and use public IDs only — paste and save.</div>
 
                 <div className="frow" style={{ marginTop: 12 }}>
                   <div className="gf-form-group">
-                    <label className="gf-form-label">Google Analytics (GA4) ID</label>
-                    <input className="gf-input" name="ga4" defaultValue={gym.integrations?.ga4 ?? ''} placeholder="G-XXXXXXX" />
+                    <label className="gf-form-label" htmlFor="set-ga4">Google Analytics (GA4) ID</label>
+                    <input id="set-ga4" className="gf-input" name="ga4" defaultValue={gym.integrations?.ga4 ?? ''} placeholder="G-XXXXXXX" />
                     <small className="gf-form-hint" style={{ color: 'var(--gf-text-muted)' }}>Analytics → Admin → Data streams.</small>
                   </div>
                   <div className="gf-form-group">
-                    <label className="gf-form-label">Meta (Facebook) Pixel ID</label>
-                    <input className="gf-input" name="meta_pixel" defaultValue={gym.integrations?.meta_pixel ?? ''} placeholder="123456789012345" inputMode="numeric" />
+                    <label className="gf-form-label" htmlFor="set-meta-pixel">Meta (Facebook) Pixel ID</label>
+                    <input id="set-meta-pixel" className="gf-input" name="meta_pixel" defaultValue={gym.integrations?.meta_pixel ?? ''} placeholder="123456789012345" inputMode="numeric" />
                     <small className="gf-form-hint" style={{ color: 'var(--gf-text-muted)' }}>Events Manager → your pixel’s numeric ID.</small>
                   </div>
                 </div>
 
                 <div className="frow">
                   <div className="gf-form-group">
-                    <label className="gf-form-label">Live chat provider</label>
-                    <select className="gf-select" name="chat_provider" defaultValue={gym.integrations?.chat_provider ?? ''}>
+                    <label className="gf-form-label" htmlFor="set-chat-provider">Live chat provider</label>
+                    <select id="set-chat-provider" className="gf-select" name="chat_provider" defaultValue={gym.integrations?.chat_provider ?? ''}>
                       <option value="">None</option>
                       <option value="crisp">Crisp</option>
                       <option value="tawk">Tawk.to</option>
                     </select>
                   </div>
                   <div className="gf-form-group">
-                    <label className="gf-form-label">Chat widget ID</label>
-                    <input className="gf-input" name="chat_id" defaultValue={gym.integrations?.chat_id ?? ''} placeholder="Crisp Website ID or Tawk propertyId/widgetId" />
+                    <label className="gf-form-label" htmlFor="set-chat-id">Chat widget ID</label>
+                    <input id="set-chat-id" className="gf-input" name="chat_id" defaultValue={gym.integrations?.chat_id ?? ''} placeholder="Crisp Website ID or Tawk propertyId/widgetId" />
                     <small className="gf-form-hint" style={{ color: 'var(--gf-text-muted)' }}>Crisp: Settings → Setup. Tawk.to: Admin → Channels → Chat Widget.</small>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={mktPending}>{mktPending ? 'Saving…' : 'Save changes'}</button>
-                  {mktState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-                  {mktState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{mktState.error}</span>}
+                  {mktState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+                  {mktState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{mktState.error}</span>}
                 </div>
               </form>
 

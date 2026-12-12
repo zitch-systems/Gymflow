@@ -3,6 +3,7 @@
 import { useActionState } from 'react';
 import { Percent, CalendarClock } from 'lucide-react';
 import { setPlatformDefaults, type SettingsState } from '@/lib/actions/platform-settings';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: SettingsState = { ok: false, error: null };
 
@@ -16,9 +17,10 @@ const INIT: SettingsState = { ok: false, error: null };
  */
 export function PlatformDefaultsForm({ commissionPct, trialDays }: { commissionPct: number; trialDays: number }) {
   const [state, action, pending] = useActionState(setPlatformDefaults, INIT);
+  const keep = useKeepFormValues(state);
 
   return (
-    <form className="panel" action={action}>
+    <form {...keep} className="panel" action={action}>
       <div className="panel-title">Platform defaults</div>
       <div className="panel-desc">
         What a newly provisioned gym starts on. Changing these never re-prices a live gym — each one carries its own
@@ -69,16 +71,16 @@ export function PlatformDefaultsForm({ commissionPct, trialDays }: { commissionP
       </div>
 
       <div className="gf-form-group">
-        <label className="gf-form-label">Default currency</label>
-        <input className="gf-input" value="₦ Naira (NGN)" readOnly disabled />
+        <label className="gf-form-label" htmlFor="defaults-default-currency">Default currency</label>
+        <input id="defaults-default-currency" className="gf-input" value="₦ Naira (NGN)" readOnly disabled />
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
         <button className="gf-btn gf-btn-primary" type="submit" disabled={pending}>
           {pending ? 'Saving…' : 'Save defaults'}
         </button>
-        {state.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>{state.message ?? 'Saved ✓'}</span>}
-        {state.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
+        {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>{state.message ?? 'Saved ✓'}</span>}
+        {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
       </div>
     </form>
   );

@@ -73,9 +73,9 @@ export default async function CoachToday() {
 
       <section className="grid">
         <div className="panel">
-          <div className="panel-h"><div><h3>My schedule</h3><div className="sub">{todayLabel}</div></div><Link className="link" href="/coach/classes">Full week <ArrowRight strokeWidth={2} /></Link></div>
+          <div className="panel-h"><div><h2>My schedule</h2><div className="sub">{todayLabel}</div></div><Link className="link" href="/coach/classes">Full week <ArrowRight strokeWidth={2} /></Link></div>
           {sessionsToday === 0 ? (
-            <div className="empty"><div className="eic"><CalendarCheck strokeWidth={1.6} /></div><h3>No sessions today</h3><p>Free day. Upcoming sessions land here.</p></div>
+            <div className="empty"><div className="eic"><CalendarCheck strokeWidth={1.6} /></div><h2>No sessions today</h2><p>Free day. Upcoming sessions land here.</p></div>
           ) : (
             <div className="tl">
               {(today ?? []).map((t) => {
@@ -102,13 +102,13 @@ export default async function CoachToday() {
             <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>{sharePct}% of {fmtNaira(monthGross)} gross</div>
           </div>
           <div className="panel">
-            <div className="panel-h"><div><h3>Earnings</h3><div className="sub">Last 6 weeks</div></div></div>
+            <div className="panel-h"><div><h2>Earnings</h2><div className="sub">Last 6 weeks</div></div></div>
             <div className="ec">
               {weeks.map((v, i) => <div className="col" key={i}><div className="bar" style={{ height: `${Math.max(3, Math.round((v / maxW) * 100))}%` }} title={fmtNaira(Math.round(v))} /><div className="lbl">W{i + 1}</div></div>)}
             </div>
           </div>
           <div className="panel">
-            <div className="panel-h"><div><h3>PT clients</h3><div className="sub">{clientCount} active pack{clientCount === 1 ? '' : 's'}</div></div></div>
+            <div className="panel-h"><div><h2>PT clients</h2><div className="sub">{clientCount} active pack{clientCount === 1 ? '' : 's'}</div></div></div>
             {(subs ?? []).length === 0 ? (
               <div className="sub">No active clients yet.</div>
             ) : (

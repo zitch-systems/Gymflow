@@ -60,11 +60,11 @@ export default async function AdminFacility() {
           panel to a sliver at phone widths. */}
       <div className="grid2 g-side">
         <div className="panel">
-          <div className="panel-h"><div><h3>Equipment</h3><div className="sub">{eq.length} unit{eq.length === 1 ? '' : 's'} · {needsService.length} flagged</div></div><Link href="/admin/operations/equipment/new" className="link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Plus strokeWidth={2} size={14} /> Add</Link></div>
+          <div className="panel-h"><div><h2>Equipment</h2><div className="sub">{eq.length} unit{eq.length === 1 ? '' : 's'} · {needsService.length} flagged</div></div><Link href="/admin/operations/equipment/new" className="link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Plus strokeWidth={2} size={14} /> Add</Link></div>
           {eq.length === 0 ? (
-            <div className="empty"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h3>No equipment logged</h3><p>Add equipment to track maintenance and zones.</p><Link href="/admin/operations/equipment/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none', marginTop: 12 }}><Plus strokeWidth={2} size={15} /> Add equipment</Link></div>
+            <div className="empty"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No equipment logged</h2><p>Add equipment to track maintenance and zones.</p><Link href="/admin/operations/equipment/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none', marginTop: 12 }}><Plus strokeWidth={2} size={15} /> Add equipment</Link></div>
           ) : (
-            <div className="tbl-scroll">
+            <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Equipment table">
               <table className="tbl">
                 <thead><tr><th>Equipment</th><th>Zone</th><th>Last serviced</th><th>Status</th></tr></thead>
                 <tbody>
@@ -95,7 +95,7 @@ export default async function AdminFacility() {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="panel">
-            <div className="panel-h"><div><h3>Maintenance</h3><div className="sub">Flagged units</div></div></div>
+            <div className="panel-h"><div><h2>Maintenance</h2><div className="sub">Flagged units</div></div></div>
             {needsService.length === 0 ? (
               <div className="mt"><div className="ic" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)' }}><Check strokeWidth={1.9} /></div><div className="m"><strong>All good</strong><small>Nothing needs service</small></div></div>
             ) : needsService.slice(0, 6).map((e) => (
@@ -107,7 +107,7 @@ export default async function AdminFacility() {
             ))}
           </div>
           <div className="panel">
-            <div className="panel-h"><div><h3>Recent expenses</h3><div className="sub">{fmtNaira(spend30)} last 30 days</div></div><ExpenseForm /></div>
+            <div className="panel-h"><div><h2>Recent expenses</h2><div className="sub">{fmtNaira(spend30)} last 30 days</div></div><ExpenseForm /></div>
             {(expenses ?? []).length === 0 ? (
               <div className="sub">No expenses logged.</div>
             ) : (expenses ?? []).slice(0, 6).map((x) => (

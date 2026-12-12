@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { CheckCircle2, X } from 'lucide-react';
+import { paymentMethodLabel } from '@/lib/method-labels';
 
 export type PaidReceipt = {
   reference: string;
@@ -91,7 +92,7 @@ export function PaymentSuccess({ receipt }: { receipt: PaidReceipt }) {
         <div className="gfui-h">
           <span className="gfui-ic"><CheckCircle2 strokeWidth={1.9} /></span>
           <div className="gfui-tt">
-            <h3 id="paid-title">Payment successful</h3>
+            <h2 id="paid-title">Payment successful</h2>
             <p>Your membership is up to date.</p>
           </div>
           <button ref={closeRef} className="gfui-x" onClick={dismiss} aria-label="Close">
@@ -104,7 +105,7 @@ export function PaymentSuccess({ receipt }: { receipt: PaidReceipt }) {
             <div className="r"><span>Amount</span><strong>{receipt.amount}</strong></div>
             {receipt.planName && <div className="r"><span>Plan</span><strong>{receipt.planName}</strong></div>}
             {receipt.activeUntil && <div className="r"><span>Active until</span><strong>{receipt.activeUntil}</strong></div>}
-            {receipt.method && <div className="r"><span>Paid with</span><strong style={{ textTransform: 'capitalize' }}>{receipt.method}</strong></div>}
+            {receipt.method && <div className="r"><span>Paid with</span><strong>{paymentMethodLabel(receipt.method)}</strong></div>}
             <div className="r"><span>Reference</span><strong style={{ fontFamily: 'var(--gf-font-mono, monospace)', fontSize: '0.8rem' }}>{receipt.reference}</strong></div>
           </div>
         </div>

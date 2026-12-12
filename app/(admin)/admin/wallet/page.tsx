@@ -5,6 +5,7 @@ import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO } from '@/lib/format';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Wallet' };
 
@@ -17,10 +18,7 @@ const STATUS: Record<string, [string, string]> = {
 const STATUS_VALUES = new Set(Object.keys(STATUS));
 
 // 'bank_transfer' → 'Bank transfer', 'card' → 'Card'.
-function methodLabel(m: string): string {
-  const s = m.replace(/_/g, ' ');
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
+const methodLabel = (m: string): string => paymentMethodLabel(m);
 
 export default async function AdminWallet({ searchParams }: { searchParams: Promise<{ status?: string; method?: string; from?: string; to?: string }> }) {
   const { gym } = await requireStaff();
@@ -118,7 +116,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
 
       <div className="panel">
         <div className="panel-h" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div><h3>Transactions</h3><div className="sub">{hasFilters ? `${shown} matching transaction${shown === 1 ? '' : 's'} shown (latest 60)` : 'Latest 60 settlements & payments'}</div></div>
+          <div><h2>Transactions</h2><div className="sub">{hasFilters ? `${shown} matching transaction${shown === 1 ? '' : 's'} shown (latest 60)` : 'Latest 60 settlements & payments'}</div></div>
           <a className="gf-btn gf-btn-secondary gf-btn-sm" href={exportHref} style={{ textDecoration: 'none', flexShrink: 0 }} title="Accounting-ready CSV with VAT breakdown (respects the filters below)">
             <Download strokeWidth={1.9} size={15} /> Accounting CSV
           </a>
@@ -128,26 +126,26 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
             the URL is shareable/bookmarkable. Submits back to /admin/wallet. */}
         <form method="get" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10, margin: '4px 0 16px' }}>
           <div className="gf-form-group" style={{ margin: 0, minWidth: 150 }}>
-            <label className="gf-form-label" style={{ fontSize: '0.72rem' }}>Status</label>
-            <select className="gf-select" name="status" defaultValue={status}>
+            <label className="gf-form-label" htmlFor="wallet-status" style={{ fontSize: '0.72rem' }}>Status</label>
+            <select id="wallet-status" className="gf-select" name="status" defaultValue={status}>
               <option value="">All statuses</option>
               {Object.entries(STATUS).map(([value, [, label]]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
           <div className="gf-form-group" style={{ margin: 0, minWidth: 150 }}>
-            <label className="gf-form-label" style={{ fontSize: '0.72rem' }}>Method</label>
-            <select className="gf-select" name="method" defaultValue={method}>
+            <label className="gf-form-label" htmlFor="wallet-method" style={{ fontSize: '0.72rem' }}>Method</label>
+            <select id="wallet-method" className="gf-select" name="method" defaultValue={method}>
               <option value="">All methods</option>
               {methodOptions.map((m) => <option key={m} value={m}>{methodLabel(m)}</option>)}
             </select>
           </div>
           <div className="gf-form-group" style={{ margin: 0, minWidth: 140 }}>
-            <label className="gf-form-label" style={{ fontSize: '0.72rem' }}>From</label>
-            <input className="gf-input" type="date" name="from" defaultValue={from} max={to || undefined} />
+            <label className="gf-form-label" htmlFor="wallet-from" style={{ fontSize: '0.72rem' }}>From</label>
+            <input id="wallet-from" className="gf-input" type="date" name="from" defaultValue={from} max={to || undefined} />
           </div>
           <div className="gf-form-group" style={{ margin: 0, minWidth: 140 }}>
-            <label className="gf-form-label" style={{ fontSize: '0.72rem' }}>To</label>
-            <input className="gf-input" type="date" name="to" defaultValue={to} min={from || undefined} />
+            <label className="gf-form-label" htmlFor="wallet-to" style={{ fontSize: '0.72rem' }}>To</label>
+            <input id="wallet-to" className="gf-input" type="date" name="to" defaultValue={to} min={from || undefined} />
           </div>
           <button type="submit" className="gf-btn gf-btn-primary gf-btn-sm"><Filter strokeWidth={1.9} size={15} /> Apply</button>
           {hasFilters && <a href="/admin/wallet" className="gf-btn gf-btn-ghost gf-btn-sm" style={{ textDecoration: 'none' }}>Clear</a>}
@@ -156,11 +154,11 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
         {shown === 0 ? (
           <div className="empty"><div className="eic"><CreditCard strokeWidth={1.6} /></div>
             {hasFilters
-              ? <><h3>No matching transactions</h3><p>No payments match these filters. Try widening the date range or clearing them.</p></>
-              : <><h3>No payments yet</h3><p>Member renewals and purchases will show here.</p></>}
+              ? <><h2>No matching transactions</h2><p>No payments match these filters. Try widening the date range or clearing them.</p></>
+              : <><h2>No payments yet</h2><p>Member renewals and purchases will show here.</p></>}
           </div>
         ) : (
-          <div className="tbl-scroll">
+          <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Transactions table">
             <table className="tbl">
               {/* Amount sits right after Description: on phones the table
                   scrolls horizontally, and the old order hid the one column a
@@ -176,7 +174,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
                   const ok = p.payment_status === 'successful';
                   return (
                     <tr key={p.id}>
-                      <td><div className="who"><span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', border: 'none' }}><CreditCard strokeWidth={1.9} size={15} /></span><div><strong>{(p.plan_id && planById.get(p.plan_id)) || 'Payment'} · {p.member_id ? nameById.get(p.member_id) : '—'}</strong><small>{p.payment_method ?? 'Paystack'}</small></div></div></td>
+                      <td><div className="who"><span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', border: 'none' }}><CreditCard strokeWidth={1.9} size={15} /></span><div><strong>{(p.plan_id && planById.get(p.plan_id)) || 'Payment'} · {p.member_id ? nameById.get(p.member_id) : '—'}</strong><small>{paymentMethodLabel(p.payment_method)}</small></div></div></td>
                       <td className={`naira tx-amt ${ok ? 'in' : 'out'}`} style={{ textAlign: 'right' }}>
                         <div className="cell-2" style={{ alignItems: 'flex-end' }}>
                           <strong>{ok ? '+' : ''}{fmtNaira(ok || amounts.refundState !== 'none' ? amounts.net : amounts.gross)}</strong>

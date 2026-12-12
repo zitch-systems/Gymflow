@@ -7,6 +7,7 @@ import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { fmtNaira, fmtDateTime } from '@/lib/format';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Receipt' };
 
@@ -36,7 +37,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const rows: [string, string][] = [
     ['Status', paymentStatusLabel(p)],
     ['Date', fmtDateTime(p.payment_date ?? p.created_at)],
-    ['Method', p.payment_method || 'Paystack'],
+    ['Method', paymentMethodLabel(p.payment_method)],
     ['Reference', p.paystack_reference || p.id],
     ['Plan', planLabel],
     ['Gym', gym.name],
@@ -51,7 +52,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     <section className="view on" data-v="receipt">
       <div className="mhead" style={{ justifyContent: 'space-between', paddingBottom: 6 }}>
         <Link href="/dashboard/wallet" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back to wallet"><ArrowLeft strokeWidth={1.9} /></Link>
-        <strong className="htitle">Receipt</strong>
+        <h1 className="htitle">Receipt</h1>
         <ShareReceiptButton summary={`GymFlow receipt · ${fmtNaira(refund ? amounts.net : amounts.gross)}\n${rows.map(([label, value]) => `${label}: ${value}`).join('\n')}`} />
       </div>
 

@@ -135,13 +135,13 @@ export default async function AdminSearch({ searchParams }: { searchParams: Prom
         {!isSearchable(term) ? (
           <div className="empty">
             <div className="eic"><Search strokeWidth={1.6} /></div>
-            <h3>Search this gym</h3>
+            <h2>Search this gym</h2>
             <p>Find a member by name or email, a class, or a membership plan.</p>
           </div>
         ) : total === 0 ? (
           <div className="empty">
             <div className="eic"><Search strokeWidth={1.6} /></div>
-            <h3>No matches</h3>
+            <h2>No matches</h2>
             <p>Nothing in {gym.name} matches “{term}”. Try a different spelling.</p>
           </div>
         ) : (
@@ -152,9 +152,9 @@ export default async function AdminSearch({ searchParams }: { searchParams: Prom
               <div key={g.kind} style={{ marginBottom: 18 }}>
                 <div className="panel-h">
                   <div>
-                    <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                    <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                       <Icon strokeWidth={1.9} size={16} /> {meta.label}
-                    </h3>
+                    </h2>
                     <div className="sub">{g.hits.length} match{g.hits.length === 1 ? '' : 'es'}</div>
                   </div>
                 </div>

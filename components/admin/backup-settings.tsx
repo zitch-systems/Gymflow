@@ -113,8 +113,8 @@ export function BackupSettings({
           <button className="gf-btn gf-btn-primary" type="submit" disabled={savePending}>
             {savePending ? 'Saving…' : 'Save changes'}
           </button>
-          {saveState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>{saveState.message ?? 'Saved ✓'}</span>}
-          {saveState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{saveState.error}</span>}
+          {saveState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>{saveState.message ?? 'Saved ✓'}</span>}
+          {saveState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{saveState.error}</span>}
         </div>
       </form>
 
@@ -130,8 +130,8 @@ export function BackupSettings({
           <button className="gf-btn gf-btn-secondary gf-btn-sm" type="submit" disabled={runPending}>
             <DatabaseBackup size={15} strokeWidth={1.9} /> {runPending ? 'Backing up…' : 'Back up now'}
           </button>
-          {runState.ok && <span className="act-fb ok" style={{ margin: 0 }}><Check size={15} strokeWidth={2.5} /> {runState.message}</span>}
-          {runState.error && <span className="act-fb err" style={{ margin: 0 }}><AlertCircle size={15} strokeWidth={2} /> {runState.error}</span>}
+          {runState.ok && <span role="status" className="act-fb ok" style={{ margin: 0 }}><Check size={15} strokeWidth={2.5} /> {runState.message}</span>}
+          {runState.error && <span role="alert" className="act-fb err" style={{ margin: 0 }}><AlertCircle size={15} strokeWidth={2} /> {runState.error}</span>}
         </form>
 
         {dlError && <p className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {dlError}</p>}

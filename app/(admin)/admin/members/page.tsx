@@ -122,10 +122,10 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
           <Link href="/admin/members/new" className="gf-btn gf-btn-primary gf-btn-sm"><UserPlus strokeWidth={1.9} size={15} /> Add member</Link>
         </div>
         {rows.length === 0 ? (
-          <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h3>{q || filter !== 'all' ? 'No matches' : 'No members yet'}</h3><p>{q ? 'Try a different search.' : filter !== 'all' ? 'No members in this state on this page.' : 'Members appear here after they sign up or are added.'}</p></div>
+          <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h2>{q || filter !== 'all' ? 'No matches' : 'No members yet'}</h2><p>{q ? 'Try a different search.' : filter !== 'all' ? 'No members in this state on this page.' : 'Members appear here after they sign up or are added.'}</p></div>
         ) : (
           <>
-            <div className="tbl-scroll">
+            <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
               <table className="tbl">
                 <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Joined</th><th>Renews</th><th style={{ textAlign: 'right' }}>Value</th><th aria-hidden /></tr></thead>
                 <tbody>

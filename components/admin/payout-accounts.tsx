@@ -8,6 +8,7 @@ import {
 import { verifyBankAccount } from '@/lib/actions/gym';
 import type { Bank } from '@/lib/paystack';
 import { PasswordInput } from '@/components/ui/password-input';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: PayoutState = { ok: false, error: null };
 const MAX_ACCOUNTS = 4;
@@ -153,6 +154,7 @@ function AccountRow({ account }: { account: PayoutAccount }) {
 
 function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: boolean }) {
   const [addState, addAction, addPending] = useActionState(addPayoutAccount, INIT);
+  const addKeep = useKeepFormValues(addState);
 
   const [bankName, setBankName] = useState('');
   const [bankCode, setBankCode] = useState('');
@@ -187,7 +189,7 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
     : !addPending;
 
   return (
-    <form className="panel" action={addAction}>
+    <form {...addKeep} className="panel" action={addAction}>
       <div className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Plus size={16} strokeWidth={2.2} /> Add payout account</div>
       <div className="panel-desc">
         Add your bank to receive member payments directly — no Paystack account needed, just your bank.
@@ -201,20 +203,20 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
           <input type="hidden" name="account_number" value={accountNumber} readOnly />
           <div className="frow" style={{ marginTop: 12 }}>
             <div className="gf-form-group">
-              <label className="gf-form-label">Bank</label>
-              <select className="gf-select" value={bankCode} onChange={(e) => pickBankByCode(e.target.value)}>
+              <label className="gf-form-label" htmlFor="payout-bank">Bank</label>
+              <select id="payout-bank" className="gf-select" value={bankCode} onChange={(e) => pickBankByCode(e.target.value)}>
                 <option value="">Select your bank…</option>
                 {banks.map((b, i) => <option key={`${b.code}-${i}`} value={b.code}>{b.name}</option>)}
               </select>
             </div>
             <div className="gf-form-group">
-              <label className="gf-form-label">Account number</label>
-              <input className="gf-input" value={accountNumber} onChange={(e) => onAccountNumber(e.target.value)} placeholder="10 digits" inputMode="numeric" maxLength={10} />
+              <label className="gf-form-label" htmlFor="payout-account-number">Account number</label>
+              <input id="payout-account-number" className="gf-input" value={accountNumber} onChange={(e) => onAccountNumber(e.target.value)} placeholder="10 digits" inputMode="numeric" maxLength={10} />
             </div>
           </div>
           <div className="gf-form-group">
-            <label className="gf-form-label">Account name</label>
-            <input className="gf-input" name="account_name" value={accountName} placeholder="Verify to fill this in from the bank" readOnly />
+            <label className="gf-form-label" htmlFor="payout-account-name">Account name</label>
+            <input id="payout-account-name" className="gf-input" name="account_name" value={accountName} placeholder="Verify to fill this in from the bank" readOnly />
             <span className="gf-form-hint" style={{ color: 'var(--gf-text-muted)' }}>Verify the account below — this fills in automatically from the bank and can&rsquo;t be typed over, so it can&rsquo;t be spoofed.</span>
           </div>
 
@@ -238,27 +240,27 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
         // Paystack not configured (no bank list) — manual entry; still saves.
         <>
           <div className="frow" style={{ marginTop: 12 }}>
-            <div className="gf-form-group"><label className="gf-form-label">Bank name</label><input className="gf-input" name="bank_name" placeholder="e.g. GTBank" required /></div>
-            <div className="gf-form-group"><label className="gf-form-label">Bank code</label><input className="gf-input" name="bank_code" placeholder="e.g. 058" inputMode="numeric" required /></div>
+            <div className="gf-form-group"><label className="gf-form-label" htmlFor="payout-bank-name">Bank name</label><input id="payout-bank-name" className="gf-input" name="bank_name" placeholder="e.g. GTBank" required /></div>
+            <div className="gf-form-group"><label className="gf-form-label" htmlFor="payout-bank-code">Bank code</label><input id="payout-bank-code" className="gf-input" name="bank_code" placeholder="e.g. 058" inputMode="numeric" required /></div>
           </div>
           <div className="frow">
-            <div className="gf-form-group"><label className="gf-form-label">Account number</label><input className="gf-input" name="account_number" placeholder="10 digits" inputMode="numeric" maxLength={10} required /></div>
-            <div className="gf-form-group"><label className="gf-form-label">Account name</label><input className="gf-input" name="account_name" required /></div>
+            <div className="gf-form-group"><label className="gf-form-label" htmlFor="payout-account-number-2">Account number</label><input id="payout-account-number-2" className="gf-input" name="account_number" placeholder="10 digits" inputMode="numeric" maxLength={10} required /></div>
+            <div className="gf-form-group"><label className="gf-form-label" htmlFor="payout-account-name-2">Account name</label><input id="payout-account-name-2" className="gf-input" name="account_name" required /></div>
           </div>
         </>
       )}
 
       <div className="gf-form-group" style={{ marginTop: 4, maxWidth: 260 }}>
-        <label className="gf-form-label">Confirm your password</label>
-        <PasswordInput className="gf-input" name="password" placeholder="Your account password" autoComplete="current-password" required />
+        <label className="gf-form-label" htmlFor="payout-password">Confirm your password</label>
+        <PasswordInput id="payout-password" className="gf-input" name="password" placeholder="Your account password" autoComplete="current-password" required />
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
         <button className="gf-btn gf-btn-primary" type="submit" disabled={!canSubmit}>
           {addPending ? 'Saving…' : 'Add account'}
         </button>
-        {addState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
-        {addState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{addState.error}</span>}
+        {addState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
+        {addState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{addState.error}</span>}
       </div>
     </form>
   );

@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 import { fmtDateTime } from '@/lib/format';
 import { Pagination } from '@/components/pagination';
 import { sa } from '@/lib/superadmin-path';
+import { auditActionLabel, auditTableLabel } from '@/lib/audit-labels';
 
 export const metadata = { title: 'Audit log' };
 
@@ -37,6 +38,15 @@ export default async function SuperAudit({ searchParams }: { searchParams: Promi
 
   const total = count ?? 0;
 
+  // Actor names: profiles is readable cross-tenant for a platform admin
+  // (same lookup as the gym detail page). Unknown ids fall back to a short id.
+  const actorIds = [...new Set((logs ?? []).map((l) => l.actor_id).filter((v): v is string => !!v))];
+  const { data: actors } = actorIds.length
+    ? await supabase.from('profiles').select('id, full_name, email').in('id', actorIds)
+    : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
+  const actorById = new Map((actors ?? []).map((a) => [a.id, a.full_name || a.email || null]));
+  const actorName = (id: string) => actorById.get(id) ?? `user ${id.slice(0, 8)}`;
+
   const lastPage = Math.max(1, Math.ceil((total) / PAGE_SIZE));
   if (page > lastPage) {
     const params = new URLSearchParams({ ...(q && { q }) });
@@ -51,14 +61,14 @@ export default async function SuperAudit({ searchParams }: { searchParams: Promi
         <div className="toolbar"><form className="search" action={sa('/audit')} style={{ display: 'flex' }}><Search strokeWidth={1.75} /><input name="q" defaultValue={q} placeholder="Filter by table or action…" aria-label="Search audit log" /></form><div style={{ flex: 1 }} /></div>
         {(logs ?? []).length === 0 ? (
           q
-            ? <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h3>No matching entries</h3><p>Try a different table or action.</p></div>
-            : <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h3>No audit entries yet</h3><p>Privileged actions across all gyms are recorded here.</p></div>
+            ? <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h2>No matching entries</h2><p>Try a different table or action.</p></div>
+            : <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h2>No audit entries yet</h2><p>Privileged actions across all gyms are recorded here.</p></div>
         ) : (
           <>
             {(logs ?? []).map((l) => (
               <div className="act-row" key={l.id}>
                 <div className="ic" style={{ background: 'var(--gf-elevated)', color: 'var(--gf-text-secondary)' }}><ScrollText strokeWidth={1.9} /></div>
-                <div className="m"><strong style={{ textTransform: 'capitalize' }}>{(l.action ?? 'action').replace(/_/g, ' ')} · {l.table_name}</strong><small>{l.record_id ? `record ${l.record_id.slice(0, 8)}` : ''}{l.actor_id ? ` · actor ${l.actor_id.slice(0, 8)}` : ''}</small></div>
+                <div className="m"><strong>{auditActionLabel(l.action)} · {auditTableLabel(l.table_name)}</strong><small>{[l.actor_id ? `by ${actorName(l.actor_id)}` : 'System', l.record_id ? `record ${l.record_id.slice(0, 8)}` : ''].filter(Boolean).join(' · ')}</small></div>
                 <span className="t">{fmtDateTime(l.created_at)}</span>
               </div>
             ))}

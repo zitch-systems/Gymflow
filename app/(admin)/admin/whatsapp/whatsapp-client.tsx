@@ -13,6 +13,7 @@ import {
 import { providerUsable, dialectFor } from '@/lib/ai/dialects';
 import { formatWaId } from '@/lib/whatsapp/phone';
 import { fmtDateTime } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: WhatsAppSaveState = { ok: false, error: null };
 
@@ -100,7 +101,7 @@ export function WhatsAppClient({
       <div className="page-h"><div><h1>WhatsApp</h1><p>{gymName} · member chat, replies and the AI assistant behind them</p></div></div>
 
       <div className="set-wrap">
-        <nav className="subnav">
+        <nav className="subnav" aria-label="WhatsApp sections">
           {NAV.map((n) => {
             const Icon = n.icon;
             return (
@@ -179,13 +180,13 @@ function MembersTab({ contacts, selectedId, onSelect }: { contacts: ContactRow[]
         <div className="panel-title">Conversations</div>
         <div className="panel-desc">Everyone who has messaged this gym on WhatsApp — {contacts.length} contact{contacts.length === 1 ? '' : 's'}.</div>
         {contacts.length === 0 ? (
-          <div className="empty sm"><h3>No conversations yet</h3><p>Contacts appear here once a member messages your WhatsApp number.</p></div>
+          <div className="empty sm"><h2>No conversations yet</h2><p>Contacts appear here once a member messages your WhatsApp number.</p></div>
         ) : (
           <div className="gf-table-wrap">
             <table className="gf-table">
               <thead>
                 <tr>
-                  <th>Name</th><th>Phone</th><th>Linked account</th><th>Opted in</th><th>Last message</th><th />
+                  <th>Name</th><th>Phone</th><th>Linked account</th><th>Opted in</th><th>Last message</th><th><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -305,8 +306,8 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
           <button className="gf-btn gf-btn-primary gf-btn-sm" type="submit" disabled={replyPending}>
             <Send size={14} strokeWidth={2} /> {replyPending ? 'Sending…' : 'Send'}
           </button>
-          {replyState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>Sent ✓</span>}
-          {replyState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{replyState.error}</span>}
+          {replyState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>Sent ✓</span>}
+          {replyState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{replyState.error}</span>}
         </div>
       </form>
     </div>
@@ -316,9 +317,10 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
 // ── Settings ─────────────────────────────────────────────────────────────────
 function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: WhatsAppSettingsData }) {
   const [state, action, pending] = useActionState(saveWhatsAppSettings, INIT);
+  const keep = useKeepFormValues(state);
   return (
     <section className="sec on">
-      <form className="panel" action={action}>
+      <form {...keep} className="panel" action={action}>
         <div className="panel-title">WhatsApp channel</div>
         <div className="panel-desc">Controls for the shared GymFlow WhatsApp number as it behaves for this gym.</div>
 
@@ -328,24 +330,24 @@ function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: 
         </label>
 
         <div className="gf-form-group" style={{ marginTop: 14 }}>
-          <label className="gf-form-label">Customer service number</label>
-          <input className="gf-input" name="support_phone" defaultValue={initial.supportPhone ?? ''} placeholder={gymPhone ?? '0803 123 4567'} />
+          <label className="gf-form-label" htmlFor="wa-support-phone">Customer service number</label>
+          <input id="wa-support-phone" className="gf-input" name="support_phone" defaultValue={initial.supportPhone ?? ''} placeholder={gymPhone ?? '0803 123 4567'} />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
             Shown to your members when they ask for help. Defaults to your gym phone number.
           </small>
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">App home link (optional)</label>
-          <input className="gf-input" name="app_home_url" type="url" defaultValue={initial.appHomeUrl ?? ''} placeholder="https://" />
+          <label className="gf-form-label" htmlFor="wa-app-home-url">App home link (optional)</label>
+          <input id="wa-app-home-url" className="gf-input" name="app_home_url" type="url" defaultValue={initial.appHomeUrl ?? ''} placeholder="https://" />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
             Overrides the menu&apos;s default link to your gym&apos;s page — use a store listing or a branded deep link if you have one.
           </small>
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">Welcome message (optional)</label>
-          <textarea className="gf-input" name="welcome_message" rows={3} defaultValue={initial.welcomeMessage ?? ''} placeholder="Sent the first time a member messages you." style={{ resize: 'vertical' }} />
+          <label className="gf-form-label" htmlFor="wa-welcome-message">Welcome message (optional)</label>
+          <textarea id="wa-welcome-message" className="gf-input" name="welcome_message" rows={3} defaultValue={initial.welcomeMessage ?? ''} placeholder="Sent the first time a member messages you." style={{ resize: 'vertical' }} />
         </div>
 
         <label className="set-row" style={{ cursor: 'pointer' }}>
@@ -355,8 +357,8 @@ function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: 
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
           <button className="gf-btn gf-btn-primary" type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save changes'}</button>
-          {state.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-          {state.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
+          {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+          {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
         </div>
       </form>
     </section>
@@ -368,6 +370,7 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
   initial: AiSettingsData; providers: AiProviderRow[]; hasGymKey: boolean; secretsReady: boolean;
 }) {
   const [state, action, pending] = useActionState(saveAiSettings, INIT);
+  const keep = useKeepFormValues(state);
   const [clearState, clearAction, clearPending] = useActionState(clearAiKey, INIT);
 
   const initialProviderSlug = initial.providerSlug ?? providers[0]?.slug ?? '';
@@ -396,7 +399,7 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
 
   return (
     <section className="sec on">
-      <form className="panel" action={action}>
+      <form {...keep} className="panel" action={action}>
         <div className="panel-title">AI assistant</div>
         <div className="panel-desc">Lets the assistant answer free text on WhatsApp instead of only the numbered menu. Safety rules always apply on top of anything set here.</div>
 
@@ -407,8 +410,8 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
 
         <div className="frow" style={{ marginTop: 14 }}>
           <div className="gf-form-group">
-            <label className="gf-form-label">Provider</label>
-            <select className="gf-select" name="provider_slug" value={providerSlug} onChange={(e) => onProviderChange(e.target.value)}>
+            <label className="gf-form-label" htmlFor="wa-provider-slug">Provider</label>
+            <select id="wa-provider-slug" className="gf-select" name="provider_slug" value={providerSlug} onChange={(e) => onProviderChange(e.target.value)}>
               {providers.length === 0 && <option value="">No providers configured</option>}
               {providers.map((p) => {
                 const usable = providerUsable(p.slug);
@@ -422,8 +425,8 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
             )}
           </div>
           <div className="gf-form-group">
-            <label className="gf-form-label">Model</label>
-            <select className="gf-select" name="model" value={modelValue} onChange={(e) => setModelValue(e.target.value)} disabled={!(selectedProvider?.models.length)}>
+            <label className="gf-form-label" htmlFor="wa-model">Model</label>
+            <select id="wa-model" className="gf-select" name="model" value={modelValue} onChange={(e) => setModelValue(e.target.value)} disabled={!(selectedProvider?.models.length)}>
               {(selectedProvider?.models ?? []).length === 0 && <option value="">No known models — use the override below</option>}
               {(selectedProvider?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
@@ -431,13 +434,13 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">Or use a specific model id</label>
-          <input className="gf-input" name="model_custom" value={modelCustom} onChange={(e) => setModelCustom(e.target.value)} placeholder="Overrides the dropdown above when set" />
+          <label className="gf-form-label" htmlFor="wa-model-custom">Or use a specific model id</label>
+          <input id="wa-model-custom" className="gf-input" name="model_custom" value={modelCustom} onChange={(e) => setModelCustom(e.target.value)} placeholder="Overrides the dropdown above when set" />
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">Provider API key</label>
-          <input
+          <label className="gf-form-label" htmlFor="wa-api-key">Provider API key</label>
+          <input id="wa-api-key"
             className="gf-input" type="password" name="api_key" autoComplete="new-password"
             disabled={!secretsReady}
             placeholder={!secretsReady ? 'Server not configured to store keys' : hasGymKey ? 'A key is installed — leave blank to keep it' : "Using GymFlow's key — paste one to use your own"}
@@ -452,8 +455,8 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">Extra instructions for your gym (optional)</label>
-          <textarea className="gf-input" name="system_prompt" rows={4} defaultValue={initial.systemPrompt ?? ''} placeholder="Opening times, house rules, tone…" style={{ resize: 'vertical' }} />
+          <label className="gf-form-label" htmlFor="wa-system-prompt">Extra instructions for your gym (optional)</label>
+          <textarea id="wa-system-prompt" className="gf-input" name="system_prompt" rows={4} defaultValue={initial.systemPrompt ?? ''} placeholder="Opening times, house rules, tone…" style={{ resize: 'vertical' }} />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
             Extra instructions about your gym — opening times, rules, tone. Safety rules always apply on top.
           </small>
@@ -461,18 +464,18 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
 
         <div className="frow">
           <div className="gf-form-group">
-            <label className="gf-form-label">Temperature</label>
-            <input className="gf-input" type="number" name="temperature" step="0.1" min="0" max="2" defaultValue={initial.temperature} />
+            <label className="gf-form-label" htmlFor="wa-temperature">Temperature</label>
+            <input id="wa-temperature" className="gf-input" type="number" name="temperature" step="0.1" min="0" max="2" defaultValue={initial.temperature} />
           </div>
           <div className="gf-form-group">
-            <label className="gf-form-label">Max tokens per reply</label>
-            <input className="gf-input" type="number" name="max_tokens" step="1" min="100" max="4000" defaultValue={initial.maxTokens} />
+            <label className="gf-form-label" htmlFor="wa-max-tokens">Max tokens per reply</label>
+            <input id="wa-max-tokens" className="gf-input" type="number" name="max_tokens" step="1" min="100" max="4000" defaultValue={initial.maxTokens} />
           </div>
         </div>
 
         <div className="gf-form-group">
-          <label className="gf-form-label">Monthly token cap</label>
-          <input className="gf-input" type="number" name="monthly_token_cap" step="1" min="0" defaultValue={initial.monthlyTokenCap} />
+          <label className="gf-form-label" htmlFor="wa-monthly-token-cap">Monthly token cap</label>
+          <input id="wa-monthly-token-cap" className="gf-input" type="number" name="monthly_token_cap" step="1" min="0" defaultValue={initial.monthlyTokenCap} />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
             {initial.tokensUsedThisMonth.toLocaleString()} / {initial.monthlyTokenCap.toLocaleString()} tokens used this month ({usagePct}%). The assistant falls back to the numbered menu once the cap is reached.
           </small>
@@ -480,8 +483,8 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
           <button className="gf-btn gf-btn-primary" type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save changes'}</button>
-          {state.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
-          {state.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
+          {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Saved ✓</span>}
+          {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{state.error}</span>}
         </div>
       </form>
 
@@ -491,8 +494,8 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
           <div className="panel-desc">Falls back to GymFlow&apos;s own key for this provider.</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <button type="submit" className="gf-btn gf-btn-secondary" disabled={clearPending}>{clearPending ? 'Removing…' : 'Remove key'}</button>
-            {clearState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Removed ✓</span>}
-            {clearState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{clearState.error}</span>}
+            {clearState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Removed ✓</span>}
+            {clearState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{clearState.error}</span>}
           </div>
         </form>
       )}

@@ -42,14 +42,14 @@ export default async function RenewPage() {
     <section className="view on" data-v="renew">
       <div className="mhead" style={{ justifyContent: 'space-between', paddingBottom: 10 }}>
         <Link href="/dashboard/wallet" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back to wallet"><ArrowLeft strokeWidth={1.9} /></Link>
-        <strong className="htitle">Renew membership</strong>
+        <h1 className="htitle">Renew membership</h1>
         <span style={{ width: 34 }} />
       </div>
 
       <p style={{ color: 'var(--gf-text-secondary)', fontSize: '0.88rem', margin: '0 0 16px' }}>{context}</p>
 
       {(plans ?? []).length === 0 ? (
-        <div className="empty"><div className="eic" /><h3>No plans available</h3><p>This gym hasn&apos;t published any plans yet.</p></div>
+        <div className="empty"><div className="eic" /><h2>No plans available</h2><p>This gym hasn&apos;t published any plans yet.</p></div>
       ) : (
         <RenewPicker
           plans={(plans ?? []) as Plan[]}

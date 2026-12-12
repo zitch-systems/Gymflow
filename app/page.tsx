@@ -122,7 +122,8 @@ export default function MarketingHome() {
           className="home-trust"
           aria-label="GymFlow platform capabilities"
         >
-          <div className="wrap home-trust-in">
+          {/* Scrolls sideways on phones, so it takes keyboard focus. */}
+          <div className="wrap home-trust-in" tabIndex={0}>
             <span className="home-trust-label">
               Made for the way your gym already works
             </span>

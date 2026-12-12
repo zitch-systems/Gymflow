@@ -58,7 +58,7 @@ export function CoachShell({ children, gymName, userName, userInitial, sharePct,
           </div>
           <GymSwitcher gyms={gyms} activeId={activeGymId} redirectTo="/coach" />
         </div>
-        <nav className="gf-sidebar-nav">
+        <nav className="gf-sidebar-nav" aria-label="Main navigation">
           <span className="gf-sidebar-section">Coaching</span>
           {NAV.map((n) => {
             const Icon = n.icon;
@@ -71,7 +71,7 @@ export function CoachShell({ children, gymName, userName, userInitial, sharePct,
         </nav>
         <div className="gf-sidebar-footer">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-accent-soft)', color: 'var(--gf-accent-dark)' }}>{userInitial}</span>
+            <span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-accent-soft)', color: 'var(--gf-accent-ink)' }}>{userInitial}</span>
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontFamily: 'var(--gf-font-display)', fontSize: '0.8125rem', fontWeight: 600 }}>{userName}</div>
               <div style={{ fontSize: '0.68rem', color: 'var(--gf-text-muted)' }}>{sharePct != null ? `${sharePct}% revenue share` : 'Instructor'}</div>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ScanLine, Check, Camera, Hash, Clock, LogOut, AlertCircle, X } from 'lucide-react';
 import { selfCheckIn, selfCheckOut, generateCheckinCode, checkinState } from '@/lib/actions/checkin';
 import { QrScanner } from '@/components/member/qr-scanner';
+import { checkInMethodLabel } from '@/lib/method-labels';
 
 // Check-in / check-out — the member either scans the gym's door QR with their
 // camera, taps to self check-in/out, or generates a short-lived 6-digit code
@@ -22,10 +23,6 @@ export type VisitRow = {
 };
 
 type Props = { initialCheckedIn: boolean; checkedInAt: string | null; history: VisitRow[] };
-
-const METHOD_LABEL: Record<string, string> = {
-  self: 'Self', qr: 'QR scan', front_desk: 'Front desk', code: 'Front-desk code', manual: 'Manual',
-};
 
 function timeOf(iso: string | null): string | null {
   if (!iso) return null;
@@ -64,7 +61,7 @@ function VisitHistory({ history }: { history: VisitRow[] }) {
                 <small>
                   {inT ?? '—'}{outT ? ` – ${outT}` : ''}
                   {dur ? ` · ${dur}` : ''}
-                  {v.check_in_method ? ` · ${METHOD_LABEL[v.check_in_method] ?? v.check_in_method}` : ''}
+                  {v.check_in_method ? ` · ${checkInMethodLabel(v.check_in_method)}` : ''}
                 </small>
               </div>
               {stillIn
@@ -97,7 +94,7 @@ function ErrorPopup({ message, onClose }: { message: string; onClose: () => void
         <div className="gfui-h">
           <div className="gfui-ic danger"><AlertCircle strokeWidth={2} /></div>
           <div className="gfui-tt">
-            <h3 id="ci-err-title">Can’t do that yet</h3>
+            <h2 id="ci-err-title">Can’t do that yet</h2>
             <p>Here’s why.</p>
           </div>
           <button type="button" className="gfui-x" onClick={onClose} aria-label="Close">
@@ -237,9 +234,9 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
             otherwise miss entirely (WCAG 4.1.3). */}
         <div className="ci-ok on" role="status">
           <div className="ring"><Check strokeWidth={2.4} /></div>
-          <h2 style={{ fontFamily: 'var(--gf-font-display)', fontSize: '1.4rem', fontWeight: 800, margin: 0 }}>
+          <h1 style={{ fontFamily: 'var(--gf-font-display)', fontSize: '1.4rem', fontWeight: 800, margin: 0 }}>
             {done === 'in' ? 'You’re in!' : 'See you next time!'}
-          </h2>
+          </h1>
           <p style={{ color: 'var(--gf-text-secondary)', margin: 0, textAlign: 'center' }}>
             {done === 'in' ? 'Checked in just now' : 'Checked out just now'}{msg ? ` · ${msg}` : ''}
           </p>
@@ -254,7 +251,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
       <section className="view on" data-v="checkin">
         <div className="ci">
           <div className="mhead" style={{ justifyContent: 'center', paddingBottom: 6 }}>
-            <strong className="htitle">Front desk code</strong>
+            <h1 className="htitle">Front desk code</h1>
           </div>
           <h2>Show this at the desk</h2>
           <p>Reception enters this code to check you {checkedIn ? 'out' : 'in'}.</p>
@@ -280,7 +277,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
     <section className="view on" data-v="checkin">
       <div className="ci">
         <div className="mhead" style={{ justifyContent: 'center', paddingBottom: 6 }}>
-          <strong className="htitle">{checkedIn ? 'Check out' : 'Check in'}</strong>
+          <h1 className="htitle">{checkedIn ? 'Check out' : 'Check in'}</h1>
         </div>
         <h2>{checkedIn ? 'Ready to head out?' : 'Scan at the door'}</h2>
         <p>
@@ -288,7 +285,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
             ? `You’re checked in${inTime ? ` since ${inTime}` : ''}. Scan the door QR on your way out, or tap below.`
             : 'Scan the gym’s QR code at the entrance, or tap to self check-in.'}
         </p>
-        <button className="qr qr-tap" onClick={() => { setErr(null); setScanning(true); }} aria-label={`Open camera to scan the ${checkedIn ? 'check-out' : 'check-in'} QR`}>
+        <button className="qr qr-tap" onClick={() => { setErr(null); setScanning(true); }} aria-label={`Tap to scan the door QR to check ${checkedIn ? 'out' : 'in'}`}>
           <Camera strokeWidth={1.4} />
           <span>Tap to scan the door QR</span>
         </button>

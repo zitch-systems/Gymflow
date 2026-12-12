@@ -6,7 +6,7 @@ import { LogoMark } from '@/components/ui/logo';
 // `cur` highlights the active top-level link.
 export function MarketingNav({ cur }: { cur?: 'features' | 'pricing' | 'about' | 'contact' }) {
   return (
-    <nav className="nav">
+    <nav className="nav" aria-label="Main">
       <Link href="/" className="brand" aria-label="GymFlow home">
         <span className="brand-mark-spin"><LogoMark size={30} className="mark-sm" /></span>
         <span className="brand-tx">Gym<em>Flow</em></span>
@@ -36,7 +36,7 @@ export function MarketingFooter() {
           <p>Modern gym management for Nigerian fitness businesses · hello@gymflow.ng</p>
         </div>
         <div>
-          <h4>Product</h4>
+          <h2 className="foot-h">Product</h2>
           <Link href="/features">Features</Link>
           <Link href="/pricing">Pricing</Link>
           {/* This is GymFlow's own site, so its sign-in is the staff one. A
@@ -54,14 +54,14 @@ export function MarketingFooter() {
               signing in: /launch routes them there. */}
         </div>
         <div>
-          <h4>Company</h4>
+          <h2 className="foot-h">Company</h2>
           <Link href="/about">About</Link>
           <Link href="/gallery">Gallery</Link>
           <Link href="/contact">Contact</Link>
           <Link href="/careers">Careers</Link>
         </div>
         <div>
-          <h4>Legal</h4>
+          <h2 className="foot-h">Legal</h2>
           <Link href="/legal#privacy">Privacy</Link>
           <Link href="/legal#terms">Terms</Link>
           <Link href="/legal#waiver">Waiver</Link>

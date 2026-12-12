@@ -112,7 +112,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
       )}
 
       <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-h"><div><h3>Current plan</h3><div className="sub">Status of your GymFlow subscription</div></div></div>
+        <div className="panel-h"><div><h2>Current plan</h2><div className="sub">Status of your GymFlow subscription</div></div></div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 28, padding: '4px 2px' }}>
           <div><div style={{ fontSize: '0.72rem', color: 'var(--gf-text-muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>Plan</div><div style={{ fontSize: '1.25rem', fontWeight: 700 }}>{plan?.name ?? '—'}</div></div>
           <div><div style={{ fontSize: '0.72rem', color: 'var(--gf-text-muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>Status</div><div style={{ fontSize: '1.25rem', fontWeight: 700, color: badge.color }}>{badge.text}</div></div>
@@ -128,7 +128,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           which mirrors the pricing page). Locked rows show the tier that unlocks
           them so owners know what an upgrade buys. */}
       <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-h"><div><h3>What’s included</h3><div className="sub">Features on your {PLATFORM_PLANS[tierOf(gym)].name} plan</div></div></div>
+        <div className="panel-h"><div><h2>What’s included</h2><div className="sub">Features on your {PLATFORM_PLANS[tierOf(gym)].name} plan</div></div></div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '10px 20px', padding: '4px 2px' }}>
           {ALL_FEATURES.map((f) => {
             const has = tierHasFeature(tierOf(gym), f);
@@ -147,7 +147,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
 
       {isOwner && (
         <section style={{ marginBottom: 20 }}>
-          <h3 style={{ margin: '0 0 12px' }}>{state === 'active' ? 'Change plan' : 'Choose a plan'}</h3>
+          <h2 style={{ margin: '0 0 12px' }}>{state === 'active' ? 'Change plan' : 'Choose a plan'}</h2>
           <PlanCards currentTier={currentTier} currentCycle={currentCycle} allowCurrentPlan={state !== 'active'} />
         </section>
       )}
@@ -158,9 +158,9 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           Show the panel only to the role that can actually read it. */}
       {isOwner && (
         <section className="panel">
-          <div className="panel-h"><div><h3>Payment history</h3><div className="sub">Your GymFlow charges</div></div></div>
+          <div className="panel-h"><div><h2>Payment history</h2><div className="sub">Your GymFlow charges</div></div></div>
           {history && history.length ? (
-            <div className="tbl-scroll">
+            <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
               <table className="tbl" style={{ width: '100%' }}>
                 <thead><tr><th>Date</th><th>Plan</th><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
                 <tbody>
@@ -178,7 +178,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
               </table>
             </div>
           ) : (
-            <div className="empty sm"><h3>No charges yet</h3><p>Your GymFlow payments appear here once your subscription starts.</p></div>
+            <div className="empty sm"><h2>No charges yet</h2><p>Your GymFlow payments appear here once your subscription starts.</p></div>
           )}
         </section>
       )}

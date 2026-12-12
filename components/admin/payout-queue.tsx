@@ -70,8 +70,8 @@ export function PayoutQueue({ payouts }: { payouts: QueuedPayout[] }) {
   if (!payouts.length) return null;
   return (
     <div className="panel" style={{ marginTop: 18 }}>
-      <div className="panel-h"><div><h3>Payout requests</h3><div className="sub">Instructor earnings awaiting transfer</div></div></div>
-      <div className="tbl-scroll">
+      <div className="panel-h"><div><h2>Payout requests</h2><div className="sub">Instructor earnings awaiting transfer</div></div></div>
+      <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payout requests table">
         <table className="tbl">
           <thead><tr><th>Instructor</th><th>Amount</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
           <tbody>{payouts.map((p) => <Row key={p.id} p={p} />)}</tbody>

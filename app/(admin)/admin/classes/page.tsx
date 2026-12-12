@@ -103,7 +103,7 @@ export default async function AdminClasses({ searchParams }: { searchParams: Pro
       </div>
 
       {daySlots.length === 0 ? (
-        <div className="panel"><div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h3>No classes that day</h3><p>Add a class to publish it on the timetable.</p></div></div>
+        <div className="panel"><div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h2>No classes that day</h2><p>Add a class to publish it on the timetable.</p></div></div>
       ) : (
         <div className="cls-list">
           {daySlots.map((s) => {

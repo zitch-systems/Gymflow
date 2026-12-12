@@ -6,10 +6,23 @@ import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { Pagination } from '@/components/pagination';
 import { sa } from '@/lib/superadmin-path';
+import { parsePlatformGymSummary, type ReportingRpcClient } from '@/lib/reporting';
 
 export const metadata = { title: 'All members' };
 
 const PAGE_SIZE = 50;
+
+// gym_member_links.status is a lowercase code; show it as a readable label.
+const linkLabel = (s: string | null) => {
+  const v = (s ?? 'active').replace(/_/g, ' ');
+  return v.charAt(0).toUpperCase() + v.slice(1);
+};
+const linkBadge = (s: string | null) => {
+  const v = (s ?? 'active').toLowerCase();
+  if (v === 'active') return 'gf-badge-success';
+  if (v === 'pending' || v === 'invited') return 'gf-badge-warning';
+  return 'gf-badge-neutral';
+};
 
 export default async function SuperMembers({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
   await requirePlatformAdmin();
@@ -21,11 +34,18 @@ export default async function SuperMembers({ searchParams }: { searchParams: Pro
 
   // KPI counts are whole-platform (dedicated count queries), independent of the
   // paginated list below.
-  const [{ count: total }, { count: gyms }, { count: fresh }] = await Promise.all([
+  const [{ count: total }, { count: gyms }, { count: fresh }, summaryRes] = await Promise.all([
     supabase.from('gym_member_links').select('id', { count: 'exact', head: true }).eq('is_active', true),
     supabase.from('gyms').select('id', { count: 'exact', head: true }),
     supabase.from('gym_member_links').select('id', { count: 'exact', head: true }).gte('joined_at', monthAgo),
+    // Active memberships are counted by the platform-gated reporting RPC:
+    // member_subscriptions itself is not readable by a platform admin.
+    (supabase as unknown as ReportingRpcClient).rpc('platform_gym_summary'),
   ]);
+  let activeSubs: number | null = null;
+  if (!summaryRes.error) {
+    try { activeSubs = parsePlatformGymSummary(summaryRes.data).activeSubscriptions; } catch { activeSubs = null; }
+  }
 
   // Search resolves to member ids server-side (name/email), so it spans every
   // page rather than filtering a truncated window. No search → the newest links,
@@ -71,7 +91,7 @@ export default async function SuperMembers({ searchParams }: { searchParams: Pro
     { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: (total ?? 0).toLocaleString('en-NG'), lbl: 'Total members' },
     { icon: Building2, fg: '#4080ff', bg: '#4080ff1f', val: String(gyms ?? 0), lbl: 'Across gyms' },
     { icon: UserPlus, fg: '#a8d92e', bg: '#c6f24e1f', val: (fresh ?? 0).toLocaleString('en-NG'), lbl: 'New this month' },
-    { icon: Activity, fg: '#ffb020', bg: '#ffb0201f', val: '—', lbl: 'Active monthly' },
+    { icon: Activity, fg: '#ffb020', bg: '#ffb0201f', val: activeSubs === null ? '—' : activeSubs.toLocaleString('en-NG'), lbl: 'Active memberships' },
   ];
 
   return (
@@ -83,22 +103,22 @@ export default async function SuperMembers({ searchParams }: { searchParams: Pro
         ); })}
       </section>
       <div className="panel">
-        <div className="panel-h"><div><h3>{q ? 'Search results' : 'Recent members'}</h3><div className="sub">{q ? 'Matching name or email across every gym' : 'Newest across every gym'}</div></div></div>
+        <div className="panel-h"><div><h2>{q ? 'Search results' : 'Recent members'}</h2><div className="sub">{q ? 'Matching name or email across every gym' : 'Newest across every gym'}</div></div></div>
         <div className="toolbar"><form className="search" action={sa('/members')} style={{ display: 'flex' }}><Search strokeWidth={1.75} /><input name="q" defaultValue={q} placeholder="Search across every gym…" aria-label="Search members" /></form></div>
         {recent.length === 0 ? (
           q
-            ? <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No matching members</h3><p>Try a different name or email.</p></div>
-            : <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No members yet</h3><p>Members across all gyms appear here.</p></div>
+            ? <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No matching members</h2><p>Try a different name or email.</p></div>
+            : <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No members yet</h2><p>Members across all gyms appear here.</p></div>
         ) : (
           <>
-            <div className="tbl-scroll">
+            <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
               <table className="gt">
                 <thead><tr><th>Member</th><th>Gym</th><th style={{ textAlign: 'right' }}>Status</th></tr></thead>
                 <tbody>{recent.map((r, i) => {
                   const p = r.member_id ? pById.get(r.member_id) : null;
                   const nm = p?.full_name ?? p?.email ?? 'Member';
                   return (
-                    <tr key={i}><td><div className="gname"><span className="sq" style={{ background: 'linear-gradient(135deg,#11d18b,#07a86c)' }}>{nm.charAt(0).toUpperCase()}</span><div><strong>{nm}</strong><small>{p?.email ?? '—'}</small></div></div></td><td style={{ color: 'var(--gf-text-secondary)' }}>{r.gym_id ? (gName.get(r.gym_id) ?? '—') : '—'}</td><td style={{ textAlign: 'right' }}><span className="gf-badge gf-badge-success">{r.status ?? 'Active'}</span></td></tr>
+                    <tr key={i}><td><div className="gname"><span className="sq" style={{ background: 'linear-gradient(135deg,#11d18b,#07a86c)' }}>{nm.charAt(0).toUpperCase()}</span><div><strong>{nm}</strong><small>{p?.email ?? '—'}</small></div></div></td><td style={{ color: 'var(--gf-text-secondary)' }}>{r.gym_id ? (gName.get(r.gym_id) ?? '—') : '—'}</td><td style={{ textAlign: 'right' }}><span className={`gf-badge ${linkBadge(r.status)}`}>{linkLabel(r.status)}</span></td></tr>
                   );
                 })}</tbody>
               </table>

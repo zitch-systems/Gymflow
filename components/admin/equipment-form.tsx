@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState, useTransition } from 'reac
 import Link from 'next/link';
 import { Save, AlertCircle, Trash2, ImagePlus, X } from 'lucide-react';
 import { saveEquipment, deleteEquipment, type FState } from '@/lib/actions/facility';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: FState = { ok: false, error: null };
 
@@ -24,6 +25,7 @@ const STATUS = [
 
 export function EquipmentForm({ equipment: e }: { equipment?: Equipment }) {
   const [state, action, pending] = useActionState(saveEquipment, INIT);
+  const keep = useKeepFormValues(state);
   const [preview, setPreview] = useState<string | null>(e?.photo_url ?? null);
   const [removed, setRemoved] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -50,7 +52,7 @@ export function EquipmentForm({ equipment: e }: { equipment?: Equipment }) {
   useEffect(() => () => { if (objUrlRef.current) URL.revokeObjectURL(objUrlRef.current); }, []);
 
   return (
-    <form action={action} className="addmember">
+    <form {...keep} action={action} className="addmember">
       {e?.id && <input type="hidden" name="id" value={e.id} />}
       {removed && <input type="hidden" name="remove_photo" value="on" />}
 
@@ -96,7 +98,7 @@ export function EquipmentForm({ equipment: e }: { equipment?: Equipment }) {
       <label style={{ display: 'block', marginTop: 12 }}>Maintenance notes
         <textarea className="gf-textarea" name="maintenance_notes" defaultValue={e?.maintenance_notes ?? ''} placeholder="Belt worn — replacement ordered…" />
       </label>
-      {state.error && <p className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
+      {state.error && <p role="alert" className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
       <div className="addmember-actions">
         <button className="gf-btn gf-btn-primary" disabled={pending} type="submit"><Save size={16} strokeWidth={2} /> {pending ? 'Saving…' : (e?.id ? 'Save changes' : 'Add equipment')}</button>
         <Link href="/admin/operations" className="gf-btn gf-btn-secondary">Cancel</Link>

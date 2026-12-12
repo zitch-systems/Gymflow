@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -11,9 +12,35 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+// status comes back so a gym GymFlow has switched off 404s here rather than
+// rendering a working signup form under its own name and logo. The action
+// behind the form (lib/actions/join.ts) refuses independently — this is the
+// half that stops the page being reachable at all.
+// cache(): generateMetadata and the page share one lookup per request.
+const loadGym = cache(async (slug: string) => {
+  const cols = 'id, name, logo_url, status';
+  // gyms are publicly readable, but prefer the admin client so the page also
+  // works if that RLS ever tightens.
+  try {
+    const admin = createAdminClient();
+    const { data } = await admin.from('gyms').select(cols).eq('slug', slug).maybeSingle();
+    return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
+  } catch {
+    const supabase = await createClient();
+    const { data } = await supabase.from('gyms').select(cols).eq('slug', slug).maybeSingle();
+    return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
+  }
+});
+
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  return { title: `Join ${slug}`, description: 'Create your member account and start training.' };
+  // The tab used to read "Join powerhouse" — the raw slug, not the gym's name.
+  const gym = await loadGym(slug);
+  const name = gym && !isOfflineGym(gym) ? gym.name : null;
+  return {
+    title: name ? `Join ${name}` : 'Join your gym',
+    description: name ? `Create your ${name} member account and start training.` : 'Create your member account and start training.',
+  };
 }
 
 // Public gym invite link — the way real members get accounts. Staff share
@@ -24,23 +51,7 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   const sp = await searchParams;
   const planId = typeof sp.plan === 'string' ? sp.plan : null;
 
-  // gyms are publicly readable, but prefer the admin client so the page also
-  // works if that RLS ever tightens.
-  // status comes back so a gym GymFlow has switched off 404s here rather than
-  // rendering a working signup form under its own name and logo. The action
-  // behind the form (lib/actions/join.ts) refuses independently — this is the
-  // half that stops the page being reachable at all.
-  let gym: { id: string; name: string; logo_url: string | null; status: string | null } | null = null;
-  const cols = 'id, name, logo_url, status';
-  try {
-    const admin = createAdminClient();
-    const { data } = await admin.from('gyms').select(cols).eq('slug', slug).maybeSingle();
-    gym = data ?? null;
-  } catch {
-    const supabase = await createClient();
-    const { data } = await supabase.from('gyms').select(cols).eq('slug', slug).maybeSingle();
-    gym = data ?? null;
-  }
+  const gym = await loadGym(slug);
   if (!gym || isOfflineGym(gym)) notFound();
 
   const supabase = await createClient();

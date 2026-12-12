@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { bookClass, cancelBooking } from '@/lib/actions/booking';
 import type { BookState } from '@/lib/booking-core';
@@ -49,14 +49,33 @@ export function BookButtonLarge({ scheduleId }: { scheduleId: string }) {
 
 export function CancelButton({ bookingId }: { bookingId: string }) {
   const [state, action, pending] = useActionState(cancelBooking, INIT);
+  // Two-step: a single mis-tap on a phone used to drop the booking (and the
+  // row vanishes on refresh, so there was no visible undo). The first tap asks;
+  // "Yes, cancel" submits. Focus follows the swap so keyboard users keep place.
+  const [confirming, setConfirming] = useState(false);
+  const yesRef = useRef<HTMLButtonElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (confirming) yesRef.current?.focus();
+    else if (asked.current) askRef.current?.focus();
+  }, [confirming]);
   if (state.ok) return <span className="bk-cancelled" role="status">Cancelled</span>;
-  // The prototype's booking rows use a plain-text Cancel button (.bkg .cancel).
-  return (
-    <form action={action} aria-busy={pending}>
-      <input type="hidden" name="bookingId" value={bookingId} />
-      <button className="cancel" disabled={pending} type="submit" aria-label="Cancel booking">
-        {pending ? 'Cancelling…' : 'Cancel'}
+  if (!confirming) {
+    return (
+      <button ref={askRef} className="cancel" type="button" aria-label="Cancel booking"
+        onClick={() => { asked.current = true; setConfirming(true); }}>
+        Cancel
       </button>
+    );
+  }
+  return (
+    <form action={action} aria-busy={pending} className="bk-confirm" role="group" aria-label="Cancel this booking?">
+      <input type="hidden" name="bookingId" value={bookingId} />
+      <button ref={yesRef} className="cancel cancel-yes" disabled={pending} type="submit">
+        {pending ? 'Cancelling…' : 'Yes, cancel'}
+      </button>
+      <button className="cancel" disabled={pending} type="button" onClick={() => setConfirming(false)}>Keep</button>
       {state.error && <p className="bk-err" role="alert">{state.error}</p>}
     </form>
   );

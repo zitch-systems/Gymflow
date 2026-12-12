@@ -86,7 +86,7 @@ export default async function ClassRoster({ params, searchParams }: { params: Pr
 
       <div className="panel">
         <div className="panel-h">
-          <h3>Roster · {fmtDate(sessionDate)}</h3>
+          <h2>Roster · {fmtDate(sessionDate)}</h2>
           <span className="sub" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             {prevSession >= currentSession && (
               <Link href={`/admin/classes/${id}?date=${prevSession}`} className="gf-btn gf-btn-ghost gf-btn-sm" aria-label="Previous session"><ChevronLeft strokeWidth={2} size={15} /></Link>
@@ -96,9 +96,9 @@ export default async function ClassRoster({ params, searchParams }: { params: Pr
           </span>
         </div>
         {bks.length === 0 ? (
-          <div className="empty sm"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No bookings for this session</h3><p>Members who book it appear here.</p></div>
+          <div className="empty sm"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No bookings for this session</h2><p>Members who book it appear here.</p></div>
         ) : (
-          <div className="tbl-scroll">
+          <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Roster table">
             <table className="tbl">
               <thead><tr><th>Member</th><th>Status</th></tr></thead>
               <tbody>

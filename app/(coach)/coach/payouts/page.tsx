@@ -57,11 +57,11 @@ export default async function CoachPayouts() {
       </div>
 
       <div className="panel">
-        <div className="panel-h"><div><h3>Payout history</h3><div className="sub">Recent payouts</div></div></div>
+        <div className="panel-h"><div><h2>Payout history</h2><div className="sub">Recent payouts</div></div></div>
         {(payouts ?? []).length === 0 ? (
-          <div className="empty"><div className="eic"><Banknote strokeWidth={1.6} /></div><h3>No payouts yet</h3><p>Your weekly payouts will show here.</p></div>
+          <div className="empty"><div className="eic"><Banknote strokeWidth={1.6} /></div><h2>No payouts yet</h2><p>Your weekly payouts will show here.</p></div>
         ) : (
-          <div className="tbl-scroll">
+          <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payout history table">
             <table className="tbl">
               <thead><tr><th>Requested</th><th>Notes</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
               <tbody>

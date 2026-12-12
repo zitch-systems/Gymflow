@@ -2,7 +2,7 @@ import { AdminShell } from '@/components/admin/admin-shell';
 import { BillingWall } from '@/components/admin/billing-wall';
 import { SuspendedWall } from '@/components/admin/suspended-wall';
 import { OnboardingBanner } from '@/components/admin/onboarding-banner';
-import { requireAdminStaff, getProfile, getStaffGyms, getGymBillingStatus, ADMIN_ROLES } from '@/lib/auth/dal';
+import { requireAdminStaff, getProfile, getStaffGyms, getGymBillingStatus, ADMIN_ROLES, MANAGER_ROLES } from '@/lib/auth/dal';
 import { gymBillingState, isBlocked, isPlanTier, isBillingCycle, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
 import { initialsOf, roleLabel } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
@@ -72,7 +72,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       activeGymId={staffGyms.activeId}
       pendingFreezes={pendingFreezes}
     >
-      <OnboardingBanner gymId={gym.id} />
+      {/* Every setup step links to an owner/manager-only screen (settings,
+          pricing), so other roles would only be bounced back. */}
+      {(MANAGER_ROLES as readonly string[]).includes(role) && <OnboardingBanner gymId={gym.id} />}
       {children}
     </AdminShell>
   );

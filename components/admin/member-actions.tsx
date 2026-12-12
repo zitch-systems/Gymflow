@@ -29,7 +29,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
 
   return (
     <div className="panel actions-panel">
-      <div className="panel-h"><h3>Quick actions</h3></div>
+      <div className="panel-h"><h2>Quick actions</h2></div>
       <div className="act-bar">
         <form action={ciAction}>
           <input type="hidden" name="memberId" value={memberId} />

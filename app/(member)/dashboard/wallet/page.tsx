@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Wallet' };
 
@@ -66,7 +67,7 @@ export default async function WalletPage() {
   return (
     <section className="view on" data-v="wallet">
       <div className="mhead" style={{ paddingBottom: 10 }}>
-        <strong className="htitle">Wallet</strong>
+        <h1 className="htitle">Wallet</h1>
         <Link href="/dashboard/inbox" className="icon-btn bell" style={{ width: 38, height: 38 }} aria-label="Notifications">
           <Bell strokeWidth={1.9} />{unreadCount > 0 && <span className="nub">{unreadCount > 99 ? '99+' : unreadCount}</span>}
         </Link>
@@ -128,7 +129,7 @@ export default async function WalletPage() {
           return (
             <Link key={p.id} href={`/dashboard/wallet/${p.id}`} className="txn" style={{ textDecoration: 'none', color: 'inherit' }}>
               <span className={`tic ${refund ? 'in' : 'out'}`}>{refund ? <ArrowDownLeft strokeWidth={1.9} /> : <CreditCard strokeWidth={1.9} />}</span>
-              <div className="m"><strong>Membership payment</strong><small>{fmtDate(eff(p))} · {p.payment_method ?? 'Paystack'}</small></div>
+              <div className="m"><strong>Membership payment</strong><small>{fmtDate(eff(p))} · {paymentMethodLabel(p.payment_method)}</small></div>
               <span className={`amt${fullRefund ? ' credit' : ''}`}>
                 {fullRefund ? '+' : '−'}{fmtNaira(fullRefund ? amounts.refunded : amounts.net).replace('−', '')}
                 <small>{paymentStatusLabel(p)}{refund ? ` · ${fmtNaira(amounts.refunded)} returned` : ''}</small>

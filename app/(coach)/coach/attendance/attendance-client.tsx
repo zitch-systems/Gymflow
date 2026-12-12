@@ -38,7 +38,7 @@ export function AttendanceClient({ sessions }: { sessions: Session[] }) {
   return (
     <div className="panel" aria-busy={pending}>
       <div className="panel-h" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div><h3>Today&apos;s sessions</h3><div className="sub">{done} marked done · {scheduled.length} pending</div></div>
+        <div><h2>Today&apos;s sessions</h2><div className="sub">{done} marked done · {scheduled.length} pending</div></div>
         <button type="button" className="gf-btn gf-btn-sm gf-btn-primary" disabled={pending || scheduled.length === 0}
           onClick={() => mark(sessions.filter((s) => s.status === 'scheduled'), 'completed')}>
           <CheckCheck strokeWidth={1.9} size={15} /> {pending ? 'Saving…' : 'Mark all done'}
@@ -47,7 +47,7 @@ export function AttendanceClient({ sessions }: { sessions: Session[] }) {
       {error && <p role="alert" className="act-fb err">{error}</p>}
       {message && <p role="status" className="act-fb">{message}</p>}
       {sessions.length === 0 ? (
-        <div className="empty"><div className="eic"><Check strokeWidth={1.6} /></div><h3>No sessions today</h3><p>PT sessions for today appear here to mark.</p></div>
+        <div className="empty"><div className="eic"><Check strokeWidth={1.6} /></div><h2>No sessions today</h2><p>PT sessions for today appear here to mark.</p></div>
       ) : sessions.map((s) => {
         const isDone = s.status === 'completed';
         const isNo = s.status === 'no_show';
@@ -60,7 +60,7 @@ export function AttendanceClient({ sessions }: { sessions: Session[] }) {
               <small style={{ color: 'var(--gf-text-muted)' }}>{s.time} · {isDone ? 'Completed' : isNo ? 'No-show' : editable ? 'Scheduled' : 'Cancelled'}</small>
             </div>
             {editable ? <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className={`gf-btn gf-btn-sm ${isDone ? 'gf-btn-primary' : 'gf-btn-secondary'}`} disabled={pending || isDone} onClick={() => mark([s], 'completed')} aria-label={`Mark ${s.name} attended`} aria-pressed={isDone}>
+              <button type="button" className={`gf-btn gf-btn-sm ${isDone ? 'gf-btn-primary' : 'gf-btn-secondary'}`} disabled={pending || isDone} onClick={() => mark([s], 'completed')} aria-label={isDone ? `${s.name} attended` : `Mark in ${s.name}`} aria-pressed={isDone}>
                 {isDone ? <><Check strokeWidth={2.4} size={14} /> Attended</> : 'Mark in'}
               </button>
               <button type="button" className={`gf-btn gf-btn-sm ${isNo ? 'gf-btn-danger' : 'gf-btn-ghost'}`} disabled={pending || isNo} onClick={() => mark([s], 'no_show')} aria-label={`Mark ${s.name} no-show`} aria-pressed={isNo}>

@@ -202,7 +202,9 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
             </div>
           )}
 
-          <form action={up ? upAction : inAction} aria-busy={pending} {...(!memberMode ? { id: 'auth-panel', role: 'tabpanel' as const, 'aria-labelledby': up ? 'auth-tab-up' : 'auth-tab-in' } : {})}>
+          {/* role=tabpanel sits on a wrapper: ARIA doesn't allow it on <form>. */}
+          <div {...(!memberMode ? { id: 'auth-panel', role: 'tabpanel' as const, 'aria-labelledby': up ? 'auth-tab-up' : 'auth-tab-in' } : {})}>
+          <form action={up ? upAction : inAction} aria-busy={pending}>
             {!up && next && <input type="hidden" name="next" value={next} />}
             {up && (
               <div className="field gf-form-group">
@@ -297,6 +299,7 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
               {pending ? (up ? 'Creating your gym…' : 'Signing in…') : up ? 'Launch your gym' : 'Sign in'} <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
             </button>
           </form>
+          </div>
 
           <p className="foot-note">
             {memberMode ? (

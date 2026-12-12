@@ -13,13 +13,15 @@ export default async function AdminReminders() {
   // WAT day boundaries — see the same fix in lib/actions/reminders.ts, so the
   // page and the action that sends from it agree on which day it is.
   const today = watDateISO();
+  // "This week" = the 7 days starting today (end_date < today + 7), the same
+  // window the dashboard and members counts use (gym_reporting_summary).
   const weekAhead = watDateISO(new Date(Date.now() + 7 * 86_400_000));
   const monthStart = new Date(watDayStartUtc(watMonthStartISO()));
 
   const [{ data: expiring, error: expiringError }, { data: sentRows, error: sentRowsError }, { data: log, error: logError }] = await Promise.all([
     supabase.from('member_subscriptions')
       .select('id, member_id, end_date, plan_id, membership_plans(name)')
-      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lte('end_date', weekAhead)
+      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lt('end_date', weekAhead)
       .order('end_date', { ascending: true }).limit(50),
     supabase.from('reminder_logs').select('sent_count').eq('gym_id', gym.id).gte('created_at', monthStart.toISOString()),
     supabase.from('reminder_logs').select('id, action, channel, sent_count, recipient_count, created_at').eq('gym_id', gym.id).order('created_at', { ascending: false }).limit(6),
@@ -57,9 +59,9 @@ export default async function AdminReminders() {
 
       <section className="grid2">
         <div className="panel">
-          <div className="panel-h"><div><h3>Expiring this week</h3><div className="sub">Nudge before they lapse</div></div></div>
+          <div className="panel-h"><div><h2>Expiring this week</h2><div className="sub">Nudge before they lapse</div></div></div>
           {rows.length === 0 ? (
-            <div className="empty"><div className="eic"><Clock strokeWidth={1.6} /></div><h3>Nothing expiring</h3><p>No active memberships lapse in the next 7 days.</p></div>
+            <div className="empty"><div className="eic"><Clock strokeWidth={1.6} /></div><h2>Nothing expiring</h2><p>No active memberships lapse in the next 7 days.</p></div>
           ) : rows.map((m) => (
             <div className="rm" key={m.id}>
               <span className="gf-avatar gf-avatar-sm">{m.initial}</span>
@@ -69,9 +71,9 @@ export default async function AdminReminders() {
           ))}
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Recent reminders</h3><div className="sub">Delivery log</div></div></div>
+          <div className="panel-h"><div><h2>Recent reminders</h2><div className="sub">Delivery log</div></div></div>
           {(log ?? []).length === 0 ? (
-            <div className="empty"><div className="eic"><Mail strokeWidth={1.6} /></div><h3>No reminders sent yet</h3><p>Delivery history will appear here.</p></div>
+            <div className="empty"><div className="eic"><Mail strokeWidth={1.6} /></div><h2>No reminders sent yet</h2><p>Delivery history will appear here.</p></div>
           ) : (log ?? []).map((l) => {
             const isEmail = (l.channel ?? '').toLowerCase().includes('email');
             const t = l.created_at ? new Date(l.created_at).toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }) : '';

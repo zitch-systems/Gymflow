@@ -13,6 +13,7 @@ import { isUpcomingMemberBooking } from '@/lib/member-schedule';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ShareInvite } from '@/components/member/share-invite';
 import { PaymentSuccess, type PaidReceipt } from '@/components/member/payment-success';
+import { checkInMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Home' };
 export const dynamic = 'force-dynamic';
@@ -174,7 +175,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
           ? // .gym-logo is a fixed 42×42 box (object-fit:cover via CSS).
             <Image className="gym-logo" src={gymLogo} alt={gym.name} width={42} height={42} />
           : <span className="gf-avatar gf-avatar-md">{initial}</span>}
-        <div style={{ flex: 1, minWidth: 0 }}><small>{gym.name}</small><strong>Hi, {name} 👋</strong></div>
+        <div style={{ flex: 1, minWidth: 0 }}><small>{gym.name}</small><h1>Hi, {name} 👋</h1></div>
         <ThemeToggle size={38} />
         <Link href="/dashboard/inbox" className="icon-btn bell" style={{ width: 38, height: 38, marginLeft: 0 }} aria-label="Notifications">
           <Bell strokeWidth={1.9} />{unreadCount > 0 && <span className="nub">{unreadCount > 99 ? '99+' : unreadCount}</span>}
@@ -292,7 +293,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
               {recent.map((c, i) => (
                 <div className="lc" key={i}>
                   <div className="ic"><Check strokeWidth={1.9} /></div>
-                  <div className="m"><strong>Checked in</strong><small>{c.check_in_method ?? 'QR scan'}</small></div>
+                  <div className="m"><strong>Checked in</strong><small>{checkInMethodLabel(c.check_in_method, 'QR scan')}</small></div>
                   <span className="t">{fmtDate(c.checked_in_at)}</span>
                 </div>
               ))}

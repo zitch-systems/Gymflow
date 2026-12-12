@@ -112,7 +112,7 @@ export default async function AdminStaff() {
         <StaffManager rows={rows} currentUserId={me.id} roleLabels={ROLE_LABEL} />
 
         <div className="panel">
-          <div className="panel-h"><div><h3>Roles</h3><div className="sub">Access levels in use</div></div></div>
+          <div className="panel-h"><div><h2>Roles</h2><div className="sub">Access levels in use</div></div></div>
           <div className="role-grid">
             {Object.entries(roleCounts).map(([role, count]) => {
               const meta = ROLE_META[role] ?? { icon: Users, fg: 'var(--gf-text-muted)', bg: 'var(--gf-elevated)', desc: '' };

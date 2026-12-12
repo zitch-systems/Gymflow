@@ -31,12 +31,12 @@ function DateWindow({ start, end }: { start?: string | null; end?: string | null
   return (
     <div className="frow" style={{ marginBottom: 10 }}>
       <div className="gf-form-group">
-        <label className="gf-form-label" style={{ fontSize: 12 }}>Freeze from</label>
-        <input className="gf-input" type="date" name="pauseStart" defaultValue={startValue} min={iso(today)} required />
+        <label className="gf-form-label" htmlFor="freeze-pauseStart" style={{ fontSize: 12 }}>Freeze from</label>
+        <input id="freeze-pauseStart" className="gf-input" type="date" name="pauseStart" defaultValue={startValue} min={iso(today)} required />
       </div>
       <div className="gf-form-group">
-        <label className="gf-form-label" style={{ fontSize: 12 }}>Resume on</label>
-        <input className="gf-input" type="date" name="pauseEnd" defaultValue={endValue} min={iso(new Date(today.getTime() + 86_400_000))} required />
+        <label className="gf-form-label" htmlFor="freeze-pauseEnd" style={{ fontSize: 12 }}>Resume on</label>
+        <input id="freeze-pauseEnd" className="gf-input" type="date" name="pauseEnd" defaultValue={endValue} min={iso(new Date(today.getTime() + 86_400_000))} required />
       </div>
     </div>
   );
@@ -63,7 +63,7 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
 
   return (
     <div className="panel actions-panel">
-      <div className="panel-h"><h3>Membership freeze</h3></div>
+      <div className="panel-h"><h2>Membership freeze</h2></div>
 
       {sub.status === 'active' && (
         <form action={freezeAction}>
@@ -73,8 +73,8 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
           </p>
           <DateWindow />
           <div className="gf-form-group" style={{ marginBottom: 12 }}>
-            <label className="gf-form-label" style={{ fontSize: 12 }}>Reason (optional)</label>
-            <input className="gf-input" name="reason" type="text" maxLength={500} placeholder="Travel, injury, etc." />
+            <label className="gf-form-label" htmlFor="freeze-reason" style={{ fontSize: 12 }}>Reason (optional)</label>
+            <input id="freeze-reason" className="gf-input" name="reason" type="text" maxLength={500} placeholder="Travel, injury, etc." />
           </div>
           <button className="gf-btn gf-btn-primary gf-btn-sm" disabled={freezePending}>
             <Snowflake strokeWidth={1.9} size={15} /> {freezePending ? 'Freezing…' : 'Freeze membership'}

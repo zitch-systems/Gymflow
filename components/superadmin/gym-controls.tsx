@@ -38,7 +38,7 @@ export function GymControls({
     <div className="panel actions-panel">
       <div className="panel-h">
         <div>
-          <h3>Platform controls</h3>
+          <h2>Platform controls</h2>
           <div className="sub">Operator-only. Each change is written to this gym’s audit trail.</div>
         </div>
       </div>

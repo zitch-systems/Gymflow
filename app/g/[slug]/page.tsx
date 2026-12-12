@@ -331,6 +331,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
         </div>
       </nav>
 
+      {/* main-content: the target of the root layout's skip link. */}
+      <main id="main-content">
       {/* ── HERO ── */}
       <header className="hero" id="top">
         <div className="hero-bg" aria-hidden>
@@ -376,7 +378,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
       {/* ── LIVE STRIP — the one thing a Wix site can't render ── */}
       {(showOcc || nextSlot || slots.length > 0) && (
         <div className="live">
-          <div className="wrap live-in">
+          {/* Scrolls sideways on phones, so it must be reachable by keyboard. */}
+          <div className="wrap live-in" role="region" aria-label="Live at the gym" tabIndex={0}>
             {showOcc && (
               <div>
                 <div className="lab"><span className="pulse" />How busy it is right now</div>
@@ -679,6 +682,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
           </div>
         </div>
       </section>
+      </main>
 
       {/* ── FOOTER — the only place GymFlow appears on a tenant page ── */}
       <footer>
@@ -710,13 +714,13 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
 
       {/* ── STICKY JOIN BAR (≤760px) ── */}
       {fromPrice != null && (
-        <div className="joinbar">
+        <aside className="joinbar" aria-label={`Join ${gym.name}`}>
           <span className="pr">
             <strong>From {fmtNaira(Math.round(fromPrice))}/mo</strong>
             <small>{gym.joining_fee != null && Number(gym.joining_fee) === 0 ? 'No joining fee · ' : ''}cancel anytime</small>
           </span>
           <a href={joinCta} className="b b-acc b-sm">Join now</a>
-        </div>
+        </aside>
       )}
     </div>
   );

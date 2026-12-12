@@ -61,7 +61,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   return (
     <section className="view on" data-v="schedule">
       <div className="mhead" style={{ paddingBottom: 8 }}>
-        <strong className="htitle">Schedule</strong>
+        <h1 className="htitle">Schedule</h1>
         <Link href="/dashboard/inbox" className="icon-btn bell" style={{ width: 38, height: 38 }} aria-label="Notifications">
           <Bell strokeWidth={1.9} />{unreadCount > 0 && <span className="nub">{unreadCount > 99 ? '99+' : unreadCount}</span>}
         </Link>
@@ -76,8 +76,11 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         <div>
           <div className="calstrip">
             {week.map((d) => (
-              <Link key={d.date} href={`/classes?d=${d.dow}`} className={`cday${d.selected ? ' on' : ''}`} aria-current={d.selected ? 'date' : undefined} aria-label={`${SHORT[d.dow]} ${d.date}`}>
-                <span>{SHORT[d.dow]}</span><b>{d.dom}</b>
+              <Link key={d.date} href={`/classes?d=${d.dow}`} className={`cday${d.selected ? ' on' : ''}`} aria-current={d.selected ? 'date' : undefined}>
+                {/* Name comes from the visible "Sat 12" plus a hidden month, so
+                    what's read matches what's shown (WCAG 2.5.3). */}
+                <span>{SHORT[d.dow]}</span>{' '}<b>{d.dom}</b>
+                <span className="sr-only"> {new Date(`${d.date}T12:00:00Z`).toLocaleDateString('en-NG', { month: 'long', timeZone: 'UTC' })}</span>
                 <span className={`mk${hasOnDow.has(d.dow) ? '' : ' ghost'}`} style={bookedDates.has(d.date) ? { background: 'var(--gf-accent)' } : undefined} />
               </Link>
             ))}
@@ -86,7 +89,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
             {selDow === todayDow ? 'Today · ' : ''}{SHORT[selDow]} {selectedDay.dom}
           </div>
           {selSlots.length === 0 ? (
-            <div className="empty"><div className="eic"><Coffee strokeWidth={1.6} /></div><h3>{selDow === todayDow ? 'No more classes today' : 'Rest day'}</h3><p>Choose another day to find your next class.</p></div>
+            <div className="empty"><div className="eic"><Coffee strokeWidth={1.6} /></div><h2>{selDow === todayDow ? 'No more classes today' : 'Rest day'}</h2><p>Choose another day to find your next class.</p></div>
           ) : (
             <div className="cls-list">
               {selSlots.map((s) => {
@@ -110,7 +113,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         myBookings.length === 0 ? (
           <div className="empty">
             <div className="eic"><CalendarX strokeWidth={1.6} /></div>
-            <h3>No upcoming bookings</h3><p>Browse the schedule and reserve your spot.</p>
+            <h2>No upcoming bookings</h2><p>Browse the schedule and reserve your spot.</p>
             <Link href="/classes" className="gf-btn gf-btn-primary">Browse classes</Link>
           </div>
         ) : (
@@ -127,7 +130,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                   <div className="date"><b>{d ? d.getDate() : '—'}</b><span>{d ? SHORT[d.getDay()] : ''}</span></div>
                   <div className="m"><strong>{c?.name ?? 'Class'}</strong><small>{t ? `${t.hm} ${t.ap}` : ''}{sch?.room ? ` · ${sch.room}` : ''}</small></div>
                   {isUpcoming ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div className="bkg-acts">
                       {b.status === 'waitlisted' && <span className="gf-badge gf-badge-warning">Waitlist</span>}
                       {b.status !== 'waitlisted' && b.booking_date && sch?.start_time && (
                         <AddToCalendar event={{

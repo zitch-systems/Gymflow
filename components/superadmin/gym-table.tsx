@@ -73,15 +73,15 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
 
   if (gyms.length === 0) {
     return needle || status !== 'all'
-      ? <div className="empty"><div className="eic" /><h3>No matching gyms</h3><p>Try a different search or filter.</p></div>
-      : <div className="empty"><div className="eic" /><h3>No gyms yet</h3><p>Onboard a gym to see it here.</p></div>;
+      ? <div className="empty"><div className="eic" /><h2>No matching gyms</h2><p>Try a different search or filter.</p></div>
+      : <div className="empty"><div className="eic" /><h2>No gyms yet</h2><p>Onboard a gym to see it here.</p></div>;
   }
 
   return (
     <>
-    <div className="tbl-scroll">
+    <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Gyms table">
       <table className="gt">
-        <thead><tr><th>Gym</th><th>Plan</th><th>Members</th><th>Commission</th><th>Status</th><th style={{ textAlign: 'right' }}>Subdomain</th><th /></tr></thead>
+        <thead><tr><th>Gym</th><th>Plan</th><th>Members</th><th>Commission</th><th>Status</th><th style={{ textAlign: 'right' }}>Subdomain</th><th><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {gyms.map((g, i) => {
             const st = STATUS[g.subscription_status ?? 'trial'] ?? ['gf-badge-neutral', g.subscription_status ?? 'Trial'];

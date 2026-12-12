@@ -85,7 +85,7 @@ export default async function CoachClientDetail({ params }: { params: Promise<{ 
       <div className="md-grid">
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>PT package</h3></div>
+            <div className="panel-h"><h2>PT package</h2></div>
             {activePack ? (
               <div className="md-sub">
                 <div className="md-sub-top">
@@ -101,14 +101,14 @@ export default async function CoachClientDetail({ params }: { params: Promise<{ 
                 {subList.length > 1 && <div className="md-sub-hist">{subList.length} packages on record</div>}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h3>No active package</h3></div>
+              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active package</h2></div>
             )}
           </div>
         </div>
 
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>Sessions</h3><span className="sub">{completed} done · {upcoming} upcoming</span></div>
+            <div className="panel-h"><h2>Sessions</h2><span className="sub">{completed} done · {upcoming} upcoming</span></div>
             {ses.length ? (
               <div className="ci-list">
                 {ses.map((s) => {
@@ -123,7 +123,7 @@ export default async function CoachClientDetail({ params }: { params: Promise<{ 
                 })}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><CalendarClock strokeWidth={1.6} /></div><h3>No sessions yet</h3></div>
+              <div className="empty sm"><div className="eic"><CalendarClock strokeWidth={1.6} /></div><h2>No sessions yet</h2></div>
             )}
           </div>
         </div>

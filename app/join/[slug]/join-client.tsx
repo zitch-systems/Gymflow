@@ -9,6 +9,7 @@ import { fmtNaira } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import { PasswordInput } from '@/components/ui/password-input';
 import { planPeriodLabel } from '@/lib/plan-duration';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const initial: JoinState = { error: null };
 
@@ -21,7 +22,9 @@ export type JoinPlan = {
 
 export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }: { slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null }) {
   const [newState, newAction, newPending] = useActionState(joinAsNew, initial);
+  const newKeep = useKeepFormValues(newState);
   const [curState, curAction, curPending] = useActionState(joinAsCurrent, initial);
+  const curKeep = useKeepFormValues(curState);
 
   return (
     <div className="auth-shell" style={{ gridTemplateColumns: '1fr' }}>
@@ -62,7 +65,7 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }
           )}
 
           {currentEmail ? (
-            <form action={curAction} aria-busy={curPending}>
+            <form {...curKeep} action={curAction} aria-busy={curPending}>
               <input type="hidden" name="slug" value={slug} />
               <p style={{ fontSize: '0.9rem', margin: '0 0 14px' }}>You&apos;re signed in as <strong>{currentEmail}</strong>.</p>
               {curState.error && (
@@ -75,7 +78,7 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }
               </button>
             </form>
           ) : (
-            <form action={newAction} aria-busy={newPending}>
+            <form {...newKeep} action={newAction} aria-busy={newPending}>
               <input type="hidden" name="slug" value={slug} />
               <div className="field gf-form-group">
                 <label className="gf-form-label" htmlFor="join-full-name">Your name</label>

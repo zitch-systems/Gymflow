@@ -57,11 +57,11 @@ export default async function CoachEarnings() {
 
       <div className="grid2">
         <div className="panel">
-          <div className="panel-h"><div><h3>Earnings trend</h3><div className="sub">Last 6 weeks</div></div></div>
+          <div className="panel-h"><div><h2>Earnings trend</h2><div className="sub">Last 6 weeks</div></div></div>
           <div className="ec">{weeks.map((v, i) => <div className="col" key={i}><div className="bar" style={{ height: `${Math.max(3, Math.round((v / maxW) * 100))}%` }} title={fmtNaira(Math.round(v))} /><div className="lbl">W{i + 1}</div></div>)}</div>
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>This month</h3><div className="sub">From PT subscriptions</div></div></div>
+          <div className="panel-h"><div><h2>This month</h2><div className="sub">From PT subscriptions</div></div></div>
           <div className="payout" style={{ marginTop: 4 }}>
             <small>Your share ({sharePct}%)</small>
             <div className="amt">{fmtNaira(earnings)}</div>

@@ -9,6 +9,7 @@ import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { CheckInButton } from '@/components/admin/checkin-button';
 import { CodeRedeem } from '@/components/admin/code-redeem';
 import { qrDeepLink } from '@/lib/whatsapp/checkin';
+import { checkInMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Check-In' };
 export const dynamic = 'force-dynamic';
@@ -178,9 +179,9 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
           )}
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Today&apos;s check-ins</h3><div className="sub"><span className="gf-status-dot active">Live</span></div></div></div>
+          <div className="panel-h"><div><h2>Today&apos;s check-ins</h2><div className="sub"><span className="gf-status-dot active">Live</span></div></div></div>
           {(feed ?? []).length === 0 ? (
-            <div className="empty"><div className="eic"><ScanLine strokeWidth={1.6} /></div><h3>No check-ins yet</h3><p>Members appear here as they arrive.</p></div>
+            <div className="empty"><div className="eic"><ScanLine strokeWidth={1.6} /></div><h2>No check-ins yet</h2><p>Members appear here as they arrive.</p></div>
           ) : (
             <div className="feed">
               {(feed ?? []).map((c) => {
@@ -191,7 +192,7 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
                 return (
                   <div className="feed-row" key={c.id}>
                     <span className="gf-avatar gf-avatar-sm">{nm.charAt(0).toUpperCase()}</span>
-                    <span className="feed-meta"><strong>{nm}</strong><small>{c.check_in_method ?? 'QR'} · {out ? 'checked out' : 'in gym'}</small></span>
+                    <span className="feed-meta"><strong>{nm}</strong><small>{checkInMethodLabel(c.check_in_method, 'QR scan')} · {out ? 'checked out' : 'in gym'}</small></span>
                     <span className="feed-time">{t}{out ? ` – ${out}` : ''}</span>
                   </div>
                 );

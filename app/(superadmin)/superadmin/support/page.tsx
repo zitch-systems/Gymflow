@@ -46,9 +46,9 @@ export default async function SuperSupport() {
         ); })}
       </section>
       <div className="panel">
-        <div className="panel-h"><div><h3>Tickets</h3><div className="sub">Across all gyms</div></div></div>
+        <div className="panel-h"><div><h2>Tickets</h2><div className="sub">Across all gyms</div></div></div>
         {all.length === 0 ? (
-          <div className="empty"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h3>No tickets</h3><p>Support requests from gyms will appear here.</p></div>
+          <div className="empty"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h2>No tickets</h2><p>Support requests from gyms will appear here.</p></div>
         ) : all.map((t) => {
           const st = STATUS[t.status] ?? ['gf-badge-neutral', t.status];
           const nm = t.gym_id ? (gName.get(t.gym_id) ?? 'Gym') : 'Platform';

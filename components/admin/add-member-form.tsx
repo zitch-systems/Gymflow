@@ -4,16 +4,18 @@ import { useActionState } from 'react';
 import Link from 'next/link';
 import { UserPlus, AlertCircle } from 'lucide-react';
 import { addMember, type ActionState } from '@/lib/actions/admin-member';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: ActionState = { ok: false, error: null };
 
 export function AddMemberForm() {
   const [state, action, pending] = useActionState(addMember, INIT);
+  const keep = useKeepFormValues(state);
   // addMember validates full_name and phone specifically ("Enter the member's
   // name." / "Enter a valid phone number…") — tie the error to those two.
   const errorId = 'add-member-error';
   return (
-    <form action={action} className="addmember" aria-busy={pending}>
+    <form {...keep} action={action} className="addmember" aria-busy={pending}>
       <div className="af-grid">
         <label>Full name *<input name="full_name" className="gf-input" placeholder="e.g. Ada Obi" required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
         <label>Email<input name="email" type="email" className="gf-input" placeholder="ada@email.com" /></label>

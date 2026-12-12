@@ -4,6 +4,7 @@ import { useActionState } from 'react';
 import { Building2, ArrowRight, AlertCircle } from 'lucide-react';
 import { completeSetup, type AuthState } from '@/lib/auth/actions';
 import { LogoMark } from '@/components/ui/logo';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const initial: AuthState = { error: null };
 
@@ -11,6 +12,7 @@ const initial: AuthState = { error: null };
 // failed provisioning). One field → completeSetup → /launch → /admin.
 export function FinishSetup({ defaultGymName }: { defaultGymName?: string }) {
   const [state, action, pending] = useActionState(completeSetup, initial);
+  const keep = useKeepFormValues(state);
 
   return (
     <div className="auth-shell" style={{ gridTemplateColumns: '1fr' }}>
@@ -23,12 +25,12 @@ export function FinishSetup({ defaultGymName }: { defaultGymName?: string }) {
           <h1>One last step</h1>
           <p className="lede">Your account is ready — name your gym and we&apos;ll set up your workspace.</p>
 
-          <form action={action}>
+          <form {...keep} action={action}>
             <div className="field gf-form-group">
-              <label className="gf-form-label">Gym name</label>
+              <label className="gf-form-label" htmlFor="setup-gym">Gym name</label>
               <div className="gf-input-group">
                 <Building2 className="gf-input-icon" strokeWidth={1.75} />
-                <input className="gf-input" name="gym" placeholder="e.g. Powerhouse Fitness" defaultValue={defaultGymName ?? ''} required autoFocus />
+                <input id="setup-gym" className="gf-input" name="gym" placeholder="e.g. Powerhouse Fitness" defaultValue={defaultGymName ?? ''} required autoFocus />
               </div>
             </div>
             {state.error && (

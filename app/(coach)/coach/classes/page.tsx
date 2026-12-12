@@ -46,9 +46,9 @@ export default async function CoachClasses() {
     <>
       <div className="hdr"><h1>Classes</h1><p>Your teaching schedule · {rows.length} recurring session{rows.length === 1 ? '' : 's'}</p></div>
       <div className="panel">
-        <div className="panel-h"><div><h3>This week</h3><div className="sub">Recurring sessions you teach</div></div></div>
+        <div className="panel-h"><div><h2>This week</h2><div className="sub">Recurring sessions you teach</div></div></div>
         {rows.length === 0 ? (
-          <div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h3>No classes assigned</h3><p>Classes you teach will appear here once scheduled.</p></div>
+          <div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h2>No classes assigned</h2><p>Classes you teach will appear here once scheduled.</p></div>
         ) : (
           <div className="tl">
             {rows.map((s) => {
