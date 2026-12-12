@@ -38,7 +38,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const raw = await req.text();
-  if (!verifyMetaSignature(raw, req.headers.get('x-hub-signature-256'), process.env.META_APP_SECRET)) {
+  const signature = req.headers.get('x-hub-signature-256');
+  if (!verifyMetaSignature(raw, signature, process.env.META_APP_SECRET)) {
+    // Never log the supplied signature, secret, payload, or sender details.
+    const reason = !process.env.META_APP_SECRET ? 'missing_secret' : !signature ? 'missing_signature' : 'invalid_signature';
+    console.error(`[whatsapp/webhook] rejected POST: ${reason}`);
     return NextResponse.json({ error: 'Invalid signature.' }, { status: 401 });
   }
 
@@ -52,7 +56,10 @@ export async function POST(req: NextRequest) {
 
   const messages = extractMessages(payload);
   const statuses = extractStatuses(payload);
-  if (messages.length === 0 && statuses.length === 0) return NextResponse.json({ received: true });
+  if (messages.length === 0 && statuses.length === 0) {
+    console.info('[whatsapp/webhook] authenticated POST contained no parsed messages or statuses');
+    return NextResponse.json({ received: true });
+  }
 
   let admin: ReturnType<typeof createAdminClient>;
   try {
