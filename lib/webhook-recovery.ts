@@ -33,7 +33,7 @@ export async function enqueuePaystackEvent(
   let payloadCiphertext: string;
   try { payloadCiphertext = encryptWebhookPayload(input.event); }
   catch { return { ok: false, error: 'Recovery encryption unavailable' }; }
-  const { error } = await admin.from('payment_webhook_jobs' as never).upsert({
+  const { error } = await admin.from('payment_webhook_jobs').upsert({
     body_hash: input.bodyHash,
     source: input.source,
     event_name: eventName,
@@ -43,7 +43,7 @@ export async function enqueuePaystackEvent(
     verification_method: input.source === 'webhook' ? 'paystack_hmac' : 'paystack_api',
   } as never, { onConflict: 'body_hash', ignoreDuplicates: true });
   if (error) return { ok: false, error: redactOperationalText(error.message) };
-  const { data, error: readError } = await admin.from('payment_webhook_jobs' as never)
+  const { data, error: readError } = await admin.from('payment_webhook_jobs')
     .select('status').eq('body_hash', input.bodyHash).maybeSingle();
   if (readError || !data) return { ok: false, error: redactOperationalText(readError?.message ?? 'queued event could not be read') };
   return { ok: true, status: String((data as { status: string }).status) };
@@ -61,7 +61,7 @@ export async function enqueueReconciledCharges(admin: Admin, references: string[
     verified_at: verifiedAt,
     verification_method: 'paystack_api',
   }));
-  const { error } = await admin.from('payment_webhook_jobs' as never).upsert(rows as never, {
+  const { error } = await admin.from('payment_webhook_jobs').upsert(rows as never, {
     onConflict: 'body_hash', ignoreDuplicates: true,
   });
   if (error) throw new Error(`could not queue missing charges: ${redactOperationalText(error.message)}`);
@@ -92,7 +92,7 @@ export async function finishPaystackEvent(
   const terminal = result.outcome === 'completed' || result.outcome === 'ignored' || result.outcome === 'permanent_failure';
   const status = result.outcome === 'permanent_failure' ? 'dead' : terminal ? 'completed' : 'retry';
   const next = new Date(now.getTime() + retryDelaySeconds(job.attempts) * 1000).toISOString();
-  const { data, error: writeError } = await admin.from('payment_webhook_jobs' as never)
+  const { data, error: writeError } = await admin.from('payment_webhook_jobs')
     .update({
       status,
       last_error: error,

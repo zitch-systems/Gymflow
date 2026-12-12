@@ -1,6 +1,7 @@
 'use server';
 
 import { redirect } from 'next/navigation';
+import type { Route } from 'next';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
@@ -16,6 +17,7 @@ import {
 } from '@/lib/auth/two-factor';
 import { isWellFormedCode } from '@/lib/two-factor';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
+import { afterLoginPath, rememberAfterLogin, takeAfterLogin } from '@/lib/auth/after-login';
 
 // `code` lets the client react to specific failures (e.g. offer a resend
 // button when the email is unconfirmed) without string-matching messages.
@@ -49,6 +51,8 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
   const email = String(formData.get('email') ?? '').trim();
   const password = String(formData.get('password') ?? '');
   if (!email || !password) return { error: 'Enter your email and password.' };
+  // Only a staff-invite link may be returned to; see lib/auth/after-login.ts.
+  const afterLogin = afterLoginPath(formData.get('next'));
 
   // Throttle the credential-guessing surface — per target email (defends one
   // account) and per caller IP (defends the whole endpoint), mirroring signUp
@@ -79,6 +83,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
 
     const issued = await issueChallenge({ userId: target.userId, email: target.email });
     if (!issued.ok) return { error: issued.error ?? 'Could not send your sign-in code.' };
+    await rememberAfterLogin(afterLogin);
     redirect('/verify');
   }
 
@@ -101,6 +106,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
       await supabase.auth.signOut();
       const issued = await issueChallenge({ userId: user.id, email: user.email ?? email });
       if (!issued.ok) return { error: issued.error ?? 'Could not send your sign-in code.' };
+      await rememberAfterLogin(afterLogin);
       redirect('/verify');
     }
     if (!signedIn.session) {
@@ -135,7 +141,9 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
   // the just-created session isn't attached to data queries yet, so role
   // lookups run as the anon role and return nothing. /launch re-runs the lookup
   // on a fresh request where the auth cookie applies. See app/launch/page.tsx.
-  redirect('/launch');
+  // A staff invitee goes back to the invite instead: that page reads the
+  // session on its own request, and accepting routes through /launch.
+  redirect((afterLogin ?? '/launch') as Route);
 }
 
 /**
@@ -201,7 +209,7 @@ export async function verifyTwoFactor(_prev: TwoFactorState, formData: FormData)
   if (!session.ok) return { error: session.error ?? 'Could not complete sign-in.' };
 
   if (trust) await rememberDevice(result.userId);
-  redirect('/launch');
+  redirect(((await takeAfterLogin()) ?? '/launch') as Route);
 }
 
 /** Send a fresh code for the pending challenge (the old one stays dead).

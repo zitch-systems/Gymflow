@@ -16,7 +16,7 @@ export type BackupJob = {
 };
 
 export async function claimDueBackupJobs(admin: Admin, limit: number): Promise<{ lockToken: string; jobs: BackupJob[] }> {
-  const { error: enqueueError } = await admin.rpc('enqueue_due_gym_backup_jobs' as never);
+  const { error: enqueueError } = await admin.rpc('enqueue_due_gym_backup_jobs');
   if (enqueueError) throw new Error(`could not enqueue due backups: ${redactOperationalText(enqueueError.message)}`);
   const lockToken = randomUUID();
   const { data, error } = await admin.rpc('claim_due_gym_backup_jobs' as never, {
@@ -33,7 +33,7 @@ export async function finishBackupJob(
   result: { complete: boolean; error?: string },
 ): Promise<void> {
   if (result.complete) {
-    const { data, error } = await admin.from('gym_backup_jobs' as never).delete()
+    const { data, error } = await admin.from('gym_backup_jobs').delete()
       .eq('gym_id', job.gym_id).eq('status', 'processing').eq('lock_token', lockToken)
       .select('gym_id');
     if (error || !data || data.length === 0) throw new Error(`could not complete backup job: ${redactOperationalText(error?.message ?? 'claim was lost')}`);
@@ -41,7 +41,7 @@ export async function finishBackupJob(
   }
 
   const next = new Date(Date.now() + retryDelaySeconds(job.attempts) * 1000).toISOString();
-  const { data, error } = await admin.from('gym_backup_jobs' as never).update({
+  const { data, error } = await admin.from('gym_backup_jobs').update({
     status: 'retry', next_attempt_at: next,
     last_error: redactOperationalText(result.error ?? 'backup was incomplete'),
     locked_at: null, lock_token: null, updated_at: new Date().toISOString(),
@@ -53,8 +53,8 @@ export async function finishBackupJob(
 
 export async function backupQueueHealth(admin: Admin): Promise<{ queued: number; oldestDueAt: string | null }> {
   const [{ count, error: countError }, { data, error: oldestError }] = await Promise.all([
-    admin.from('gym_backup_jobs' as never).select('gym_id', { count: 'exact', head: true }),
-    admin.from('gym_backup_jobs' as never).select('due_at').order('due_at', { ascending: true }).limit(1).maybeSingle(),
+    admin.from('gym_backup_jobs').select('gym_id', { count: 'exact', head: true }),
+    admin.from('gym_backup_jobs').select('due_at').order('due_at', { ascending: true }).limit(1).maybeSingle(),
   ]);
   if (countError || oldestError) throw new Error(`could not inspect backup queue: ${redactOperationalText((countError ?? oldestError)?.message)}`);
   return { queued: count ?? 0, oldestDueAt: (data as { due_at?: string } | null)?.due_at ?? null };

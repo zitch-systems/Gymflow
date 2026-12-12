@@ -428,7 +428,7 @@ export async function GET(req: Request) {
     const { error: rateLimitError } = await admin.from('rate_limits').delete().lt('window_start', stale);
     if (rateLimitError) bestEffortWarnings++;
     const ledgerStale = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const { error: webhookGcError } = await admin.from('webhook_events' as never).delete().lt('received_at', ledgerStale);
+    const { error: webhookGcError } = await admin.from('webhook_events').delete().lt('received_at', ledgerStale);
     if (webhookGcError) bestEffortWarnings++;
 
     // Two-factor leftovers. A challenge is dead 10 minutes after it is issued
@@ -439,8 +439,8 @@ export async function GET(req: Request) {
     const authStale = new Date(Date.now() - 86_400_000).toISOString();
     try {
       const [{ error: challengeGcError }, { error: deviceGcError }] = await Promise.all([
-        admin.from('auth_challenges' as never).delete().lt('expires_at', authStale),
-        admin.from('trusted_devices' as never).delete().lt('expires_at', authStale),
+        admin.from('auth_challenges').delete().lt('expires_at', authStale),
+        admin.from('trusted_devices').delete().lt('expires_at', authStale),
       ]);
       if (challengeGcError || deviceGcError) bestEffortWarnings++;
     } catch { bestEffortWarnings++; }
@@ -453,7 +453,7 @@ export async function GET(req: Request) {
   if (admin) {
     try {
       const eventsStale = new Date(Date.now() - 90 * 86_400_000).toISOString();
-      const { error } = await admin.from('email_events' as never).delete().lt('created_at', eventsStale);
+      const { error } = await admin.from('email_events').delete().lt('created_at', eventsStale);
       if (error) bestEffortWarnings++;
     } catch { bestEffortWarnings++; }
   }

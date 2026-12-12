@@ -99,7 +99,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     const adminUser = await requirePlatformAdmin();
     const db = createAdminClient();
 
-    const { data: req, error: rErr } = await db.from('payout_change_requests' as never).select('*').eq('id', requestId).maybeSingle();
+    const { data: req, error: rErr } = await db.from('payout_change_requests').select('*').eq('id', requestId).maybeSingle();
     if (rErr || !req) return { ok: false, error: rErr?.message ?? 'Request not found.' };
     const r = req as unknown as {
       id: string; gym_id: string; bank_name: string; bank_code: string;
@@ -108,7 +108,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     if (r.status !== 'pending') return { ok: false, error: `This request is already ${r.status}.` };
 
     if (decision === 'reject') {
-      const { error } = await db.from('payout_change_requests' as never).update({
+      const { error } = await db.from('payout_change_requests').update({
         status: 'rejected', reject_reason: rejectReason, reviewed_by: adminUser.id, reviewed_at: new Date().toISOString(),
       } as never).eq('id', r.id);
       if (error) return { ok: false, error: error.message };
@@ -148,7 +148,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
       if (scErr) return { ok: false, error: scErr.message };
     }
 
-    const { error: doneErr } = await db.from('payout_change_requests' as never).update({
+    const { error: doneErr } = await db.from('payout_change_requests').update({
       status: 'approved', allow_name_mismatch: allowNameMismatch, reviewed_by: adminUser.id, reviewed_at: new Date().toISOString(),
     } as never).eq('id', r.id);
     if (doneErr) return { ok: false, error: doneErr.message };

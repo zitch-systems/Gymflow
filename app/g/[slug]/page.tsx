@@ -109,7 +109,7 @@ const loadGym = cache(async (slug: string) => {
     // `as never` on gym_zones and the two rpcs: all three postdate the generated
     // lib/database.types.ts, the same pattern webhook_events uses in the Paystack
     // route. Results are cast to the local row types below.
-    db.from('gym_zones' as never).select('id, name, blurb, photo_path').eq('gym_id', gym.id)
+    db.from('gym_zones').select('id, name, blurb, photo_path').eq('gym_id', gym.id)
       .order('sort_order', { ascending: true }).limit(8),
     // Today's timetable, in the order it runs.
     db.from('class_schedules')

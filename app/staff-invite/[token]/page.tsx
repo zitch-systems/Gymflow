@@ -28,7 +28,7 @@ type Invite = {
 async function loadInvite(token: string): Promise<Invite | null | 'unavailable'> {
   try {
     const admin = createAdminClient();
-    const { data, error } = await admin.from('staff_invites' as never)
+    const { data, error } = await admin.from('staff_invites')
       .select('email, role, expires_at, accepted_at, revoked_at, gyms(name)')
       .eq('token_hash', hashInviteToken(token))
       .maybeSingle();
@@ -74,8 +74,8 @@ export default async function StaffInvitePage({ params }: { params: Promise<{ to
     return (
       <Shell>
         {heading}
-        <p>Sign in with <strong>{invitedAs}</strong>, then open this link again to accept.</p>
-        <Link href="/login" className="gf-btn gf-btn-primary">Sign in</Link>
+        <p>Sign in with <strong>{invitedAs}</strong> and you’ll come straight back here to accept.</p>
+        <Link href={`/login?next=${encodeURIComponent(`/staff-invite/${token}`)}`} className="gf-btn gf-btn-primary">Sign in</Link>
       </Shell>
     );
   }

@@ -12,8 +12,8 @@ export default async function AccountDeletionsPage() {
   const admin = createAdminClient();
   const columns = 'id, subject_id, status, requested_at, due_at, completed_at, updated_at';
   const [open, recent] = await Promise.all([
-    admin.from('account_deletion_requests' as never).select(columns).neq('status', 'completed').order('due_at').limit(100),
-    admin.from('account_deletion_requests' as never).select(columns).eq('status', 'completed').order('completed_at', { ascending: false }).limit(20),
+    admin.from('account_deletion_requests').select(columns).neq('status', 'completed').order('due_at').limit(100),
+    admin.from('account_deletion_requests').select(columns).eq('status', 'completed').order('completed_at', { ascending: false }).limit(20),
   ]);
   if (open.error || recent.error) throw new Error('Account deletion requests could not be loaded. Please retry.');
   const requests = [...(open.data ?? []), ...(recent.data ?? [])] as unknown as AccountDeletionQueueRow[];

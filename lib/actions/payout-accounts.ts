@@ -45,7 +45,7 @@ export async function addPayoutAccount(_prev: PayoutState, formData: FormData): 
     if (reauth.error) return { ok: false, error: reauth.error };
     const supabase = await createClient();
 
-    const { data: existing } = await supabase.from('gym_payout_accounts' as never)
+    const { data: existing } = await supabase.from('gym_payout_accounts')
       .select('id, is_active, account_number, bank_code').eq('gym_id', gym.id);
     const rows = (existing as unknown as { id: string; is_active: boolean; account_number: string; bank_code: string }[]) ?? [];
     if (rows.length >= MAX_ACCOUNTS) return { ok: false, error: `You can save up to ${MAX_ACCOUNTS} payout accounts.` };
@@ -63,7 +63,7 @@ export async function addPayoutAccount(_prev: PayoutState, formData: FormData): 
     }
 
     const makeActive = rows.length === 0; // first account is active
-    const { data: inserted, error } = await supabase.from('gym_payout_accounts' as never).insert({
+    const { data: inserted, error } = await supabase.from('gym_payout_accounts').insert({
       gym_id: gym.id, bank_name, bank_code, account_number, account_name: resolvedName,
       verified, is_active: makeActive,
     } as never).select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code').maybeSingle();
@@ -96,7 +96,7 @@ export async function setActivePayoutAccount(_prev: PayoutState, formData: FormD
     const reauth = await verifyPassword(password);
     if (reauth.error) return { ok: false, error: reauth.error };
     const supabase = await createClient();
-    const { data: acc } = await supabase.from('gym_payout_accounts' as never)
+    const { data: acc } = await supabase.from('gym_payout_accounts')
       .select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code')
       .eq('id', accountId).eq('gym_id', gym.id).maybeSingle();
     const account = acc as unknown as Account | null;
@@ -107,8 +107,8 @@ export async function setActivePayoutAccount(_prev: PayoutState, formData: FormD
 
     // Clear the current active, then set this one — the partial unique index
     // forbids two active rows, so deactivate first.
-    await supabase.from('gym_payout_accounts' as never).update({ is_active: false } as never).eq('gym_id', gym.id).eq('is_active', true);
-    const { error } = await supabase.from('gym_payout_accounts' as never).update({ is_active: true, updated_at: new Date().toISOString() } as never).eq('id', account.id);
+    await supabase.from('gym_payout_accounts').update({ is_active: false } as never).eq('gym_id', gym.id).eq('is_active', true);
+    const { error } = await supabase.from('gym_payout_accounts').update({ is_active: true, updated_at: new Date().toISOString() } as never).eq('id', account.id);
     if (error) return { ok: false, error: error.message };
 
     await ensureSubaccount(supabase, { ...account, is_active: true }, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
@@ -135,12 +135,12 @@ export async function removePayoutAccount(_prev: PayoutState, formData: FormData
     const reauth = await verifyPassword(password);
     if (reauth.error) return { ok: false, error: reauth.error };
     const supabase = await createClient();
-    const { data: acc } = await supabase.from('gym_payout_accounts' as never)
+    const { data: acc } = await supabase.from('gym_payout_accounts')
       .select('id, is_active, account_number, bank_name').eq('id', accountId).eq('gym_id', gym.id).maybeSingle();
     const account = acc as unknown as { id: string; is_active: boolean; account_number: string; bank_name: string } | null;
     if (!account) return { ok: false, error: 'Account not found.' };
 
-    const { error } = await supabase.from('gym_payout_accounts' as never).delete().eq('id', account.id);
+    const { error } = await supabase.from('gym_payout_accounts').delete().eq('id', account.id);
     if (error) return { ok: false, error: error.message };
 
     if (account.is_active) {
@@ -148,12 +148,12 @@ export async function removePayoutAccount(_prev: PayoutState, formData: FormData
       // one that's actually verified (when verification is possible at all),
       // so removing the active account can't silently hand payouts to an
       // unverified one without ever going through setActivePayoutAccount's checks.
-      let next = supabase.from('gym_payout_accounts' as never)
+      let next = supabase.from('gym_payout_accounts')
         .select('id').eq('gym_id', gym.id).order('created_at', { ascending: false }).limit(1);
       if (process.env.PAYSTACK_SECRET_KEY) next = next.eq('verified', true);
       const { data: nextRow } = await next.maybeSingle();
       const nextId = (nextRow as unknown as { id: string } | null)?.id;
-      if (nextId) await supabase.from('gym_payout_accounts' as never).update({ is_active: true } as never).eq('id', nextId);
+      if (nextId) await supabase.from('gym_payout_accounts').update({ is_active: true } as never).eq('id', nextId);
       await syncGymFromActive(supabase, gym.id);
     }
     logAudit({ action: 'payout_account_removed', table: 'gym_payout_accounts', actorId: user.id, gymId: gym.id, recordId: account.id, values: { last4: account.account_number.slice(-4) } });

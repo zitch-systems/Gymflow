@@ -91,7 +91,7 @@ async function inspectReference(admin: Admin, reference: string, incidentCount: 
  * fulfills charges, changes mappings, requeues jobs or resolves incidents. */
 export async function paymentIncidentSnapshot() {
   const admin = createAdminClient();
-  const { data, error } = await admin.from('operational_incidents' as never)
+  const { data, error } = await admin.from('operational_incidents')
     .select('reference').is('resolved_at', null).not('reference', 'is', null)
     .in('kind', ['reconciliation: local references unknown at Paystack', 'reconciliation: Paystack charges missing locally',
       'paystack webhook platform failed', 'paystack recovery requires operator repair'])

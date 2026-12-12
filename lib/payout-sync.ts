@@ -26,7 +26,7 @@ export type PayoutAccount = {
 // paystack_subaccount_code) so member billing, which reads gyms, keeps working.
 // A gym with no active account has its payout fields cleared.
 export async function syncGymFromActive(supabase: Sb, gymId: string): Promise<void> {
-  const { data } = await supabase.from('gym_payout_accounts' as never)
+  const { data } = await supabase.from('gym_payout_accounts')
     .select('bank_name, bank_code, account_number, account_name, paystack_subaccount_code')
     .eq('gym_id', gymId).eq('is_active', true).maybeSingle();
   const a = data as unknown as Pick<PayoutAccount, 'bank_name' | 'bank_code' | 'account_number' | 'account_name' | 'paystack_subaccount_code'> | null;
@@ -64,6 +64,6 @@ export async function ensureSubaccount(
     percentageCharge: commissionPct == null ? DEFAULT_PLATFORM_COMMISSION_PCT : Number(commissionPct),
   });
   if (!sub.ok) return sub;
-  await supabase.from('gym_payout_accounts' as never).update({ paystack_subaccount_code: sub.subaccountCode } as never).eq('id', account.id);
+  await supabase.from('gym_payout_accounts').update({ paystack_subaccount_code: sub.subaccountCode } as never).eq('id', account.id);
   return sub;
 }

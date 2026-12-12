@@ -47,7 +47,9 @@ const ROLES = [
 export function AddStaffForm() {
   const [state, action, pending] = useActionState(inviteStaff, INIT);
 
-  // Success — show the message and (for a newly-created account) the temp login.
+  // Success — show the message and, when the email could not go out, the link
+  // the staff member needs (an invite for an existing account, a set-password
+  // link for a new one).
   if (state.ok) {
     return (
       <div className="addmember">
@@ -61,21 +63,13 @@ export function AddStaffForm() {
             <p className="addmember-note">Only {state.email ?? 'the invited address'} can accept it, signed in to GymFlow. It expires in 7 days; you can withdraw it from the Staff page.</p>
           </div>
         )}
-        {state.tempPassword && (
+        {state.setPasswordUrl && (
           <div className="staff-creds">
-            {state.email && (
-              <div className="staff-cred"><KeyRound size={15} strokeWidth={2} /><span>Email</span><code>{state.email}</code></div>
-            )}
-            <div className="staff-cred" style={{ marginTop: state.email ? 8 : 0 }}>
-              <KeyRound size={15} strokeWidth={2} /><span>Temporary password</span><code>{state.tempPassword}</code>
-            </div>
+            <div className="staff-cred"><KeyRound size={15} strokeWidth={2} /><span>Set-password link</span><code style={{ wordBreak: 'break-all' }}>{state.setPasswordUrl}</code></div>
             <div className="staff-cred-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-              <CopyButton value={state.tempPassword} label="Copy password" small />
-              {state.email && (
-                <CopyButton value={`Email: ${state.email}\nPassword: ${state.tempPassword}`} label="Copy login details" small />
-              )}
+              <CopyButton value={state.setPasswordUrl} label="Copy set-password link" small />
             </div>
-            <p className="addmember-note">Share these with the staff member — they sign in at the login page and can change the password later. It won&apos;t be shown again.</p>
+            <p className="addmember-note">Send this only to {state.email ?? 'the new staff member'}: whoever opens it can set the password. It works once and expires in about an hour; after that they can use &ldquo;Forgot password?&rdquo; on the login page. It won&apos;t be shown again.</p>
           </div>
         )}
         <div className="addmember-actions">

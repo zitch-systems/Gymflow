@@ -13,7 +13,7 @@ import { getContact } from '@/lib/email/recipients';
 import { staffAccessChanged, staffInvite, staffInvitePending, staffPasswordReset, staffRoleChanged } from '@/lib/email/templates/platform';
 import { STAFF_INVITE_TTL_DAYS, hashInviteToken, inviteExpiry, newInviteToken, staffInvitePath } from '@/lib/staff-invites';
 
-export type StaffState = { ok: boolean; error: string | null; message?: string; tempPassword?: string; email?: string; inviteUrl?: string };
+export type StaffState = { ok: boolean; error: string | null; message?: string; tempPassword?: string; email?: string; inviteUrl?: string; setPasswordUrl?: string };
 
 // Who may add staff (owner/manager), and which roles they may assign.
 const MANAGER_ROLES = ['gym_owner', 'owner', 'manager'] as const;
@@ -34,11 +34,30 @@ type StaffTo = { email: string | null; fullName: string | null } | null;
 // Mail one staff member about their own account. Never throws: the change has
 // already been written and shown on screen, so a Resend hiccup must not turn a
 // completed action into a failed one.
-async function mailStaff(to: StaffTo, content: EmailContent, template: string): Promise<void> {
-  if (!to?.email) return;
+async function mailStaff(to: StaffTo, content: EmailContent, template: string): Promise<boolean> {
+  if (!to?.email) return false;
   try {
-    await sendPlatformEmail({ to: to.email, ...content, template });
-  } catch { /* the screen already reports what changed */ }
+    const r = await sendPlatformEmail({ to: to.email, ...content, template });
+    return r.ok;
+  } catch { /* the screen already reports what changed */
+    return false;
+  }
+}
+
+// A single-use link that signs the new staff member in and lands them on the
+// set-password page. Nobody but the holder of the link ever knows a password.
+// It lives as long as the project's email OTP (an hour by default); after that
+// "Forgot password?" on the login page mints a fresh one for the same address.
+async function setPasswordLink(admin: Admin, email: string): Promise<string | null> {
+  try {
+    const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email });
+    const hashed = (data as { properties?: { hashed_token?: string } } | null)?.properties?.hashed_token;
+    if (error || !hashed) return null;
+    const q = new URLSearchParams({ token_hash: hashed, type: 'recovery', next: '/reset-password' });
+    return platformAppUrl(`/auth/confirm?${q.toString()}`);
+  } catch {
+    return null;
+  }
 }
 
 // The activate/deactivate and role actions hold no address of their own, and
@@ -57,9 +76,10 @@ async function staffContact(admin: Admin, userId: string): Promise<StaffTo> {
 // Add a staff member to the caller's gym. Owner/manager only. Needs
 // SUPABASE_SERVICE_ROLE_KEY (sign-in lookup + account creation).
 //
-//   * No GymFlow account with this sign-in email: create one with a temporary
-//     password, point its profile at this gym, link it, and mail the
-//     credentials to that address. Nobody else's account is involved.
+//   * No GymFlow account with this sign-in email: create one with NO password,
+//     point its profile at this gym, link it, and mail that address a
+//     single-use set-password link. The manager never sees a password; the
+//     link is shown on screen only when the email could not be sent.
 //   * An account already exists: do NOT link it. Write a pending invite
 //     (staff_invites, under the caller's own RLS) and mail the account holder
 //     an accept link. They join only by accepting while signed in as that
@@ -97,37 +117,42 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
     return inviteExistingAccount({ accountId: found.account.id, actorId, gymId, gymName, fullName, email, role });
   }
 
-  const pwd = tempPassword();
   const { data: created, error: authErr } = await admin.auth.admin.createUser({
-    email, password: pwd, email_confirm: true, user_metadata: { full_name: fullName, gym_id: gymId },
+    email, email_confirm: true, user_metadata: { full_name: fullName, gym_id: gymId },
   });
   if (authErr || !created?.user) return { ok: false, error: authErr?.message ?? 'Could not create the staff account.' };
   const uid = created.user.id;
   // Profile (role + gym) — only for the brand-new account we just minted.
   // full_name is GENERATED in the DB — write split parts.
-  const { error: pErr } = await admin.from('profiles').upsert({ id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
+  const { error: pErr } = await admin.from('profiles').upsert({ id: uid, user_id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
   if (pErr) return { ok: false, error: pErr.message };
   const { error: lErr } = await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
   if (lErr) return { ok: false, error: lErr.message };
 
   logAudit({ action: 'staff_added', table: 'gym_staff_links', actorId, gymId, recordId: uid, values: { email, role } });
 
-  await mailStaff({ email, fullName }, staffInvite({
+  const setUrl = await setPasswordLink(admin, email);
+  const mailed = await mailStaff({ email, fullName }, staffInvite({
     staffName: fullName,
     gymName,
     role,
     email,
-    tempPassword: pwd,
+    setPasswordUrl: setUrl,
     signInUrl: platformAppUrl('/login'),
   }), 'staff_invite');
 
   revalidatePath('/admin/instructors');
+  if (mailed) {
+    return { ok: true, error: null, message: `${fullName} added to ${gymName}. We emailed ${email} a link to set their password.`, email };
+  }
   return {
     ok: true,
     error: null,
-    message: `${fullName} added to ${gymName}. Share their sign-in details below.`,
-    tempPassword: pwd,
+    message: setUrl
+      ? `${fullName} added to ${gymName}. We couldn’t email them, so pass on the set-password link below.`
+      : `${fullName} added to ${gymName}. We couldn’t email them: ask them to use “Forgot password?” on the login page with ${email}.`,
     email,
+    ...(setUrl ? { setPasswordUrl: setUrl } : {}),
   };
 }
 
@@ -149,13 +174,13 @@ async function inviteExistingAccount(o: {
   // One open invite per address: a second "Add staff" replaces the first, so
   // the newest link is the only one that works.
   const now = new Date().toISOString();
-  const { error: revokeErr } = await supabase.from('staff_invites' as never)
+  const { error: revokeErr } = await supabase.from('staff_invites')
     .update({ revoked_at: now, revoked_by: o.actorId } as never)
     .eq('gym_id', o.gymId).eq('email', o.email).is('accepted_at', null).is('revoked_at', null);
   if (revokeErr) return { ok: false, error: 'Could not create the invite. Try again.' };
 
   const token = newInviteToken();
-  const { error: insErr } = await supabase.from('staff_invites' as never).insert({
+  const { error: insErr } = await supabase.from('staff_invites').insert({
     gym_id: o.gymId,
     email: o.email,
     full_name: o.fullName,
@@ -213,7 +238,7 @@ export async function revokeStaffInvite(_prev: StaffState, formData: FormData): 
     return { ok: false, error: 'Only an owner or manager can manage staff.' };
   }
   const supabase = await createClient();
-  const { data, error } = await supabase.from('staff_invites' as never)
+  const { data, error } = await supabase.from('staff_invites')
     .update({ revoked_at: new Date().toISOString(), revoked_by: actorId } as never)
     .eq('id', inviteId).eq('gym_id', gymId).is('accepted_at', null).is('revoked_at', null)
     .select('id');

@@ -104,7 +104,7 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
   try {
     const { gym } = await requireStaff(MANAGER_ROLES);
     const admin = createAdminClient();
-    const { data } = await admin.from('gym_backups' as never)
+    const { data } = await admin.from('gym_backups')
       .select('id, gym_id, storage_path')
       .eq('id', backupId).eq('gym_id', gym.id)
       .maybeSingle();

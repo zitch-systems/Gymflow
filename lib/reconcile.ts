@@ -68,7 +68,7 @@ type ReconcileCursor = {
 };
 
 async function readReconcileCursor(admin: Admin): Promise<ReconcileCursor> {
-  const { data, error } = await admin.from('operational_job_state' as never)
+  const { data, error } = await admin.from('operational_job_state')
     .select('cursor, watermark').eq('job_name', 'paystack_reconciliation').maybeSingle();
   if (error) throw new Error(`could not read reconciliation checkpoint: ${error.message}`);
   const row = data as unknown as { cursor?: Partial<ReconcileCursor>; watermark?: string | null } | null;
@@ -97,7 +97,7 @@ async function readReconcileCursor(admin: Admin): Promise<ReconcileCursor> {
 
 async function saveReconcileCursor(admin: Admin, cursor: ReconcileCursor, watermark?: string): Promise<void> {
   const now = new Date().toISOString();
-  const { error } = await admin.from('operational_job_state' as never).upsert({
+  const { error } = await admin.from('operational_job_state').upsert({
     job_name: 'paystack_reconciliation', cursor,
     ...(watermark ? { watermark } : {}),
     last_heartbeat_at: now, updated_at: now,
@@ -122,7 +122,7 @@ export async function reconcilePayments(admin: Admin): Promise<ReconcileSummary>
       const paystackRefs = listed.transactions.map((t) => t.reference);
       checked += paystackRefs.length;
       if (listed.transactions.length) {
-        const { error: seenError } = await admin.from('paystack_reconciliation_refs' as never).upsert(
+        const { error: seenError } = await admin.from('paystack_reconciliation_refs').upsert(
           listed.transactions.map((t) => ({ reference: t.reference, paid_at: t.paidAt, observed_at: new Date().toISOString() })) as never,
           { onConflict: 'reference' },
         );
@@ -177,7 +177,7 @@ export async function reconcilePayments(admin: Admin): Promise<ReconcileSummary>
     const refs = rows.map((r) => r.paystack_reference).filter((r): r is string => Boolean(r));
     const seen = new Set<string>();
     for (const slice of chunk(refs, 150)) {
-      const { data: known, error: knownError } = await admin.from('paystack_reconciliation_refs' as never)
+      const { data: known, error: knownError } = await admin.from('paystack_reconciliation_refs')
         .select('reference').in('reference', slice);
       if (knownError) throw new Error(`could not compare local references: ${knownError.message}`);
       for (const row of (known ?? []) as unknown as Array<{ reference: string }>) seen.add(row.reference);
@@ -209,7 +209,7 @@ export async function reconcilePayments(admin: Admin): Promise<ReconcileSummary>
     };
     await saveReconcileCursor(admin, next, completedTo);
     const stale = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    await admin.from('paystack_reconciliation_refs' as never).delete().lt('observed_at', stale);
+    await admin.from('paystack_reconciliation_refs').delete().lt('observed_at', stale);
     return { ran: true, checked, missingLocally: missingCount, unknownAtPaystack: unknownCount, payoutsResolved: 0, gymSplitsFixed: 0, complete: true, phase: 'local' };
   }
 
@@ -383,7 +383,7 @@ async function markGymSplitChecked(admin: Admin, gymId: string, error: string | 
 async function recreateGymSubaccount(
   admin: Admin, gymId: string, gymName: string, staleCode: string, dbPct: number,
 ): Promise<{ ok: true; subaccountCode: string } | { ok: false; error: string }> {
-  const { data } = await admin.from('gym_payout_accounts' as never)
+  const { data } = await admin.from('gym_payout_accounts')
     .select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code')
     .eq('gym_id', gymId).eq('is_active', true).maybeSingle();
   const account = data as unknown as PayoutAccount | null;
