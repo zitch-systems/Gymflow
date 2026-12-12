@@ -144,9 +144,9 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
           This is an explicit reporting estimate because Paystack commission
           reversals are not independently verified here. */}
       <section className="panel" style={{ marginTop: 18 }}>
-        <div className="panel-h">
-          <div><h3>Refund-adjusted commission estimate</h3><div className="sub">Recorded split × net charge / gross charge · {period.label.toLowerCase()} · provider reversals not independently verified</div></div>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="panel-h" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}><h3>Refund-adjusted commission estimate</h3><div className="sub">Recorded split × net charge / gross charge · {period.label.toLowerCase()} · provider reversals not independently verified</div></div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {COMMISSION_PERIODS.map(([k, label]) => (
               <Link key={k} href={sa(k === COMMISSION_PERIODS[0][0] ? '/revenue' : `/revenue?p=${k}`)} className={period.key === k ? 'gf-chip active' : 'gf-chip'} style={{ textDecoration: 'none' }}>{label}</Link>
             ))}

@@ -57,7 +57,7 @@ export function BankCard({ bank, payoutsAvailable }: { bank: Bank; payoutsAvaila
       <span className="lbl">Payout account</span>
       {!editing ? (
         <>
-          <span className="num">{bank ? `${bank.bank_name} ${masked}` : 'No bank account on file'}</span>
+          <span className={bank ? 'num' : 'num empty'}>{bank ? `${bank.bank_name} ${masked}` : 'No bank account on file'}</span>
           <span style={{ color: 'var(--gf-text-muted)', fontSize: '0.82rem' }}>{bank?.account_name ?? 'Add a payout account to get paid'}</span>
           {saved && <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--gf-brand)', fontSize: '0.82rem' }}><Check size={14} strokeWidth={2.4} /> Saved.</span>}
           <button type="button" className="link" style={{ marginTop: 6, background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left' }} onClick={() => { setEditing(true); setSaved(false); }}>

@@ -59,7 +59,7 @@ export default async function CoachClasses() {
               const full = cap > 0 && booked >= cap;
               return (
                 <div className="tl-row" key={s.id}>
-                  <div className="tl-time"><b>{hm}</b><span>{ap} WAT</span><span>{DOW[s.day_of_week] ?? ''}</span></div>
+                  <div className="tl-time"><b>{hm}</b><span>{DOW[s.day_of_week] ?? ''}</span><span>{ap} WAT</span></div>
                   <div className="tl-card">
                     <div className="info"><strong>{c?.name ?? 'Class'}</strong><small>{s.room ?? '—'} · {booked}/{cap || '—'} booked</small></div>
                     <span className={`gf-badge ${full ? 'gf-badge-warning' : 'gf-badge-neutral'}`}>{cap > 0 ? (full ? 'Full' : `${cap - booked} left`) : 'Open'}</span>

@@ -147,7 +147,7 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
               </p>
               {/* A booked member had no way out of this page except going back
                   to the schedule to find the same booking again. */}
-              <div style={{ textAlign: 'center', marginTop: 4 }}>
+              <div className="cd-cancel" style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
                 <CancelButton bookingId={existing.id} />
               </div>
             </>
