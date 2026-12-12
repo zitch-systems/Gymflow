@@ -1529,8 +1529,8 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .bkg .m { flex: 1; min-width: 0; }
 .ds-member .bkg .m strong { font-family: var(--gf-font-display); font-size: 0.9rem; font-weight: 600; display: block; }
 .ds-member .bkg .m small { color: var(--gf-text-muted); font-size: 0.76rem; }
-.ds-member .bkg .cancel { background: none; border: none; color: var(--gf-text-muted); cursor: pointer; font-family: var(--gf-font-display); font-weight: 600; font-size: 0.76rem; padding: 6px 10px; border-radius: var(--gf-radius-pill); flex-shrink: 0; transition: all var(--gf-t-fast); }
-.ds-member .bkg .cancel:hover { background: var(--gf-danger-soft); color: var(--gf-danger); }
+.ds-member .bkg .cancel, .ds-member .cd-cancel .cancel { background: none; border: none; color: var(--gf-text-muted); cursor: pointer; font-family: var(--gf-font-display); font-weight: 600; font-size: 0.76rem; padding: 6px 10px; border-radius: var(--gf-radius-pill); flex-shrink: 0; transition: all var(--gf-t-fast); }
+.ds-member .bkg .cancel:hover, .ds-member .cd-cancel .cancel:hover { background: var(--gf-danger-soft); color: var(--gf-danger); }
 .ds-member .empty { text-align: center; padding: 46px 20px; }
 .ds-member .empty .eic { width: 64px; height: 64px; border-radius: 20px; background: var(--gf-elevated); border: 1px solid var(--gf-border); display: grid; place-items: center; margin: 0 auto 16px; }
 .ds-member .empty .eic :is(i, svg) { width: 28px; height: 28px; color: var(--gf-text-muted); }
@@ -1941,6 +1941,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .panel-title { font-family:var(--gf-font-display); font-weight:700; font-size:1.05rem; margin:0 0 4px; }
 .ds-admin .panel-desc { color:var(--gf-text-muted); font-size:0.82rem; margin:0 0 18px; }
 .ds-admin .frow { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; }
+.ds-admin .sec > .panel > .gf-form-group { margin-bottom:14px; }
 .ds-admin .integ { display:flex; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--gf-border); }
 .ds-admin .integ:first-child { border-top:none; }
 .ds-admin .integ .ig { width:42px; height:42px; border-radius:12px; display:grid; place-items:center; flex-shrink:0; }
@@ -2168,6 +2169,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .bankcard { background:var(--gf-surface); border:1px solid var(--gf-border); border-radius:var(--gf-radius-lg); padding:20px; display:flex; flex-direction:column; justify-content:center; gap:6px; }
 .ds-admin .bankcard .lbl { color:var(--gf-text-muted); font-size:0.74rem; text-transform:uppercase; letter-spacing:0.05em; font-weight:600; }
 .ds-admin .bankcard .num { font-family:var(--gf-font-mono); font-size:1.2rem; letter-spacing:1px; }
+.ds-admin .bankcard .num.empty { font-family:var(--gf-font-display); font-weight:600; font-size:1.05rem; letter-spacing:-0.01em; }
 .ds-admin .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start; }
 .ds-admin .fg { display:flex; flex-direction:column; gap:6px; margin-bottom:14px; }
 .ds-admin .fg label { font-family:var(--gf-font-display); font-size:0.8rem; font-weight:600; color:var(--gf-text-secondary); }
@@ -2235,7 +2237,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .tl-row:last-child { border-bottom:none; }
 .ds-admin .tl-time { width:64px; flex-shrink:0; text-align:right; }
 .ds-admin .tl-time b { font-family:var(--gf-font-display); font-weight:700; font-size:0.9rem; display:block; }
-.ds-admin .tl-time span { font-size:0.66rem; color:var(--gf-text-muted); }
+.ds-admin .tl-time span { display:block; font-size:0.66rem; color:var(--gf-text-muted); }
 .ds-admin .tl-card { flex:1; background:var(--gf-elevated); border:1px solid var(--gf-border); border-radius:var(--gf-radius-sm); padding:14px; display:flex; align-items:center; gap:12px; }
 .ds-admin .tl-card.now { border-color:var(--gf-brand); box-shadow:inset 3px 0 0 var(--gf-brand); }
 .ds-admin .tl-card .info { flex:1; min-width:0; }
@@ -2460,7 +2462,8 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .mdh-name { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .ds-admin .mdh-name h1 { font-family:var(--gf-font-display); font-size:clamp(1.4rem,2.4vw,1.9rem); font-weight:800; letter-spacing:-0.03em; margin:0; }
 .ds-admin .mdh-meta { display:flex; gap:16px; flex-wrap:wrap; margin-top:8px; color:var(--gf-text-secondary); font-size:0.84rem; }
-.ds-admin .mdh-meta span { display:inline-flex; align-items:center; gap:6px; }
+.ds-admin .mdh-meta span { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.ds-admin .mdh-meta span svg { flex-shrink:0; }
 .ds-admin .mdh-actions { display:flex; gap:10px; flex-wrap:wrap; }
 
 /* Detail two-column grid */
@@ -2484,7 +2487,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .info-row:first-child { border-top:none; }
 .ds-admin .info-ic { color:var(--gf-text-muted); display:grid; place-items:center; }
 .ds-admin .info-lbl { color:var(--gf-text-muted); font-size:0.8rem; }
-.ds-admin .info-val { font-weight:500; text-align:right; word-break:break-word; }
+.ds-admin .info-val { font-weight:500; text-align:right; min-width:0; overflow-wrap:anywhere; }
 
 /* Payment date cell */
 .ds-admin .cell-2 strong { font-family:var(--gf-font-display); font-weight:600; display:block; font-size:0.86rem; }
@@ -3257,6 +3260,13 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
    completed (struck-through) items add nothing on a small screen. */
 @media (max-width: 700px) {
   .onboarding-banner .ob-steps li.done { display: none; }
+}
+/* Below 560px the head already names and links the next step, so the list
+   repeats it; keep title + progress only so pages start with their content. */
+@media (max-width: 560px) {
+  .onboarding-banner { padding: 12px 14px; margin-bottom: 16px; }
+  .onboarding-banner .ob-in { gap: 10px; }
+  .onboarding-banner .ob-steps { display: none; }
 }
 
 /* Segmented filters + settings subnav: scrollable with edge shadows instead
