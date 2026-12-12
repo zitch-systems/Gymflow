@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Home, ScanLine, CalendarDays, Wallet, User } from 'lucide-react';
@@ -12,10 +13,17 @@ const TABS = [
   { href: '/dashboard/profile', label: 'Profile', icon: User, match: (p: string) => p.startsWith('/dashboard/profile') || p.startsWith('/dashboard/inbox') || p.startsWith('/dashboard/documents') },
 ] as const;
 
-export function MemberTabBar() {
+export function MemberTabBar({ gymName, gymLogo }: { gymName: string; gymLogo?: string | null }) {
   const pathname = usePathname() ?? '/dashboard';
   return (
     <nav className="tabbar" aria-label="Member navigation">
+      {/* Gym identity — shown only when the bar is the desktop sidebar (≥960px). */}
+      <div className="tabbar-gym">
+        {gymLogo
+          ? <Image className="gym-logo" src={gymLogo} alt="" width={42} height={42} />
+          : <span className="gf-avatar gf-avatar-md" aria-hidden="true">{gymName.charAt(0).toUpperCase()}</span>}
+        <strong>{gymName}</strong>
+      </div>
       {TABS.map(({ href, label, icon: Icon, match }) => (
         <Link key={href} href={href} className={match(pathname) ? 'on' : undefined} aria-current={match(pathname) ? 'page' : undefined} style={{ textDecoration: 'none' }}>
           <Icon strokeWidth={1.9} aria-hidden="true" />

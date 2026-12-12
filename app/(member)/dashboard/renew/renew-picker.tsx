@@ -96,7 +96,7 @@ export function RenewPicker({
       })}
       {sel && projectedStart && projectedEnd && (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, margin: '14px 2px 2px', padding: '11px 13px', borderRadius: 'var(--gf-radius-sm)', background: 'var(--gf-brand-soft)', border: '1px solid var(--gf-border-glow)', fontSize: '0.83rem', lineHeight: 1.45 }}>
-        <CalendarClock strokeWidth={1.9} size={16} style={{ flexShrink: 0, marginTop: 1, color: 'var(--gf-brand)' }} />
+        <CalendarClock strokeWidth={1.9} size={16} style={{ flexShrink: 0, marginTop: 1, color: 'var(--gf-brand-ink)' }} />
           <span>
             {scheduled && currentStart && activeUntil
               ? <>Your membership starts <strong>{fmtDate(currentStart)}</strong> and is set up through <strong>{fmtDate(activeUntil)}</strong>. This {sel.name} ({planCadenceLabel(sel).toLowerCase()}) covers <strong>{fmtDate(projectedStart.toISOString().slice(0, 10))}</strong> through <strong>{fmtDate(projectedEnd.toISOString().slice(0, 10))}</strong>, inclusive.</>

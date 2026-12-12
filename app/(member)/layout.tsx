@@ -1,4 +1,4 @@
-import { inkFor, normalizeHex } from '@/lib/accent';
+import { memberBrandVars } from '@/lib/accent';
 import type { CSSProperties } from 'react';
 import { MemberTabBar } from '@/components/member/tabbar';
 import { WaiverWall } from '@/components/member/waiver-wall';
@@ -39,17 +39,7 @@ export default async function MemberLayout({ children }: { children: React.React
   if (!gymCanUse(gym, 'member_app')) return <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member" />;
 
   const waiver = await getWaiverState(await createClient(), user.id, gym);
-  const brand = (gym as { brand_color?: string | null }).brand_color;
-  const style: CSSProperties | undefined = brand
-    ? ({
-        '--gf-brand': brand,
-        '--gf-brand-dark': brand,
-        '--gf-brand-soft': `color-mix(in srgb, ${brand} 12%, transparent)`,
-        '--gf-brand-glow': `color-mix(in srgb, ${brand} 30%, transparent)`,
-        // Labels on solid brand fills must stay readable on whatever colour the gym picked.
-        ...(normalizeHex(brand) ? { '--gf-on-brand': inkFor(normalizeHex(brand)!) } : {}),
-      } as CSSProperties)
-    : undefined;
+  const style = memberBrandVars((gym as { brand_color?: string | null }).brand_color) as CSSProperties | undefined;
 
   if (!waiver.accepted) {
     return (
@@ -62,7 +52,7 @@ export default async function MemberLayout({ children }: { children: React.React
   return (
     <div className="ds-member" style={style}>
       <main id="main-content">{children}</main>
-      <MemberTabBar />
+      <MemberTabBar gymName={gym.name} gymLogo={(gym as { logo_url?: string | null }).logo_url ?? null} />
     </div>
   );
 }
