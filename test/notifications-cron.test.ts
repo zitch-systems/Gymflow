@@ -6,12 +6,13 @@ const h = vi.hoisted(() => ({
 }));
 
 function query(table: string) {
-  const state: { op?: string; columns?: string; ops: string[] } = { ops: [] };
+  const state: { op?: string; columns?: string; ops: string[]; inserted?: unknown } = { ops: [] };
   const chain = new Proxy<Record<string, unknown>>({}, {
     get(_target, prop) {
       if (prop === 'then') return (resolve: (value: unknown) => void) => resolve(h.responder(table, state));
       return (...args: unknown[]) => {
         if (prop === 'select') state.columns = String(args[0]);
+        if (prop === 'insert') state.inserted = args[0];
         state.op = String(prop);
         state.ops.push(String(prop));
         return chain;
@@ -186,5 +187,30 @@ describe('notifications cron correctness controls', () => {
     expect(sends.find((s) => s.gym.id === 'gym-a').html).not.toContain('Spin B');
     expect(sends.find((s) => s.gym.id === 'gym-b').html).toContain('Spin B');
     expect(sends.find((s) => s.gym.id === 'gym-b').html).not.toContain('Yoga A');
+  });
+
+  it('delivers a renewal reminder to every member it records one for, past the first 200', async () => {
+    const subs = Array.from({ length: 250 }, (_, i) => ({
+      id: `sub-${i}`, member_id: `member-${i}`, gym_id: 'gym-a', end_date: '2099-01-01',
+    }));
+    const recorded: Array<{ user_id: string }> = [];
+    h.responder.mockImplementation((table: string, state: { columns?: string; ops: string[]; inserted?: unknown }) => {
+      if (table === 'member_subscriptions') return { data: subs, error: null };
+      if (table === 'profiles') return { data: subs.map((s) => ({ id: s.member_id, email: null, phone: null, full_name: 'M', notification_email: true })), error: null };
+      if (table === 'gyms' && state.columns === 'id,name') return { data: [{ id: 'gym-a', name: 'Gym A' }], error: null };
+      if (table === 'notifications' && state.ops.includes('insert')) {
+        recorded.push(...(state.inserted as Array<{ user_id: string }>));
+        return { data: null, error: null };
+      }
+      return { data: [], error: null };
+    });
+    const { GET } = await import('../app/api/cron/route');
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ remindersCreated: 250 });
+    expect(recorded).toHaveLength(250);
+    expect(h.reminder).toHaveBeenCalledTimes(250);
+    const delivered = new Set(h.reminder.mock.calls.map(([, to]) => (to as { memberId: string }).memberId));
+    expect(recorded.every((r) => delivered.has(r.user_id))).toBe(true);
   });
 });

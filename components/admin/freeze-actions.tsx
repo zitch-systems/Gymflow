@@ -3,6 +3,7 @@
 import { useActionState } from 'react';
 import { AlertCircle, Check, Pause, Play, ThumbsDown, Snowflake } from 'lucide-react';
 import { approveFreeze, denyFreeze, resumeFreeze, freezeMembership, type ActionState } from '@/lib/actions/freeze';
+import { watDateISO } from '@/lib/format';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -15,7 +16,9 @@ type FreezeState = {
   pause_end: string | null;
 };
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+// WAT calendar day, not UTC: between midnight and 01:00 Lagos time the UTC
+// date is still yesterday, which pre-filled and min-bounded the pickers a day early.
+const iso = (d: Date) => watDateISO(d);
 const fmtDate = (s: string | null) =>
   s ? new Date(s + (s.length === 10 ? 'T00:00:00Z' : '')).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
 

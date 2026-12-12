@@ -270,6 +270,23 @@ describe('WhatsApp sign-up does not reveal registered addresses', () => {
     expect(state.mail).toEqual([]);
   });
 
+  it('limits “send a new code”, identically for a new and a registered address', async () => {
+    const { fresh, existing } = await bothWays(async (t) => {
+      await exchange(t, 'SIGN_UP', signupForm());
+      state.limiterOk = false;
+      const mailBefore = state.mail.length;
+      const resend = shape(await exchange(t, 'VERIFY_EMAIL', { intent: 'resend_code' }));
+      const mailed = state.mail.length - mailBefore;
+      state.limiterOk = true;
+      return { resend, mailed };
+    });
+    expect(existing).toEqual(fresh);
+    expect(fresh.resend.reply.data).toMatchObject({ error: 'Too many codes requested. Please wait an hour and try again.', notice: '' });
+    // No new code, so no fresh attempt allowance and no email.
+    expect(fresh.mailed).toBe(0);
+    expect(state.limiterKeys).toEqual(expect.arrayContaining([`wa-resend:wa:${WA_ID}`, `wa-resend:email:${EMAIL}`]));
+  });
+
   it('holds both branches to the same response-time floor', async () => {
     floors.signup = 250;
     // Make account creation visibly slower than the registered-address path,

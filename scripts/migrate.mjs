@@ -172,6 +172,10 @@ try {
         [f.filename, f.checksum],
       );
       await client.query('commit');
+      // A migration that says `set lock_timeout = …` without LOCAL changes the
+      // session, not just its own transaction, and every later migration in
+      // this run would inherit it. Start each one from the defaults.
+      await client.query('reset all');
       console.log('ok');
     } catch (e) {
       await client.query('rollback').catch(() => {});

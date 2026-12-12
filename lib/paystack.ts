@@ -169,23 +169,30 @@ export async function createPlan(params: {
 }
 
 // Map a membership plan's duration to a Paystack interval. Paystack only bills
-// on its own fixed schedule (daily/weekly/monthly/quarterly/biannually/annually)
-// — we snap to the closest match. Returns null when no reasonable match exists,
-// so the caller can refuse to enable auto-renew for that plan.
+// on its own fixed schedule (daily/weekly/monthly/quarterly/biannually/annually),
+// so auto-renew is offered only when the plan's length IS one of those periods.
+// Returns null otherwise and the caller refuses auto-renew for that plan.
+//
+// This used to snap to the nearest interval, which charged on a different
+// rhythm from the access being sold: a 24-month plan was billed every year
+// (twice the price), a 14-day plan monthly, a 2-month plan quarterly — leaving
+// the member paid-up but locked out between the plan ending and the next debit.
 export function planIntervalFor(durationDays: number | null, durationMonths: number | null): PlanInterval | null {
   if (durationDays && durationDays > 0) {
-    if (durationDays <= 1) return 'daily';
-    if (durationDays <= 10) return 'weekly';
-    if (durationDays <= 45) return 'monthly';
-    if (durationDays <= 100) return 'quarterly';
-    if (durationDays <= 200) return 'biannually';
-    return 'annually';
+    if (durationDays === 1) return 'daily';
+    if (durationDays === 7) return 'weekly';
+    if (durationDays >= 28 && durationDays <= 31) return 'monthly';
+    if (durationDays >= 89 && durationDays <= 92) return 'quarterly';
+    if (durationDays >= 181 && durationDays <= 184) return 'biannually';
+    if (durationDays === 365 || durationDays === 366) return 'annually';
+    return null;
   }
   if (durationMonths && durationMonths > 0) {
     if (durationMonths === 1) return 'monthly';
-    if (durationMonths <= 3) return 'quarterly';
-    if (durationMonths <= 6) return 'biannually';
-    return 'annually';
+    if (durationMonths === 3) return 'quarterly';
+    if (durationMonths === 6) return 'biannually';
+    if (durationMonths === 12) return 'annually';
+    return null;
   }
   return null;
 }

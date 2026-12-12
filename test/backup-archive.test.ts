@@ -32,14 +32,17 @@ const failing = vi.hoisted(() => new Map<string, string>());
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => fakeAdmin() }));
 
+const API_MAX_ROWS = 1000;
+
 function fakeAdmin() {
   return {
     from(table: string) {
       const params: unknown[] = [];
       const conds: string[] = [];
       let columns = '*';
-      let order = '';
+      const order: string[] = [];
       let limit = 0;
+      let offset = 0;
 
       // Table and column names are interpolated because every one of them comes
       // from the module's own source, never from data; matched values are bound.
@@ -49,8 +52,11 @@ function fakeAdmin() {
         const sql = [
           `select ${columns} from public.${table}`,
           conds.length ? `where ${conds.join(' and ')}` : '',
-          order ? `order by ${order}` : '',
-          limit ? `limit ${limit}` : '',
+          order.length ? `order by ${order.join(', ')}` : '',
+          // Like the hosted API, never more than 1,000 rows per request,
+          // whatever the caller asks for.
+          `limit ${Math.min(limit || API_MAX_ROWS, API_MAX_ROWS)}`,
+          offset ? `offset ${offset}` : '',
         ].filter(Boolean).join(' ');
         try {
           const rows = await withSession({ role: 'service_role' }, async (c) => {
@@ -69,7 +75,8 @@ function fakeAdmin() {
         eq(column: string, value: unknown) { params.push(value); conds.push(`${column} = $${params.length}`); return q; },
         in(column: string, values: unknown[]) { params.push(values); conds.push(`${column} = any($${params.length}::uuid[])`); return q; },
         limit(n: number) { limit = n; return q; },
-        order(column: string, opts: { ascending: boolean }) { order = `${column} ${opts.ascending ? 'asc' : 'desc'}`; return q; },
+        range(from: number, to: number) { offset = from; limit = to - from + 1; return q; },
+        order(column: string, opts: { ascending: boolean }) { order.push(`${column} ${opts.ascending ? 'asc' : 'desc'}`); return q; },
         then<T>(resolve: (v: { data: unknown; error: { message: string } | null }) => T, reject?: (e: unknown) => T) {
           return run().then(resolve, reject);
         },

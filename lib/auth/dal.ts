@@ -209,7 +209,10 @@ export const getGymBillingStatus = cache(async (gymId: string): Promise<GymBilli
   return (await readGymBillingStatus(supabase, [gymId])).get(gymId) ?? null;
 });
 
-export async function requireStaff(roles?: readonly string[]) {
+// Defaults to the admin-console roles. A bare call used to accept ANY staff
+// link, so an instructor at a second gym (picked with the gf-active-gym cookie)
+// could open that gym's admin pages. Pass roles explicitly to widen or narrow.
+export async function requireStaff(roles: readonly string[] = ADMIN_ROLES) {
   return resolveStaff(roles);
 }
 

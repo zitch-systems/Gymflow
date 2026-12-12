@@ -782,6 +782,13 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
     );
   }
 
+  // A gym that has switched the WhatsApp channel off has switched this off
+  // too. The door QR is handled before the channel check in the main router,
+  // so without this a disabled gym kept checking people in over WhatsApp.
+  if (!settings.enabled) {
+    return ctx.say(`${gym.name} isn’t using WhatsApp for check-in right now. Please check in at the front desk.`);
+  }
+
   if (!settings.qrCheckinEnabled) {
     return ctx.buttons(
       `${gym.name} doesn’t use WhatsApp QR check-in. Get a code for the front desk instead.`,

@@ -358,10 +358,10 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
               <form {...brandKeep} className="panel" action={brandAction}>
                 <div className="panel-title">Accent colour</div>
                 <div className="panel-desc">Re-tints the member app.</div>
-                <div className="swatches">
+                <div className="swatches" role="radiogroup" aria-label="Accent colour">
                   {SWATCHES.map((c) => (
                     <label key={c} className="swatch" style={{ background: c }} title={c}>
-                      <input type="radio" name="brand_color" value={c} defaultChecked={(gym.brand_color ?? '#11d18b') === c} />
+                      <input type="radio" name="brand_color" value={c} aria-label={`Accent colour ${c}`} defaultChecked={(gym.brand_color ?? '#11d18b') === c} />
                     </label>
                   ))}
                 </div>

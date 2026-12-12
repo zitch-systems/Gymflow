@@ -72,7 +72,14 @@ async function remind(supabase: Sb, gym: NotifyGym, sub: { id: string; member_id
   const { data: contact } = await supabase.from('profiles')
     .select('email, phone, full_name, notification_email').eq('id', sub.member_id).maybeSingle();
   const outcome = contact
-    ? await deliverRenewalReminder(gym, { email: contact.email, phone: contact.phone, fullName: contact.full_name, wantsEmail: contact.notification_email }, { days, endDate: sub.end_date })
+    ? await deliverRenewalReminder(
+        gym,
+        // memberId routes the WhatsApp copy through the Cloud API thread, which
+        // is where the member's opt-out and the gym's block are honoured.
+        // Without it this went straight to the Termii fallback, past both.
+        { email: contact.email, phone: contact.phone, fullName: contact.full_name, memberId: sub.member_id, wantsEmail: contact.notification_email },
+        { days, endDate: sub.end_date },
+      )
     : none;
   return { sent: true, outcome };
 }
@@ -166,7 +173,7 @@ export async function remindAllDue(): Promise<RemindResult> {
             if (!c) return;
             const outcome = await deliverRenewalReminder(
               notifyGym,
-              { email: c.email, phone: c.phone, fullName: c.full_name, wantsEmail: c.notification_email },
+              { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
               { days: daysUntil(s.end_date as string), endDate: s.end_date },
             );
             outcomes.push(outcome);

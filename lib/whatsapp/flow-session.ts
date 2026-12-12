@@ -1,7 +1,7 @@
 import 'server-only';
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { canonicalWaId } from '@/lib/whatsapp/phone';
+import { inboundWaId } from '@/lib/whatsapp/phone';
 import type { Database } from '@/lib/database.types';
 
 type Admin = SupabaseClient<Database>;
@@ -37,7 +37,7 @@ export async function createFlowSession(
   admin: Admin,
   params: { waId: string; kind: string; gymId?: string | null; data?: Record<string, unknown> },
 ): Promise<string | null> {
-  const waId = canonicalWaId(params.waId);
+  const waId = inboundWaId(params.waId);
   if (!waId) return null;
   const token = newFlowToken();
   const { error } = await admin.from('whatsapp_flow_sessions').insert({

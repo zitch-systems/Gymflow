@@ -44,10 +44,12 @@ async function ensurePlanCode(
   const amountKobo = planTotalKobo(plan, trainerAddon);
   const cached = trainerAddon ? plan.paystack_plan_code_trainer : plan.paystack_plan_code;
   const period = { durationDays: plan.duration_days, durationMonths: plan.duration_months };
-  if (cached) return { ok: true, code: cached, amountKobo, trainerAddon, ...period };
-
+  // Checked before the cached code is used: a plan code minted when durations
+  // were snapped to the nearest interval bills on the wrong schedule, and must
+  // not start any new subscription.
   const interval = planIntervalFor(plan.duration_days ?? null, plan.duration_months ?? null);
-  if (!interval) return { ok: false, error: `Plan "${plan.name}" duration doesn't map to a Paystack billing interval.` };
+  if (!interval) return { ok: false, error: `Auto-renew isn’t available for "${plan.name}": its length doesn’t match a billing period (weekly, monthly, quarterly, 6-monthly or yearly). You can still pay for it one period at a time.` };
+  if (cached) return { ok: true, code: cached, amountKobo, trainerAddon, ...period };
 
   const res = await createPlan({
     name: trainerAddon ? `${plan.name} + private trainer (auto-renew)` : `${plan.name} (auto-renew)`,

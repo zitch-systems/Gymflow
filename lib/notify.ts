@@ -201,9 +201,10 @@ export async function deliverRenewalReminder(
           daysLeft: opts.days,
         });
         delivered = res.sent;
-        // 'opted out' is a decision, not a delivery failure — falling through to
-        // Termii would route around the member's own "stop".
-        if (!res.sent && res.skipped === 'opted out') return out;
+        // 'opted out' and 'blocked' are decisions, not delivery failures —
+        // falling through to Termii would route around the member's own
+        // "stop", or around the gym's block on that number.
+        if (!res.sent && (res.skipped === 'opted out' || res.skipped === 'blocked')) return out;
       } catch (e) {
         console.error('[notify] whatsapp cloud reminder failed:', (e as Error).message);
       }

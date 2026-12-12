@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toCsv } from '@/lib/csv';
 import { chunk } from '@/lib/reconcile-core';
+import { readBoundedPages, type PageResult } from '@/lib/paged-query';
 import { backupFilename, EXCLUDED_TABLES } from '@/lib/backup-plan';
 
 // Scheduling, naming and the exclusion list live in lib/backup-plan.ts — pure,
@@ -88,7 +89,7 @@ const PEOPLE_FIELDS = PEOPLE_COLUMNS.split(',').map((c) => c.trim()).filter((c) 
 
 // PostgREST URLs have a practical length limit, so ids are matched in slices —
 // the same reason lib/reconcile.ts chunks its reference lookups.
-const PEOPLE_CHUNK = 500;
+const PEOPLE_CHUNK = 150;
 
 // Per-table row ceiling. A backup is a safety net, not an archive service: an
 // unbounded select on a busy gym's check_ins would exhaust the function's
@@ -119,7 +120,7 @@ type LooseQuery = PromiseLike<LooseResult> & {
   select: (columns: string) => LooseQuery;
   eq: (column: string, value: string) => LooseQuery;
   in: (column: string, values: string[]) => LooseQuery;
-  limit: (n: number) => LooseQuery;
+  range: (from: number, to: number) => LooseQuery;
   order: (column: string, opts: { ascending: boolean }) => LooseQuery;
 };
 type LooseFrom = { from: (table: string) => LooseQuery };
@@ -172,20 +173,28 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
 
   for (const spec of TABLES) {
     try {
-      let q = loose.from(spec.table).select(spec.columns).eq('gym_id', gymId).limit(MAX_ROWS);
-      // Descending, so the cap keeps the newest rows — see MAX_ROWS.
-      if (spec.order) q = q.order(spec.order, { ascending: false });
-      const { data, error } = await q;
-      if (error) {
-        tables.push({ label: spec.label, rows: 0, truncated: false, error: error.message });
-        failures.push(`${spec.label}: ${error.message}`);
+      // Read in pages. The API returns at most 1,000 rows per request whatever
+      // limit is asked for, so a single `.limit(MAX_ROWS)` read silently stopped
+      // at 1,000 and never reached the cap that would have warned about it.
+      // Descending, so the cap keeps the newest rows — see MAX_ROWS — with id
+      // as a tie-breaker so page boundaries are stable.
+      let rows: Record<string, unknown>[];
+      let truncated: boolean;
+      try {
+        ({ rows, truncated } = await readBoundedPages<Record<string, unknown>>((from, to) => {
+          let q = loose.from(spec.table).select(spec.columns).eq('gym_id', gymId);
+          if (spec.order) q = q.order(spec.order, { ascending: false });
+          return q.order('id', { ascending: false }).range(from, to) as PromiseLike<PageResult<Record<string, unknown>>>;
+        }, MAX_ROWS));
+      } catch (e) {
+        const message = (e as Error).message.replace(/^Export query failed: /, '');
+        tables.push({ label: spec.label, rows: 0, truncated: false, error: message });
+        failures.push(`${spec.label}: ${message}`);
         continue;
       }
-      const rows = (data ?? []) as unknown as Record<string, unknown>[];
       // Back to chronological for the reader: the file is opened in a
       // spreadsheet, where oldest-first is what anyone expects.
-      if (spec.order) rows.reverse();
-      const truncated = rows.length >= MAX_ROWS;
+      rows.reverse();
       rowCounts[spec.label] = rows.length;
       tables.push({ label: spec.label, rows: rows.length, truncated });
       if (truncated) {

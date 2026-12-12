@@ -246,7 +246,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
   const busiest = traffic.length ? traffic.reduce((a, b) => (Number(b.visits) > Number(a.visits) ? b : a)) : null;
   const quietest = traffic.length ? traffic.reduce((a, b) => (Number(b.visits) < Number(a.visits) ? b : a)) : null;
 
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  // watNow(): the UTC getters are the ones that read Lagos wall-clock time.
+  const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
   const mins = (t: string) => { const [h, m] = t.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
   const nextSlot = slots.find((s) => mins(s.start_time) >= nowMin) ?? null;
   const spotsFor = (s: Slot) => (s.capacity == null || s.booked == null ? null : Math.max(0, s.capacity - s.booked));

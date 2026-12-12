@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { canonicalWaId, waIdToLocal, phoneVariants } from '@/lib/whatsapp/phone';
+import { canonicalWaId, inboundWaId, waIdToLocal, phoneVariants } from '@/lib/whatsapp/phone';
 import type { Database } from '@/lib/database.types';
 
 type Admin = SupabaseClient<Database>;
@@ -44,7 +44,7 @@ export async function upsertContact(
   admin: Admin,
   params: { waId: string; displayName?: string | null; inbound?: boolean },
 ): Promise<WhatsAppContact | null> {
-  const waId = canonicalWaId(params.waId);
+  const waId = inboundWaId(params.waId);
   if (!waId) return null;
 
   const { data: existing } = await admin
@@ -269,7 +269,7 @@ export async function setOptIn(admin: Admin, contactId: string, optedIn: boolean
 }
 
 export async function contactByWaId(admin: Admin, waId: string): Promise<WhatsAppContact | null> {
-  const canonical = canonicalWaId(waId);
+  const canonical = inboundWaId(waId);
   if (!canonical) return null;
   const { data } = await admin
     .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', canonical).maybeSingle();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalWaId, dialLink, formatWaId, localToWaId, waIdToLocal } from '@/lib/whatsapp/phone';
+import { canonicalWaId, dialLink, formatWaId, inboundWaId, localToWaId, waIdToLocal } from '@/lib/whatsapp/phone';
 
 // The WhatsApp boundary stores E.164-without-plus ("2348031234567"); the rest
 // of GymFlow stores the local form ("08031234567"). A mistake here does not
@@ -87,5 +87,23 @@ describe('dialLink', () => {
     expect(dialLink(null)).toBeNull();
     expect(dialLink('   ')).toBeNull();
     expect(dialLink('n/a')).toBeNull();
+  });
+});
+
+describe('inboundWaId', () => {
+  it('folds Nigerian wa_ids exactly as canonicalWaId does', () => {
+    expect(inboundWaId('2348031234567')).toBe('2348031234567');
+    expect(inboundWaId('23408031234567')).toBe('2348031234567');
+    expect(inboundWaId(inboundWaId('2348031234567'))).toBe('2348031234567');
+  });
+  it('never rewrites a foreign number that happens to look like a Nigerian mobile', () => {
+    // Ten digits starting 7/8/9: country code 81, not 0813 123 4567.
+    expect(inboundWaId('8131234567')).toBe('8131234567');
+    expect(waIdToLocal('8131234567')).toBeNull();
+    expect(inboundWaId('447700900123')).toBe('447700900123');
+  });
+  it('refuses junk', () => {
+    expect(inboundWaId('')).toBeNull();
+    expect(inboundWaId('12345')).toBeNull();
   });
 });

@@ -10,12 +10,22 @@ import { normalizeNgPhone } from '@/lib/format';
 // lookup on the wrong spelling silently fails to find the member, and the
 // member is told their number isn't registered while it plainly is.
 
-/** Meta's wa_id → local Nigerian form, or null if it isn't a valid NG mobile. */
+/**
+ * Meta's wa_id → local Nigerian form, or null if it isn't a Nigerian mobile.
+ *
+ * A wa_id always carries its country code, so only "234…" is Nigerian here
+ * (a "0…" local spelling is tolerated for values that were already stored that
+ * way). A bare ten-digit number is NOT promoted to Nigerian the way a typed
+ * phone field is: "8131234567" from Meta is country code 81, and treating it as
+ * 0813 123 4567 would attach a stranger abroad to whichever Nigerian member
+ * owns that number.
+ */
 export function waIdToLocal(waId: string | null | undefined): string | null {
   if (!waId) return null;
   const digits = waId.replace(/\D/g, '');
-  if (!digits) return null;
-  return normalizeNgPhone(digits.startsWith('234') ? `+${digits}` : digits);
+  if (digits.startsWith('234')) return normalizeNgPhone(`+${digits}`);
+  if (digits.startsWith('0')) return normalizeNgPhone(digits);
+  return null;
 }
 
 /** Local ("0803…") or any accepted spelling → wa_id ("234803…"), or null. */
@@ -35,6 +45,19 @@ export function localToWaId(phone: string | null | undefined): string | null {
  * still refused.
  */
 export function canonicalWaId(waId: string | null | undefined): string | null {
+  // normalizeNgPhone directly, not waIdToLocal: this also takes numbers typed
+  // into a profile, where a bare "8031234567" does mean a Nigerian mobile.
+  const ng = localToWaId(waId);
+  if (ng) return ng;
+  return internationalDigits(waId);
+}
+
+/**
+ * The canonical wa_id for a value that came from Meta (or was stored from one).
+ * Same folding as canonicalWaId for Nigerian numbers, but with no guessing: a
+ * number without the 234 country code is kept as the international number it is.
+ */
+export function inboundWaId(waId: string | null | undefined): string | null {
   const ng = localToWaId(waIdToLocal(waId));
   if (ng) return ng;
   return internationalDigits(waId);
