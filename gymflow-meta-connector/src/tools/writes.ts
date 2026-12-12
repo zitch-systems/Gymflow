@@ -20,7 +20,7 @@
  * inference away from deprecating the Flow that booking depends on.
  */
 import type { Config } from '../config.js';
-import { graphDelete, graphPost } from '../metaClient.js';
+import { graphDelete, graphGet, graphPost } from '../metaClient.js';
 import type {
   CreateFlowInput,
   CreateMessageTemplateInput,
@@ -47,6 +47,50 @@ export class ConfirmationError extends Error {
 export function assertConfirmed(config: Config, expected: string, got: string): void {
   if (!config.requireWriteConfirmation) return;
   if (got !== expected) throw new ConfirmationError(expected, got);
+}
+
+// ------------------------------------------------------------ GymFlow pin
+// Flow writes act only on GymFlow's own WhatsApp Business Account: the one in
+// META_WABA_ID. A token can often reach more than one WABA (a Business Manager
+// with several), and a Flow ID on its own says nothing about whose Flow it is,
+// so "publish 1234" must not be able to touch someone else's Flow. This check
+// does not depend on the confirm interlock and cannot be turned off.
+export class NotGymflowFlowError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotGymflowFlowError';
+  }
+}
+
+export function assertGymflowWaba(config: Config, wabaId: string | undefined): string {
+  const target = wabaId ?? config.metaWabaId;
+  if (target !== config.metaWabaId) {
+    throw new NotGymflowFlowError(
+      `Refusing to write to WhatsApp Business Account ${target}: this connector only changes ` +
+        `GymFlow's own account (${config.metaWabaId}).`,
+    );
+  }
+  return target;
+}
+
+export async function assertGymflowFlow(config: Config, flowId: string): Promise<{ name: string | undefined; status: string | undefined }> {
+  let after: string | undefined;
+  // A WABA holds a handful of Flows; page defensively but finitely.
+  for (let page = 0; page < 10; page++) {
+    const raw = (await graphGet(config, `${config.metaWabaId}/flows`, {
+      fields: 'id,name,status',
+      limit: 100,
+      ...(after ? { after } : {}),
+    })) as { data?: Array<{ id?: string; name?: string; status?: string }>; paging?: { cursors?: { after?: string }; next?: string } };
+    const hit = (raw.data ?? []).find((f) => f.id === flowId);
+    if (hit) return { name: hit.name, status: hit.status };
+    after = raw.paging?.next ? raw.paging?.cursors?.after : undefined;
+    if (!after) break;
+  }
+  throw new NotGymflowFlowError(
+    `Flow ${flowId} is not one of GymFlow's Flows (WhatsApp Business Account ${config.metaWabaId}). ` +
+      'Nothing was changed. Use list_whatsapp_flows to find the right Flow ID.',
+  );
 }
 
 // ------------------------------------------------------- message templates
@@ -189,7 +233,7 @@ export interface CreateFlowResult {
 
 export async function createFlow(config: Config, input: CreateFlowInput): Promise<CreateFlowResult> {
   assertConfirmed(config, input.name, input.confirm);
-  const wabaId = input.wabaId ?? config.metaWabaId;
+  const wabaId = assertGymflowWaba(config, input.wabaId);
   const res = (await graphPost(config, `${wabaId}/flows`, {
     name: input.name,
     categories: input.categories,
@@ -221,6 +265,7 @@ export async function updateFlowJson(
   if (!Array.isArray(doc.screens) || doc.screens.length === 0) {
     throw new Error('flowJson has no "screens" array — refusing to upload a Flow with no screens.');
   }
+  await assertGymflowFlow(config, input.flowId);
 
   const res = (await graphPost(config, `${input.flowId}/assets`, {
     name: 'flow.json',
@@ -251,6 +296,7 @@ export interface PublishFlowResult {
 
 export async function publishFlow(config: Config, input: PublishFlowInput): Promise<PublishFlowResult> {
   assertConfirmed(config, input.flowId, input.confirm);
+  await assertGymflowFlow(config, input.flowId);
   const res = (await graphPost(config, `${input.flowId}/publish`, {})) as { success?: boolean };
   return {
     action: 'publish_whatsapp_flow',
@@ -274,6 +320,7 @@ export async function deprecateFlow(
   input: DeprecateFlowInput,
 ): Promise<DeprecateFlowResult> {
   assertConfirmed(config, input.flowId, input.confirm);
+  await assertGymflowFlow(config, input.flowId);
   const res = (await graphPost(config, `${input.flowId}/deprecate`, {})) as { success?: boolean };
   return {
     action: 'deprecate_whatsapp_flow',
