@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), multipart: vi.fn() }));
 vi.mock('../src/metaClient.js', () => ({
   graphGet: mocks.get,
   graphPost: mocks.post,
   graphDelete: mocks.del,
+  graphPostMultipart: mocks.multipart,
 }));
 
 import {
@@ -28,6 +29,8 @@ const GYMFLOW_FLOW = '2673634899718616';
 beforeEach(() => {
   mocks.get.mockReset();
   mocks.post.mockReset();
+  mocks.multipart.mockReset();
+  mocks.multipart.mockResolvedValue({ success: true, validation_errors: [] });
   mocks.get.mockResolvedValue({
     data: [{ id: GYMFLOW_FLOW, name: 'GymFlow Member Portal', status: 'PUBLISHED' }],
   });
@@ -70,6 +73,26 @@ describe('Flow writes are pinned to the GymFlow WhatsApp account', () => {
       }),
     ).rejects.toBeInstanceOf(NotGymflowFlowError);
     expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.multipart).not.toHaveBeenCalled();
+  });
+
+  it('uploads Flow JSON as a file part, setting the endpoint first when given', async () => {
+    const flowJson = JSON.stringify({ version: '7.1', screens: [{ id: 'A' }] });
+    const res = await updateFlowJson(config, {
+      flowId: GYMFLOW_FLOW,
+      confirm: GYMFLOW_FLOW,
+      flowJson,
+      endpointUri: 'https://gymflow.example/api/whatsapp/flow',
+    });
+    expect(res.success).toBe(true);
+    expect(mocks.post).toHaveBeenCalledWith(config, GYMFLOW_FLOW, {
+      endpoint_uri: 'https://gymflow.example/api/whatsapp/flow',
+    });
+    const [, path, fields, fileField, blob, fileName] = mocks.multipart.mock.calls[0]!;
+    expect(path).toBe(`${GYMFLOW_FLOW}/assets`);
+    expect(fields).toEqual({ name: 'flow.json', asset_type: 'FLOW_JSON' });
+    expect([fileField, fileName]).toEqual(['file', 'flow.json']);
+    expect(await (blob as Blob).text()).toBe(flowJson);
   });
 
   it('creates Flows only under the GymFlow WABA', async () => {

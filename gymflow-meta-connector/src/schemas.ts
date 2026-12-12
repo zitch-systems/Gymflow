@@ -218,6 +218,16 @@ export const updateFlowJsonSchema = z
       .min(2)
       .max(4_000_000)
       .describe('The complete Flow JSON document, as a string.'),
+    endpointUri: z
+      .string()
+      .url()
+      .max(2048)
+      .refine((u) => u.startsWith('https://'), 'endpointUri must be an https:// URL.')
+      .optional()
+      .describe(
+        "Optional. Sets the Flow's data-exchange endpoint before the upload. A Flow with a " +
+          'data_api_version cannot be published without one. Copy it from inspect_whatsapp_flow on the live Flow.',
+      ),
     confirm: confirm.describe('Must equal `flowId`.'),
   })
   .strict();
