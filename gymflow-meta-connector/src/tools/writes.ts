@@ -62,6 +62,14 @@ export class NotGymflowFlowError extends Error {
   }
 }
 
+/** A caller mistake the tool can explain (as opposed to an internal fault). */
+export class ToolInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ToolInputError';
+  }
+}
+
 export function assertGymflowWaba(config: Config, wabaId: string | undefined): string {
   const target = wabaId ?? config.metaWabaId;
   if (target !== config.metaWabaId) {
@@ -93,6 +101,54 @@ export async function assertGymflowFlow(config: Config, flowId: string): Promise
   );
 }
 
+/**
+ * A phone number ID is only writable when it is GymFlow's own: the configured
+ * META_PHONE_NUMBER_ID, or one listed under META_WABA_ID. Sends, profile
+ * edits, media and the Flow encryption key all hang off a phone number, so an
+ * unchecked ID would let a call act as another business on the same token.
+ */
+export async function assertGymflowPhoneNumber(
+  config: Config,
+  phoneNumberId: string | undefined,
+): Promise<string> {
+  const target = phoneNumberId ?? config.metaPhoneNumberId;
+  if (target === config.metaPhoneNumberId) return target;
+  let after: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const raw = (await graphGet(config, `${config.metaWabaId}/phone_numbers`, {
+      fields: 'id',
+      limit: 100,
+      ...(after ? { after } : {}),
+    })) as { data?: Array<{ id?: string }>; paging?: { cursors?: { after?: string }; next?: string } };
+    if ((raw.data ?? []).some((n) => n.id === target)) return target;
+    after = raw.paging?.next ? raw.paging?.cursors?.after : undefined;
+    if (!after) break;
+  }
+  throw new NotGymflowFlowError(
+    `Phone number ${target} is not one of GymFlow's numbers (WhatsApp Business Account ` +
+      `${config.metaWabaId}). Nothing was changed or sent.`,
+  );
+}
+
+/** A template ID is only editable when it is listed under GymFlow's WABA. */
+export async function assertGymflowTemplate(config: Config, templateId: string): Promise<void> {
+  let after: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const raw = (await graphGet(config, `${config.metaWabaId}/message_templates`, {
+      fields: 'id',
+      limit: 100,
+      ...(after ? { after } : {}),
+    })) as { data?: Array<{ id?: string }>; paging?: { cursors?: { after?: string }; next?: string } };
+    if ((raw.data ?? []).some((t) => t.id === templateId)) return;
+    after = raw.paging?.next ? raw.paging?.cursors?.after : undefined;
+    if (!after) break;
+  }
+  throw new NotGymflowFlowError(
+    `Template ${templateId} is not one of GymFlow's templates (WhatsApp Business Account ` +
+      `${config.metaWabaId}). Nothing was changed.`,
+  );
+}
+
 // ------------------------------------------------------- message templates
 export interface CreateTemplateResult {
   action: 'create_message_template';
@@ -108,7 +164,7 @@ export async function createMessageTemplate(
   input: CreateMessageTemplateInput,
 ): Promise<CreateTemplateResult> {
   assertConfirmed(config, input.name, input.confirm);
-  const wabaId = input.wabaId ?? config.metaWabaId;
+  const wabaId = assertGymflowWaba(config, input.wabaId);
   const res = (await graphPost(config, `${wabaId}/message_templates`, {
     name: input.name,
     language: input.language,
@@ -137,6 +193,7 @@ export async function updateMessageTemplate(
   input: UpdateMessageTemplateInput,
 ): Promise<UpdateTemplateResult> {
   assertConfirmed(config, input.templateId, input.confirm);
+  await assertGymflowTemplate(config, input.templateId);
   const body: Record<string, unknown> = {};
   if (input.components) body.components = input.components;
   if (input.category) body.category = input.category;
@@ -164,7 +221,7 @@ export async function deleteMessageTemplate(
   input: DeleteMessageTemplateInput,
 ): Promise<DeleteTemplateResult> {
   assertConfirmed(config, input.name, input.confirm);
-  const wabaId = input.wabaId ?? config.metaWabaId;
+  const wabaId = assertGymflowWaba(config, input.wabaId);
   const res = (await graphDelete(config, `${wabaId}/message_templates`, {
     name: input.name,
     ...(input.hsmId ? { hsm_id: input.hsmId } : {}),
@@ -194,6 +251,7 @@ export async function updateBusinessProfile(
 ): Promise<UpdateProfileResult> {
   const phoneNumberId = input.phoneNumberId ?? config.metaPhoneNumberId;
   assertConfirmed(config, phoneNumberId, input.confirm);
+  await assertGymflowPhoneNumber(config, phoneNumberId);
 
   const body: Record<string, unknown> = { messaging_product: 'whatsapp' };
   const fields: string[] = [];
@@ -209,7 +267,7 @@ export async function updateBusinessProfile(
     fields.push('websites');
   }
   if (fields.length === 0) {
-    throw new Error('Nothing to update: supply at least one profile field.');
+    throw new ToolInputError('Nothing to update: supply at least one profile field.');
   }
 
   const res = (await graphPost(config, `${phoneNumberId}/whatsapp_business_profile`, body)) as {
@@ -260,11 +318,11 @@ export async function updateFlowJson(
   try {
     parsed = JSON.parse(input.flowJson);
   } catch (err) {
-    throw new Error(`flowJson is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    throw new ToolInputError(`flowJson is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
   const doc = parsed as { screens?: unknown[]; routing_model?: unknown };
   if (!Array.isArray(doc.screens) || doc.screens.length === 0) {
-    throw new Error('flowJson has no "screens" array — refusing to upload a Flow with no screens.');
+    throw new ToolInputError('flowJson has no "screens" array — refusing to upload a Flow with no screens.');
   }
   await assertGymflowFlow(config, input.flowId);
 
@@ -359,6 +417,7 @@ export async function updatePhoneNumberName(
 ): Promise<UpdatePhoneNumberNameResult> {
   const phoneNumberId = input.phoneNumberId ?? config.metaPhoneNumberId;
   assertConfirmed(config, input.verifiedName, input.confirm);
+  await assertGymflowPhoneNumber(config, phoneNumberId);
   const res = (await graphPost(config, phoneNumberId, {
     verified_name: input.verifiedName,
   })) as { success?: boolean };

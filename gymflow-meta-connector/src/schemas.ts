@@ -389,6 +389,8 @@ export const uploadMediaSchema = z
     mediaUrl: z
       .string()
       .url()
+      .max(2048)
+      .refine((u) => u.startsWith('https://'), 'mediaUrl must be an https:// URL.')
       .describe('Publicly accessible HTTPS URL of the media file to upload to WhatsApp.'),
     mimeType: z
       .string()
@@ -402,8 +404,8 @@ export const uploadMediaSchema = z
     confirm: z
       .string()
       .min(1)
-      .max(200)
-      .describe('Safety interlock: must exactly equal the `mimeType` being uploaded.'),
+      .max(2048)
+      .describe('Safety interlock: must exactly equal the `mediaUrl` being uploaded.'),
   })
   .strict();
 

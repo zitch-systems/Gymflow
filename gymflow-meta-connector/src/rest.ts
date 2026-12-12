@@ -7,7 +7,7 @@ import { withAudit } from './audit.js';
 import { MetaApiError } from './metaClient.js';
 import { redactDeep } from './redact.js';
 import { targetOf, toolsFor } from './tools/registry.js';
-import { ConfirmationError } from './tools/writes.js';
+import { ConfirmationError, NotGymflowFlowError, ToolInputError } from './tools/writes.js';
 
 function coerceQuery(query: Request['query']): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -92,6 +92,14 @@ function sendRestError(res: Response, err: unknown): void {
   }
   if (err instanceof ConfirmationError) {
     res.status(400).json({ error: 'confirmation_required', message: err.message });
+    return;
+  }
+  if (err instanceof NotGymflowFlowError) {
+    res.status(403).json({ error: 'not_gymflow_resource', message: err.message });
+    return;
+  }
+  if (err instanceof ToolInputError) {
+    res.status(400).json({ error: 'invalid_input', message: err.message });
     return;
   }
   if (err instanceof MetaApiError) {

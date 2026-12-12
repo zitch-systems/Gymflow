@@ -6,7 +6,7 @@ import { withAudit } from './audit.js';
 import { MetaApiError } from './metaClient.js';
 import { redactDeep } from './redact.js';
 import { targetOf, toolsFor } from './tools/registry.js';
-import { ConfirmationError } from './tools/writes.js';
+import { ConfirmationError, NotGymflowFlowError, ToolInputError } from './tools/writes.js';
 
 export interface RequestMeta {
   keyFingerprint: string;
@@ -49,26 +49,29 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
       },
       async (rawArgs: unknown) => {
         const rawInput = (rawArgs ?? {}) as Record<string, unknown>;
-        return withAudit(
-          {
-            tool: tool.name,
-            ...requestMeta,
-            ...(tool.write ? { write: true, target: targetOf(rawInput) } : {}),
-          },
-          async () => {
-          try {
-            const input = tool.schema.parse(rawArgs ?? {});
-            const result = await tool.handler(config, input);
-            return {
-              content: [{ type: 'text' as const, text: JSON.stringify(redactDeep(result), null, 2) }],
-            };
-          } catch (err) {
-            return {
-              isError: true,
-              content: [{ type: 'text' as const, text: safeErrorMessage(err) }],
-            };
-          }
-        });
+        // The handler throws INSIDE withAudit so a refused or failed call is
+        // audited as an error, and is turned into an MCP error result outside it.
+        try {
+          return await withAudit(
+            {
+              tool: tool.name,
+              ...requestMeta,
+              ...(tool.write ? { write: true, target: targetOf(rawInput) } : {}),
+            },
+            async () => {
+              const input = tool.schema.parse(rawArgs ?? {});
+              const result = await tool.handler(config, input);
+              return {
+                content: [{ type: 'text' as const, text: JSON.stringify(redactDeep(result), null, 2) }],
+              };
+            },
+          );
+        } catch (err) {
+          return {
+            isError: true,
+            content: [{ type: 'text' as const, text: safeErrorMessage(err) }],
+          };
+        }
       },
     );
   }
@@ -83,7 +86,11 @@ function safeErrorMessage(err: unknown): string {
   if (err instanceof ZodError) {
     return `Invalid input: ${err.message}`;
   }
-  if (err instanceof ConfirmationError) {
+  if (
+    err instanceof ConfirmationError ||
+    err instanceof NotGymflowFlowError ||
+    err instanceof ToolInputError
+  ) {
     return err.message;
   }
   return 'Internal error handling this tool call.';

@@ -11,6 +11,7 @@
  * unverified business, or an expired session without exactly this reading.
  */
 import type { Config } from '../config.js';
+import { ToolInputError } from './writes.js';
 import { fetchMetaAsset, graphGet } from '../metaClient.js';
 import type {
   InspectFlowInput,
@@ -157,7 +158,7 @@ export async function getPublishedFlowScreens(
     (a) => a.asset_type === 'FLOW_JSON' && typeof a.download_url === 'string',
   );
   if (!asset?.download_url) {
-    throw new Error('This Flow has no published FLOW_JSON asset yet.');
+    throw new ToolInputError('This Flow has no published FLOW_JSON asset yet.');
   }
 
   const flow = (await fetchMetaAsset(config, asset.download_url)) as FlowJson;

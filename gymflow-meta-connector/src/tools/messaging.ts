@@ -1,7 +1,7 @@
 import type { Config } from '../config.js';
 import { graphPost } from '../metaClient.js';
 import type { SendTemplateMessageInput, SendTextMessageInput } from '../schemas.js';
-import { assertConfirmed } from './writes.js';
+import { assertConfirmed, assertGymflowPhoneNumber } from './writes.js';
 
 // ------------------------------------------------------- send text message
 export interface SendTextMessageResult {
@@ -17,7 +17,7 @@ export async function sendTextMessage(
   input: SendTextMessageInput,
 ): Promise<SendTextMessageResult> {
   assertConfirmed(config, input.to, input.confirm);
-  const phoneNumberId = input.phoneNumberId ?? config.metaPhoneNumberId;
+  const phoneNumberId = await assertGymflowPhoneNumber(config, input.phoneNumberId);
   const res = (await graphPost(config, `${phoneNumberId}/messages`, {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
@@ -50,7 +50,7 @@ export async function sendTemplateMessage(
   input: SendTemplateMessageInput,
 ): Promise<SendTemplateMessageResult> {
   assertConfirmed(config, input.to, input.confirm);
-  const phoneNumberId = input.phoneNumberId ?? config.metaPhoneNumberId;
+  const phoneNumberId = await assertGymflowPhoneNumber(config, input.phoneNumberId);
   const template: Record<string, unknown> = {
     name: input.templateName,
     language: { code: input.languageCode },

@@ -321,7 +321,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     title: 'Upload media to WhatsApp',
     description:
       'Downloads a file from a public URL and uploads it to the WhatsApp media store, returning ' +
-      'a mediaId for use in message sends. Requires `confirm` to equal the `mimeType`.',
+      'a mediaId for use in message sends. Requires `confirm` to equal the `mediaUrl`.',
     schema: uploadMediaSchema,
     handler: uploadMedia,
     write: true,
