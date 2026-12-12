@@ -36,9 +36,9 @@ export default async function PayoutApprovalsPage({ searchParams }: { searchPara
   // approval). The reviewed log grows without bound, so page it separately.
   const from = (page - 1) * PAGE_SIZE;
   const [{ data: pendingData, error: pendingError }, { data: pastData, count: pastCount, error: pastError }] = await Promise.all([
-    db.from('payout_change_requests' as never)
+    db.from('payout_change_requests')
       .select(SELECT).eq('status', 'pending').order('created_at', { ascending: false }).limit(500),
-    db.from('payout_change_requests' as never)
+    db.from('payout_change_requests')
       .select(SELECT, { count: 'exact' }).in('status', ['approved', 'rejected'])
       .order('created_at', { ascending: false }).range(from, from + PAGE_SIZE - 1),
   ]);

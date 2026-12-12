@@ -54,7 +54,7 @@ export async function isSuppressed(admin: Admin | null, address: string): Promis
   try {
     // `as never`: email_suppressions postdates the generated Database types.
     const { data } = await admin
-      .from('email_suppressions' as never)
+      .from('email_suppressions')
       .select('address')
       .eq('address', addr)
       .maybeSingle();

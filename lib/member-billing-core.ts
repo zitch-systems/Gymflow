@@ -95,7 +95,7 @@ export async function disableMemberSubscription(
   const clearLocally = async (reason?: string): Promise<BillingActionState> => {
     const { error } = await admin.from('member_subscriptions').update({ auto_debit_enabled: false }).eq('id', sub.id);
     if (error) return { ok: false, error: 'Cancellation could not be saved. Please retry; do not start another mandate yet.' };
-    await admin.from('member_auto_renewal_intents' as never).update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
+    await admin.from('member_auto_renewal_intents').update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
       .eq('gym_id',sub.gym_id).eq('member_id',sub.member_id).eq('state','fulfilled');
     void logAudit({
       action: actor.role === 'member' ? 'member_auto_renew_cancelled_self' : 'member_auto_renew_cancelled_by_staff',
@@ -131,7 +131,7 @@ export async function disableMemberSubscription(
     .update({ auto_debit_enabled: false })
     .eq('id', sub.id);
   if (cancelError) return { ok: false, error: 'Paystack stopped the mandate, but the saved setting could not be confirmed. Retry cancellation before starting again.' };
-  await admin.from('member_auto_renewal_intents' as never).update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
+  await admin.from('member_auto_renewal_intents').update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
     .eq('gym_id',sub.gym_id).eq('member_id',sub.member_id).eq('state','fulfilled');
 
   void logAudit({

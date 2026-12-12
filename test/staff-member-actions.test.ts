@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   audit: vi.fn(),
   createUser: vi.fn(),
   deleteUser: vi.fn(),
+  generateLink: vi.fn(),
   adminCreated: vi.fn(),
   rpc: vi.fn(),
   getUser: vi.fn(),
@@ -73,7 +74,7 @@ vi.mock('@/lib/notify', () => ({ deliverDoorEvent: vi.fn() }));
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => {
     m.adminCreated();
-    return { ...client('admin'), auth: { admin: { createUser: m.createUser, deleteUser: m.deleteUser } } };
+    return { ...client('admin'), auth: { admin: { createUser: m.createUser, deleteUser: m.deleteUser, generateLink: m.generateLink } } };
   },
 }));
 vi.mock('@/lib/supabase/server', () => ({
@@ -99,6 +100,7 @@ beforeEach(() => {
   m.sendPlatform.mockResolvedValue({ ok: true });
   m.createUser.mockResolvedValue({ data: { user: { id: NEW_USER } }, error: null });
   m.deleteUser.mockResolvedValue({ data: null, error: null });
+  m.generateLink.mockResolvedValue({ data: { properties: { hashed_token: 'hashed-abc' } }, error: null });
   m.getUser.mockResolvedValue({ data: { user: { id: EXISTING, email: 'invitee@example.com' } } });
 });
 
@@ -143,12 +145,42 @@ describe('inviteStaff', () => {
     expect(callsTo('user:staff_invites')).toEqual([]);
   });
 
-  it('a brand-new address still gets an account and a link', async () => {
+  it('a brand-new address gets an account with no password the manager can see', async () => {
     const r = await add('fresh@example.com');
     expect(r.ok).toBe(true);
     expect(m.createUser).toHaveBeenCalledWith(expect.objectContaining({ email: 'fresh@example.com', email_confirm: true }));
+    expect(m.createUser.mock.calls[0][0]).not.toHaveProperty('password');
+    expect(r.tempPassword).toBeUndefined();
     expect(callsTo('admin:gym_staff_links', 'insert')[0].payload).toMatchObject({ user_id: NEW_USER, gym_id: GYM.id, role: 'front_desk' });
     expect(callsTo('user:staff_invites')).toEqual([]);
+    expect(m.generateLink).toHaveBeenCalledWith({ type: 'recovery', email: 'fresh@example.com' });
+  });
+
+  it('shows the set-password link only when the email could not be sent', async () => {
+    // RESEND_API_KEY is empty in beforeEach, so the send is skipped.
+    m.sendPlatform.mockResolvedValue({ ok: false, skipped: true });
+    const off = await add('fresh@example.com');
+    expect(off.setPasswordUrl).toBe('https://app.test/auth/confirm?token_hash=hashed-abc&type=recovery&next=%2Freset-password');
+
+    m.sendPlatform.mockResolvedValue({ ok: true });
+    const on = await add('fresh2@example.com');
+    expect(on.ok).toBe(true);
+    expect(on.setPasswordUrl).toBeUndefined();
+    expect(on.message).toMatch(/emailed fresh2@example\.com/);
+    const content = m.sendPlatform.mock.calls.at(-1)![0];
+    expect(content.template).toBe('staff_invite');
+    const brand = { name: 'GymFlow', color: '#11d18b', logoUrl: null };
+    const text = content.blocks.map((b: (x: unknown) => { text: string }) => b(brand).text).join('\n');
+    expect(text).toContain('token_hash=hashed-abc');
+  });
+
+  it('falls back to "Forgot password?" when no link can be minted', async () => {
+    m.generateLink.mockResolvedValue({ data: null, error: { message: 'nope' } });
+    m.sendPlatform.mockResolvedValue({ ok: false, skipped: true });
+    const r = await add('fresh@example.com');
+    expect(r.ok).toBe(true);
+    expect(r.setPasswordUrl).toBeUndefined();
+    expect(r.message).toMatch(/Forgot password/);
   });
 
   it('non-managers stop before any lookup', async () => {

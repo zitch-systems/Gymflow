@@ -63,7 +63,7 @@ export async function provisionOwner(params: { userId: string; email: string; gy
   // writing it errors. Write the split parts; the DB derives full_name.
   const { error: profErr } = await admin
     .from('profiles')
-    .upsert({ id: params.userId, email: params.email, ...splitName(params.fullName), role: 'owner', gym_id: gymId });
+    .upsert({ id: params.userId, user_id: params.userId, email: params.email, ...splitName(params.fullName), role: 'owner', gym_id: gymId });
   if (profErr) return { ok: false, error: profErr.message };
 
   const { error: linkErr } = await admin

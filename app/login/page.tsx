@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { gymSlugFromHost } from '@/lib/tenant';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { LoginClient, type LoginNotice, type LoginGym } from './login-client';
+import { afterLoginPath } from '@/lib/auth/after-login';
 
 export const metadata = {
   title: 'Sign in',
@@ -64,5 +65,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const slug = gymSlugFromHost((await headers()).get('host'));
   const gym = slug ? await loadGym(slug) : null;
 
-  return <LoginClient initialMode="in" notice={notice} gym={gym} />;
+  // Only the platform login carries a return path (a staff-invite link).
+  const next = gym ? null : afterLoginPath(sp.next);
+
+  return <LoginClient initialMode="in" notice={notice} gym={gym} next={next} />;
 }

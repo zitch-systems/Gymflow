@@ -35,7 +35,7 @@ export default async function AdminStaff() {
       .order('requested_at', { ascending: true }),
     // Open invites to existing accounts (staff_invites RLS: owner/manager of
     // this gym). A failure here hides the panel rather than the page.
-    supabase.from('staff_invites' as never)
+    supabase.from('staff_invites')
       .select('id, email, full_name, role, created_at, expires_at')
       .eq('gym_id', gym.id).is('accepted_at', null).is('revoked_at', null)
       .order('created_at', { ascending: false }),

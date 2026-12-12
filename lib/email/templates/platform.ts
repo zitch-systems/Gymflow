@@ -162,13 +162,14 @@ export function staffInvite(o: {
   /** gym_staff_links.role — 'manager' | 'front_desk' | 'accountant' | 'instructor'. */
   role: string;
   email: string;
-  tempPassword: string;
+  /** Single-use set-password link; null when one could not be minted. */
+  setPasswordUrl: string | null;
   signInUrl: string;
 }): EmailContent {
   const label = roleLabel(o.role);
   return {
     subject: line(`You’ve been added to ${o.gymName} on GymFlow`),
-    preheader: line(`Your ${label.toLowerCase()} sign-in is below. The password is temporary.`),
+    preheader: line(`Set your password to sign in as ${label.toLowerCase()}.`),
     blocks: [
       h1(t`You’re on the team at ${o.gymName}`),
       p(t`Hi ${firstName(o.staffName)}, ${strong(o.gymName)} added you to their gym on GymFlow as ${strong(label)}. GymFlow is where the gym runs its members, check-ins, classes and payments.`),
@@ -177,10 +178,15 @@ export function staffInvite(o: {
         ['Your role', t`${label}`],
         ['Sign-in email', t`${o.email}`],
       ], 'Your account'),
-      small('Temporary password'),
-      code(o.tempPassword),
-      callout('warning', t`Set your own password the first time you sign in. Anyone who can read this email can read that one.`),
-      button('Sign in and set your password', o.signInUrl),
+      ...(o.setPasswordUrl
+        ? [
+          button('Set your password', o.setPasswordUrl),
+          callout('info', t`The link works once and expires after about an hour. If it has expired, use “Forgot password?” on the sign-in page with this email address.`),
+        ]
+        : [
+          callout('info', t`To get in, open the sign-in page, choose “Forgot password?” and enter this email address. We’ll send you a link to set your password.`),
+          button('Go to sign-in', o.signInUrl),
+        ]),
     ],
   };
 }

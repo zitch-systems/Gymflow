@@ -37,7 +37,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
       .eq('gym_id', gym.id).eq('is_active', true),
     safeListBanks(),
     supabase.from('business_hours').select('day_of_week, open_time, close_time, is_closed, session').eq('gym_id', gym.id),
-    supabase.from('gym_payout_accounts' as never)
+    supabase.from('gym_payout_accounts')
       .select('id, bank_name, bank_code, account_number, account_name, verified, is_active')
       .eq('gym_id', gym.id).order('is_active', { ascending: false }).order('created_at', { ascending: true }),
     getGymPrivateSettings(gym.id),
@@ -47,7 +47,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
   // read failure shows an empty list rather than taking the settings page down
   // with it — the same defensive posture as the bank list above.
   const { data: backupRows } = await supabase
-    .from('gym_backups' as never)
+    .from('gym_backups')
     .select('id, created_at, size_bytes, status, trigger, error, row_counts, problems')
     .eq('gym_id', gym.id)
     .order('created_at', { ascending: false })

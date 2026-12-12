@@ -443,7 +443,7 @@ export async function addMember(_prev: ActionState, formData: FormData): Promise
     // full_name is GENERATED in the live DB — write first/last; it derives the rest.
     // Upsert: handle_new_user normally created the row already (gym-less).
     const { error: pErr } = await admin.from('profiles').upsert({
-      id: memberId, gym_id: gym.id, ...names, email, phone, role: 'member', is_active: true,
+      id: memberId, user_id: memberId, gym_id: gym.id, ...names, email, phone, role: 'member', is_active: true,
     });
     const { error: lErr } = pErr ? { error: null } : await admin.from('gym_member_links').insert({
       gym_id: gym.id, user_id: memberId, member_id: memberId, joined_at: new Date().toISOString(),

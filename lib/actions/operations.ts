@@ -10,7 +10,7 @@ export async function requeuePaymentWebhook(formData: FormData): Promise<void> {
   if (!/^[a-f0-9]{64}$/i.test(bodyHash)) throw new Error('Invalid recovery job.');
 
   const supabase = await createClient();
-  const { data: proven, error: proofError } = await supabase.rpc('privileged_session_verified' as never);
+  const { data: proven, error: proofError } = await supabase.rpc('privileged_session_verified');
   if (proofError || proven !== true) throw new Error('A current privileged-session proof is required. Sign in again.');
 
   const { data: changed, error } = await supabase.rpc('requeue_payment_webhook_job' as never, {

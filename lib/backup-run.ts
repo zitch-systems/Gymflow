@@ -53,7 +53,7 @@ async function logFailure(
   problems: string[] = [],
 ) {
   void captureServerEvent('gym backup failed', { gymId, trigger, error, problems });
-  await admin.from('gym_backups' as never).insert({
+  await admin.from('gym_backups').insert({
     gym_id: gymId, status: 'failed', error: error.slice(0, 500), trigger, problems,
   } as never);
 }
@@ -67,7 +67,7 @@ async function logFailure(
  * PII that no retention run can find again. */
 async function prune(admin: ReturnType<typeof createAdminClient>, gymId: string): Promise<void> {
   for (const status of ['success', 'partial'] as const) {
-    const { data: old, error: listError } = await admin.from('gym_backups' as never)
+    const { data: old, error: listError } = await admin.from('gym_backups')
       .select('id, storage_path')
       .eq('gym_id', gymId).eq('status', status)
       .order('created_at', { ascending: false })
@@ -81,7 +81,7 @@ async function prune(admin: ReturnType<typeof createAdminClient>, gymId: string)
       const { error: removeError } = await admin.storage.from(BUCKET).remove(paths);
       if (removeError) throw new Error(`could not remove old ${status} backup objects: ${removeError.message}`);
     }
-    const { error: deleteError } = await admin.from('gym_backups' as never)
+    const { error: deleteError } = await admin.from('gym_backups')
       .delete().in('id', rows.map((r) => r.id));
     if (deleteError) throw new Error(`could not remove old ${status} backup rows: ${deleteError.message}`);
   }
@@ -150,7 +150,7 @@ export async function runGymBackup(
   // windows for complete and partial archives, so useful recovery material is
   // bounded without letting an incomplete copy evict a complete one.
   const backupStatus = archive.failures.length > 0 ? 'partial' : 'success';
-  const { error: logErr } = await admin.from('gym_backups' as never).insert({
+  const { error: logErr } = await admin.from('gym_backups').insert({
     gym_id: gymId,
     storage_path: path,
     size_bytes: archive.bytes.byteLength,
