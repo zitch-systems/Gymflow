@@ -8,7 +8,7 @@ import {
   type WhatsAppSendResult,
 } from '@/lib/whatsapp/cloud-api';
 import {
-  contactByWaId, patchState, setActiveGym, setOptIn, unlinkContact, upsertContact,
+  clearState, contactByWaId, patchState, setActiveGym, setOptIn, touchContactGym, unlinkContact, upsertContact,
   activeGymIds, type WhatsAppContact,
 } from '@/lib/whatsapp/contacts';
 import { createFlowSession } from '@/lib/whatsapp/flow-session';
@@ -40,10 +40,13 @@ type Admin = SupabaseClient<Database>;
 // — see contacts.ts for why the latter is an acceptable trust model.
 
 const HELP_WORDS = new Set(['hi', 'hello', 'hey', 'menu', 'start', 'help', 'options', 'good morning', 'good afternoon', 'good evening']);
-const STATUS_WORDS = new Set(['status', 'membership', 'days', 'days left', 'balance', 'expiry', 'plan']);
+// 'my membership' and 'renew now' are the quick-reply texts on the approved
+// templates (templates.ts). Templates sent before button payloads were added
+// come back with only that text, so it has to route like the button would.
+const STATUS_WORDS = new Set(['status', 'membership', 'my membership', 'days', 'days left', 'balance', 'expiry', 'plan']);
 const CHECKIN_WORDS = new Set(['checkin', 'check in', 'check-in', 'in', 'arrived', 'checkout', 'check out', 'check-out', 'out', 'leaving']);
 const CODE_WORDS = new Set(['code', 'front desk', 'reception', 'desk code']);
-const RENEW_WORDS = new Set(['renew', 'pay', 'payment', 'subscribe', 'package', 'packages', 'price', 'prices', 'plans']);
+const RENEW_WORDS = new Set(['renew', 'renew now', 'pay', 'payment', 'subscribe', 'package', 'packages', 'price', 'prices', 'plans']);
 const SUPPORT_WORDS = new Set(['support', 'human', 'agent', 'contact', 'complaint', 'talk to someone']);
 const APP_WORDS = new Set(['app', 'download', 'link', 'dashboard']);
 const SITE_WORDS = new Set(['website', 'site', 'web', 'gym website', 'page']);
@@ -52,6 +55,17 @@ const SIGNIN_WORDS = new Set(['signin', 'sign in', 'login', 'log in']);
 const SIGNUP_WORDS = new Set(['signup', 'sign up', 'register', 'join', 'create account']);
 const STOP_WORDS = new Set(['stop', 'unsubscribe', 'opt out', 'optout']);
 const START_WORDS = new Set(['start messages', 'resume', 'opt in', 'optin']);
+
+/** Every typed keyword. A gym code that happens to spell one of these (PLAN,
+ *  CODE, HELP, …) must not hijack the word, so resolveGym skips the code
+ *  lookup for them. */
+const KEYWORDS = new Set([
+  ...HELP_WORDS, ...STATUS_WORDS, ...CHECKIN_WORDS, ...CODE_WORDS, ...RENEW_WORDS, ...SUPPORT_WORDS,
+  ...APP_WORDS, ...SITE_WORDS, ...ACCOUNT_WORDS, ...SIGNIN_WORDS, ...SIGNUP_WORDS, ...STOP_WORDS, ...START_WORDS,
+]);
+
+/** How long a door scan by a not-yet-signed-in member stays redeemable. */
+const PENDING_QR_MS = 10 * 60_000;
 
 /** Reply plumbing bound to one conversation, so handlers just say what to send. */
 type Ctx = {
@@ -87,11 +101,9 @@ export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMe
     payload: msg.actionId ? { actionId: msg.actionId } : msg.flowResponse,
   });
 
-  // ALWAYS returning 200 (see the webhook route) only covers a batch we managed
-  // to answer. Meta redelivers anything it did not see acked, and this route
-  // does its work synchronously — up to four LLM rounds, a Paystack init,
-  // several Graph sends — so a timeout or a crash before the ack brings the
-  // same wamid back. Routing it a second time does the action a second time:
+  // The webhook now acks before routing (it runs this in after()), but Meta
+  // still redelivers on its own schedule — a slow ack, a network blip, a deploy
+  // mid-batch — and the same wamid comes back. Routing it a second time does the action a second time:
   // a redelivered door QR CHECKS THE MEMBER OUT while they are still inside, a
   // redelivered package tap issues a second payment link under a second
   // reference, a redelivered "front desk code" voids the one they are reading
@@ -104,8 +116,8 @@ export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMe
   // most once, which for actions that move money and doors is the safe side.
   if (duplicate) return;
 
-  // Per-sender inbound cap. Everything below runs synchronously on this
-  // request — free text can reach the assistant for up to MAX_TOOL_ROUNDS
+  // Per-sender inbound cap. Everything below runs on this request's
+  // after() budget — free text can reach the assistant for up to MAX_TOOL_ROUNDS
   // model calls, plus several Graph sends — and the number is public, so an
   // unauthenticated stranger could otherwise drive unbounded LLM spend and tie
   // up the 60s route by sending a few hundred sentences. Sign-up and sign-in
@@ -194,9 +206,18 @@ async function route(ctx: Ctx): Promise<void> {
   // this is just the moment to show them what they can now do.
   if (msg.kind === 'flow') {
     const fresh = await contactByWaId(admin, msg.from);
-    if (fresh?.profile_id && fresh.active_gym_id) {
-      const gym = await gymById(admin, fresh.active_gym_id);
-      if (gym) return mainMenu({ ...ctx, contact: fresh, gymId: gym.id }, gym, await loadGymWhatsAppSettings(admin, gym), fresh.profile_id);
+    if (fresh?.profile_id) {
+      ctx.contact = fresh;
+      ctx.gymId = fresh.active_gym_id;
+      // resolveGym rather than requiring active_gym_id: an account at several
+      // gyms signs in without one (auth.ts), and this is where it gets asked.
+      const gym = await resolveGym(ctx, '');
+      if (!gym) return;
+      const settings = await loadGymWhatsAppSettings(admin, gym);
+      // "Sign in and I'll check you straight in" — the door scan that sent
+      // them to the Flow is honoured if it was recent and for this gym.
+      if (await redeemPendingQr(ctx, gym, settings)) return;
+      return mainMenu(ctx, gym, settings, fresh.profile_id);
     }
     return ctx.say('Thanks — that’s saved. Send “menu” to see what you can do.');
   }
@@ -282,6 +303,13 @@ async function route(ctx: Ctx): Promise<void> {
     return ctx.say(`${gym.name} isn’t active on GymFlow right now. Please contact the front desk.`);
   }
 
+  // Remember that this number talks to this gym (the staff inbox reads it), and
+  // send the gym's own welcome the first time it does.
+  const firstTime = await touchContactGym(admin, ctx.contact.id, gym.id);
+  if (firstTime && settings.welcomeMessage) {
+    await ctx.say(settings.welcomeMessage, { kind: 'text', authoredBy: 'system' });
+  }
+
   const memberId = ctx.contact.profile_id;
 
   // Not yet linked to an account: the only things on offer are signing in,
@@ -289,18 +317,22 @@ async function route(ctx: Ctx): Promise<void> {
   if (!memberId) return unauthenticated(ctx, gym, settings, word);
 
   const action = msg.actionId ?? '';
+  // A tap routes on its id alone. Its title arrives as text too, and the
+  // "Sign out" button's title is also an ACCOUNT_WORDS keyword, so matching
+  // words first sent every sign-out tap to the account screen instead.
+  const typed = action ? '' : word;
 
-  if (action === 'menu:status' || STATUS_WORDS.has(word)) return statusReply(ctx, gym, settings, memberId);
+  if (action === 'menu:status' || STATUS_WORDS.has(typed)) return statusReply(ctx, gym, settings, memberId);
   // Typed words land on the same offer as the menu button, so "check in" can't
   // quietly take a different route from the entry of the same name.
-  if (action === 'menu:checkin' || CHECKIN_WORDS.has(word)) return checkinReply(ctx, gym, settings, memberId);
-  if (action === 'menu:code' || CODE_WORDS.has(word)) return codeReply(ctx, gym, memberId);
-  if (action === 'menu:renew' || RENEW_WORDS.has(word)) return plansReply(ctx, gym, memberId);
-  if (action === 'menu:app' || APP_WORDS.has(word)) return appReply(ctx, gym, settings);
-  if (action === 'menu:site' || SITE_WORDS.has(word)) return siteReply(ctx, gym);
-  if (action === 'menu:account' || ACCOUNT_WORDS.has(word)) return accountReply(ctx, gym, memberId);
+  if (action === 'menu:checkin' || CHECKIN_WORDS.has(typed)) return checkinReply(ctx, gym, settings, memberId);
+  if (action === 'menu:code' || CODE_WORDS.has(typed)) return codeReply(ctx, gym, memberId);
+  if (action === 'menu:renew' || RENEW_WORDS.has(typed)) return plansReply(ctx, gym, memberId);
+  if (action === 'menu:app' || APP_WORDS.has(typed)) return appReply(ctx, gym, settings);
+  if (action === 'menu:site' || SITE_WORDS.has(typed)) return siteReply(ctx, gym);
+  if (action === 'menu:account' || ACCOUNT_WORDS.has(typed)) return accountReply(ctx, gym, memberId);
   if (action === 'auth:signout') return signOutReply(ctx, gym);
-  if (action === 'menu:support' || SUPPORT_WORDS.has(word)) return supportReply(ctx, gym, settings);
+  if (action === 'menu:support' || SUPPORT_WORDS.has(typed)) return supportReply(ctx, gym, settings);
   // plan:<uuid>            → the package was chosen; ask about the trainer if
   //                           this plan offers one
   // plan:<uuid>:trainer     → with the private-trainer add-on
@@ -312,7 +344,7 @@ async function route(ctx: Ctx): Promise<void> {
     }
     return trainerReply(ctx, gym, memberId, planId);
   }
-  if (action === 'menu:menu' || HELP_WORDS.has(word)) return mainMenu(ctx, gym, settings, memberId);
+  if (action === 'menu:menu' || HELP_WORDS.has(typed)) return mainMenu(ctx, gym, settings, memberId);
 
   // Nothing matched. Try the assistant, then fall back to the menu.
   return freeText(ctx, gym, settings, memberId, raw);
@@ -328,7 +360,7 @@ async function route(ctx: Ctx): Promise<void> {
 async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   const { admin, contact } = ctx;
 
-  if (/^[a-z0-9]{3,12}$/i.test(raw)) {
+  if (/^[a-z0-9]{3,12}$/i.test(raw) && !KEYWORDS.has(raw.toLowerCase())) {
     const byCode = await gymByMemberCode(admin, raw);
     if (byCode) {
       await setActiveGym(admin, contact.id, byCode.id);
@@ -549,6 +581,10 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
 }
 
 async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
+  // A code opens the door, so it needs the same proof as paying does. A number
+  // that only matched a profile's phone (a recycled SIM, a shared phone, a typo
+  // on the member record) could otherwise walk in on someone else's membership.
+  if (!ctx.contact.verified_at) return signInToContinue(ctx, 'getting a check-in code');
   const res = await whatsappCheckinCode(ctx.admin, { gym, memberId });
   if (!res.ok) {
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
@@ -713,7 +749,7 @@ async function accountReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promi
 
 /** Detach this number from the account it was bound to. */
 async function signOutReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
-  await unlinkContact(ctx.admin, ctx.contact.id);
+  await unlinkContact(ctx.admin, ctx.contact);
   ctx.contact.profile_id = null;
   ctx.contact.verified_at = null;
   await ctx.buttons(
@@ -735,11 +771,17 @@ async function supportReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
 
 async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<void> {
   const gym = await gymBySlug(ctx.admin, slug);
-  if (!gym || !verifyGymQrToken(gym.id, token)) {
-    return ctx.say('That check-in code isn’t valid. Please use the QR at your gym, or send “menu”.');
+  const settings = gym ? await loadGymWhatsAppSettings(ctx.admin, gym) : null;
+  // The static poster token stops counting once the gym has switched to the
+  // live, rotating QR (checkin.ts).
+  if (!gym || !settings || !verifyGymQrToken(gym.id, token, { allowStatic: !settings.qrRotating })) {
+    return ctx.say(
+      settings?.qrRotating
+        ? 'That check-in QR has expired. Please scan the live QR on the screen at reception, or send “menu”.'
+        : 'That check-in code isn’t valid. Please use the QR at your gym, or send “menu”.',
+    );
   }
 
-  const settings = await loadGymWhatsAppSettings(ctx.admin, gym);
   if (!settings.qrCheckinEnabled) {
     return ctx.buttons(
       `${gym.name} doesn’t use WhatsApp QR check-in. Get a code for the front desk instead.`,
@@ -748,17 +790,32 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
   }
 
   await setActiveGym(ctx.admin, ctx.contact.id, gym.id);
+  await touchContactGym(ctx.admin, ctx.contact.id, gym.id);
   ctx.contact.active_gym_id = gym.id;
+  ctx.gymId = gym.id;
 
-  if (!ctx.contact.profile_id) {
-    await patchState(ctx.admin, ctx.contact, { pending: 'qr_checkin' });
+  // Not signed in, or only recognised by phone number: a door scan moves a
+  // membership, so it needs the Flow sign-in like a payment does. The scan is
+  // remembered for a few minutes so signing in finishes the check-in.
+  if (!ctx.contact.profile_id || !ctx.contact.verified_at) {
+    ctx.contact.state = await patchState(ctx.admin, ctx.contact, {
+      pending: 'qr_checkin', pending_gym_id: gym.id, pending_at: new Date().toISOString(),
+    });
     return ctx.buttons(
-      `Welcome to ${gym.name}. Sign in and I’ll check you straight in.`,
-      [{ id: 'auth:signin', title: 'Sign in' }, { id: 'auth:signup', title: 'Create account' }],
+      ctx.contact.profile_id
+        ? `Welcome to ${gym.name}. Please sign in once with your password and I’ll check you straight in.`
+        : `Welcome to ${gym.name}. Sign in and I’ll check you straight in.`,
+      ctx.contact.profile_id
+        ? [{ id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }]
+        : [{ id: 'auth:signin', title: 'Sign in' }, { id: 'auth:signup', title: 'Create account' }],
     );
   }
 
-  const res = await whatsappCheckToggle(ctx.admin, { gym, memberId: ctx.contact.profile_id, method: 'whatsapp_qr' });
+  return doQrCheckin(ctx, gym, ctx.contact.profile_id);
+}
+
+async function doQrCheckin(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
+  const res = await whatsappCheckToggle(ctx.admin, { gym, memberId, method: 'whatsapp_qr' });
   if (!res.ok) {
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
@@ -767,6 +824,32 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
   }
   const tail = res.daysRemaining !== null ? `\n\n${res.daysRemaining} day${res.daysRemaining === 1 ? '' : 's'} left.` : '';
   await ctx.say(`Checked in at ${gym.name}. Enjoy your session.${tail}`);
+}
+
+/**
+ * Finish a door scan that was waiting on sign-in. Returns true when it handled
+ * the reply. A stale or other-gym scan is dropped: the member is no longer
+ * demonstrably at that door.
+ */
+async function redeemPendingQr(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings): Promise<boolean> {
+  const state = ctx.contact.state ?? {};
+  if (state.pending !== 'qr_checkin') return false;
+  await clearState(ctx.admin, ctx.contact.id);
+  ctx.contact.state = {};
+  const at = typeof state.pending_at === 'string' ? Date.parse(state.pending_at) : NaN;
+  const fresh = Number.isFinite(at) && Date.now() - at < PENDING_QR_MS;
+  if (!fresh || state.pending_gym_id !== gym.id || !settings.qrCheckinEnabled) return false;
+  if (!ctx.contact.profile_id || !ctx.contact.verified_at) return false;
+  await doQrCheckin(ctx, gym, ctx.contact.profile_id);
+  return true;
+}
+
+/** The one reply for any action that needs a password-proven contact. */
+async function signInToContinue(ctx: Ctx, what: string): Promise<void> {
+  await ctx.buttons(
+    `For your security, please sign in before ${what} — the same email and password you use in the GymFlow app. You only need to do this once on this number.`,
+    [{ id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }],
+  );
 }
 
 /**

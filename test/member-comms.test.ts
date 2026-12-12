@@ -302,7 +302,7 @@ describe('one account across WhatsApp, the app and the web', () => {
     const src = read('lib/whatsapp/auth.ts');
     const signin = src.slice(src.indexOf('export async function signinWithPassword'));
     expect(signin).toContain('activeGymIds(admin, userId)');
-    expect(signin).toContain('gymIds.includes(gym.id)');
+    expect(signin).toContain('gymIds.includes(byCode.id)');
     expect(signin).not.toContain('provisionMember(');
   });
 });

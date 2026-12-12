@@ -5,7 +5,7 @@ import { createApiAuthClient, provisionMember } from '@/lib/gym-signup';
 import { sendGymEmail } from '@/lib/email/send';
 import { whatsappSignupCode, whatsappSignupExistingAccount } from '@/lib/email/templates/whatsapp';
 import { hashCode, numericCode } from '@/lib/crypto/secret-box';
-import { gymByMemberCode, type WhatsAppGym } from '@/lib/whatsapp/settings';
+import { gymById, gymByMemberCode, type WhatsAppGym } from '@/lib/whatsapp/settings';
 import { activeGymIds } from '@/lib/whatsapp/contacts';
 import { waIdToLocal } from '@/lib/whatsapp/phone';
 import { rateLimit } from '@/lib/rate-limit';
@@ -36,6 +36,12 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export type AuthOutcome =
   | { ok: true; userId: string; gym: WhatsAppGym; needsVerification: boolean; fullName: string | null }
+  | { ok: false; error: string };
+
+/** Sign-in can succeed without settling on a gym: an account at several gyms
+ *  that named none of them is asked which one in the conversation instead. */
+export type SigninOutcome =
+  | { ok: true; userId: string; gym: WhatsAppGym | null; needsVerification: false; fullName: string | null }
   | { ok: false; error: string };
 
 // ── Account-existence privacy ───────────────────────────────────────────────
@@ -380,7 +386,7 @@ export async function signinWithPassword(params: {
   password: string;
   waId: string;
   gymCode?: string | null;
-}): Promise<AuthOutcome> {
+}): Promise<SigninOutcome> {
   const email = params.email.trim().toLowerCase();
   if (!EMAIL_RE.test(email) || !params.password) {
     return { ok: false, error: 'Enter your email and password.' };
@@ -421,24 +427,28 @@ export async function signinWithPassword(params: {
   // with their own valid password and the old provisioning call would create
   // an active link in that tenant. The mobile sign-in endpoint already observes
   // this boundary (app/api/app/signin/route.ts).
+  //
+  // A code that doesn't match one of the account's own gyms no longer fails the
+  // sign-in, though. The Flow pre-fills the gym this number was last pointed
+  // at, which is often not the member's (they typed another gym's code, or the
+  // phone is shared), and refusing there left a correct password with no way
+  // in. The code is simply ignored and the account's own gyms decide; it still
+  // never creates a link.
   const gymIds = await activeGymIds(admin, userId);
+  if (gymIds.length === 0) {
+    return { ok: false, error: 'You’re signed in, but this account isn’t a member of any gym yet. Create an account with your gym’s code, or ask the front desk for help.' };
+  }
   let gym: WhatsAppGym | null = null;
   if (params.gymCode) {
-    gym = await gymByMemberCode(admin, params.gymCode);
-    if (!gym) return { ok: false, error: 'We couldn’t find a gym with that code.' };
-    if (!gymIds.includes(gym.id)) {
-      return { ok: false, error: 'This account isn’t a member of that gym. Create an account first, or ask the front desk for help.' };
-    }
-  } else {
-    if (gymIds.length === 0) {
-      return { ok: false, error: 'You’re signed in, but you’re not a member of any gym yet. Ask your gym for their code.' };
-    }
-    const { data: gymRow } = await admin
-      .from('gyms').select('id, name, slug, member_code, status, phone, subscription_plan, paystack_subaccount_code, platform_commission_mode, platform_commission_fixed_amount')
-      .eq('id', gymIds[0]).maybeSingle();
-    gym = gymRow as WhatsAppGym | null;
+    const byCode = await gymByMemberCode(admin, params.gymCode);
+    if (byCode && gymIds.includes(byCode.id)) gym = byCode;
   }
-  if (!gym) return { ok: false, error: 'We couldn’t load your gym. Please try again.' };
+  // One gym: that's the one. Several and none named: leave it unset and let the
+  // conversation ask, rather than signing them into whichever row came first.
+  if (!gym && gymIds.length === 1) {
+    gym = await gymById(admin, gymIds[0]);
+    if (!gym) return { ok: false, error: 'We couldn’t load your gym. Please try again.' };
+  }
 
   // Store the WhatsApp number on the profile if it has none, so the next
   // message is recognised without another sign-in.
@@ -454,7 +464,7 @@ export async function signinWithPassword(params: {
     ok: true,
     userId,
     gym,
-    needsVerification: false,
+    needsVerification: false as const,
     fullName: (data.user.user_metadata?.full_name as string | undefined) ?? null,
   };
 }

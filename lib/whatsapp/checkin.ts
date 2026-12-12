@@ -196,38 +196,93 @@ export async function whatsappCheckinCode(
 // behind it is equally re-visitable — and it is why the printed sign is a
 // convenience for members rather than an access-control mechanism. Gyms that
 // want entry actually enforced use the front-desk code path, where a human is
-// looking at the person. A per-gym `qr_checkin_enabled` switch turns the QR
-// path off for gyms that prefer that.
+// looking at the person, or the rotating mode below. A per-gym
+// `qr_checkin_enabled` switch turns the QR path off for gyms that prefer that.
+// Either way, only a contact verified through the Flow can use it (router.ts).
+
+//
+// ROTATING MODE. A gym that wants the WhatsApp QR to mean "standing at the
+// door" turns on gym_whatsapp_settings.qr_rotating. The staff check-in screen
+// then shows a live QR whose token is bound to a QR_WINDOW_SECONDS time bucket,
+// and only that (current or previous bucket) is accepted: a photo of the screen
+// stops working within minutes, and the static printed token is refused. Off by
+// default so posters already on walls keep working.
+//
+// Rotating tokens are signed with a key DERIVED from the configured secret, so
+// the encryption key is never used directly as the HMAC key for a value shown
+// in public. The static token keeps its original derivation on purpose:
+// changing it would silently void every poster already printed.
 
 const QR_PREFIX = 'CHECKIN';
+export const QR_WINDOW_SECONDS = 300;
 
 function qrSecret(): string | null {
   return process.env.WHATSAPP_QR_SECRET || process.env.SECRETS_ENCRYPTION_KEY || null;
 }
 
+function rotatingKey(): Buffer | null {
+  const secret = qrSecret();
+  return secret ? createHmac('sha256', secret).update('gymflow/whatsapp-qr/rotating/v1').digest() : null;
+}
+
+function qrBucket(nowMs: number): number {
+  return Math.floor(nowMs / 1000 / QR_WINDOW_SECONDS);
+}
+
+/** The static token printed on the poster. */
 export function signGymQrToken(gymId: string): string | null {
   const secret = qrSecret();
   if (!secret) return null;
   return createHmac('sha256', secret).update(`whatsapp-checkin:${gymId}`).digest('base64url').slice(0, 22);
 }
 
-export function verifyGymQrToken(gymId: string, token: string): boolean {
-  const expected = signGymQrToken(gymId);
+/** The live token for one time bucket. Prefixed so it can never equal a static one. */
+export function signRotatingGymQrToken(gymId: string, nowMs: number = Date.now()): string | null {
+  const key = rotatingKey();
+  if (!key) return null;
+  const mac = createHmac('sha256', key).update(`${gymId}:${qrBucket(nowMs)}`).digest('base64url').slice(0, 22);
+  return `r${mac}`;
+}
+
+function safeEqual(expected: string | null, token: string): boolean {
   if (!expected) return false;
   const a = Buffer.from(expected);
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** The message body the printed QR puts in the member's compose box. */
-export function qrMessageBody(gym: Pick<WhatsAppGym, 'slug' | 'id'>): string | null {
-  const token = signGymQrToken(gym.id);
+/**
+ * Accepts a live token from the current or the previous window (so a member who
+ * scanned just before the screen ticked over is not refused), and the static
+ * poster token only while the gym still allows it.
+ */
+export function verifyGymQrToken(
+  gymId: string,
+  token: string,
+  opts: { allowStatic?: boolean; nowMs?: number } = {},
+): boolean {
+  const now = opts.nowMs ?? Date.now();
+  if (safeEqual(signRotatingGymQrToken(gymId, now), token)) return true;
+  if (safeEqual(signRotatingGymQrToken(gymId, now - QR_WINDOW_SECONDS * 1000), token)) return true;
+  return (opts.allowStatic ?? true) && safeEqual(signGymQrToken(gymId), token);
+}
+
+/** The message body the door QR puts in the member's compose box. */
+export function qrMessageBody(
+  gym: Pick<WhatsAppGym, 'slug' | 'id'>,
+  opts: { rotating?: boolean; nowMs?: number } = {},
+): string | null {
+  const token = opts.rotating ? signRotatingGymQrToken(gym.id, opts.nowMs) : signGymQrToken(gym.id);
   return token ? `${QR_PREFIX} ${gym.slug} ${token}` : null;
 }
 
 /** The full wa.me URL a door QR encodes. */
-export function qrDeepLink(gym: Pick<WhatsAppGym, 'slug' | 'id'>, businessNumber: string): string | null {
-  const body = qrMessageBody(gym);
+export function qrDeepLink(
+  gym: Pick<WhatsAppGym, 'slug' | 'id'>,
+  businessNumber: string,
+  opts: { rotating?: boolean; nowMs?: number } = {},
+): string | null {
+  const body = qrMessageBody(gym, opts);
   if (!body) return null;
   return `https://wa.me/${businessNumber.replace(/\D/g, '')}?text=${encodeURIComponent(body)}`;
 }

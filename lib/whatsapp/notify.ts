@@ -126,12 +126,17 @@ export async function confirmWhatsAppPayment(
     const endDate = facts.endDate;
 
     const { data } = await admin
-      .from('whatsapp_contacts').select('id, wa_id, last_inbound_at, active_gym_id')
+      .from('whatsapp_contacts').select('id, wa_id, last_inbound_at, active_gym_id, blocked')
       .eq('id', intent.contact_id).maybeSingle();
-    const contact = data as { id: string; wa_id: string; last_inbound_at: string | null; active_gym_id: string | null } | null;
-    if (!contact) return;
+    const contact = data as { id: string; wa_id: string; last_inbound_at: string | null; active_gym_id: string | null; blocked: boolean } | null;
+    // The same two stops confirmForMember applies: a contact the gym blocked,
+    // and a gym that has switched the channel off since the link was issued.
+    // The payment itself is already recorded either way; only the message is
+    // withheld.
+    if (!contact || contact.blocked) return;
 
     const gym = await gymById(admin, intent.gym_id);
+    if (gym && !(await loadGymWhatsAppSettings(admin, gym)).enabled) return;
     const gymName = gym?.name ?? 'your gym';
     const amount = fmtNaira(params.amountKobo / 100);
 
@@ -368,11 +373,13 @@ export async function sendRenewalReminder(
 
     const name = params.memberFirstName ?? 'there';
     const dayWord = params.daysLeft === 1 ? 'tomorrow' : `in ${params.daysLeft} days`;
+    // The cron hands us an ISO date; members read "12 Dec 2026", not "2026-12-12".
+    const endDate = fmtDate(params.endDate) || params.endDate;
 
     if (insideWindow(contact.last_inbound_at)) {
       const res = await sendWhatsAppButtons({
         to: contact.wa_id,
-        body: `Hi ${name} — your ${gym.name} membership expires ${dayWord} (${params.endDate}).\n\nRenew now to keep training without a break.`,
+        body: `Hi ${name} — your ${gym.name} membership expires ${dayWord} (${endDate}).\n\nRenew now to keep training without a break.`,
         buttons: [
           { id: 'menu:renew', title: 'Renew now' },
           { id: 'menu:status', title: 'My membership' },
@@ -393,8 +400,15 @@ export async function sendRenewalReminder(
         { type: 'text', text: name },
         { type: 'text', text: gym.name },
         { type: 'text', text: String(params.daysLeft) },
-        { type: 'text', text: params.endDate },
-      ] }],
+        { type: 'text', text: endDate },
+      ] },
+      // The approved template has two QUICK_REPLY buttons. Without a payload per
+      // button, Meta echoes back only the button text, which the router never
+      // matched, so "Renew now" on the reminder did nothing. These payloads are
+      // the same action ids the in-window buttons above use.
+      { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'menu:renew' }] },
+      { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: 'menu:status' }] },
+      ],
     });
     await logOutbound(admin, {
       contactId: contact.id, gymId: params.gymId, kind: 'template',

@@ -1,12 +1,13 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asSuperuser } from './db';
 import { IDS, seed } from './seed';
 import { handleInboundMessage } from '@/lib/whatsapp/router';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
-import { signGymQrToken } from '@/lib/whatsapp/checkin';
+import { QR_WINDOW_SECONDS, signGymQrToken, signRotatingGymQrToken, verifyGymQrToken } from '@/lib/whatsapp/checkin';
+import { sendRenewalReminder } from '@/lib/whatsapp/notify';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import type { IncomingWhatsAppMessage } from '@/lib/whatsapp/inbound';
 
@@ -99,10 +100,14 @@ const gymRow = async (id: string): Promise<WhatsAppGym> =>
 // member is handed a live payment link. A test that needs an answer back from
 // Paystack sets `fetchReply` for the duration.
 const fetched: string[] = [];
+const fetchedBodies: string[] = [];
 let fetchReply: (() => unknown) | null = null;
 const realFetch = globalThis.fetch;
 const savedEnv: Record<string, string | undefined> = {};
-const ENV_KEYS = ['WHATSAPP_QR_SECRET', 'PAYSTACK_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
+const ENV_KEYS = [
+  'WHATSAPP_QR_SECRET', 'PAYSTACK_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
+  'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID',
+];
 
 beforeAll(async () => {
   await seed();
@@ -121,8 +126,9 @@ beforeAll(async () => {
   // Set, so the "payments aren't configured" guard cannot be what makes a
   // checkout test pass.
   process.env.PAYSTACK_SECRET_KEY = 'sk_test_not_a_real_key';
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     fetched.push(String(input));
+    fetchedBodies.push(typeof init?.body === 'string' ? init.body : '');
     if (!fetchReply) throw new Error('network disabled in tests');
     return { ok: true, status: 200, json: async () => fetchReply?.() } as Response;
   }) as typeof fetch;
@@ -348,6 +354,167 @@ function textOf(node: unknown): string {
 // The column list is deliberately ignored (`select *`): PostgREST's embed
 // syntax ("membership_plans(name)") has no SQL equivalent worth writing here,
 // and every assertion in this file reads rows back through pg directly.
+// ── Audit fixes (2026-12) ────────────────────────────────────────────────────
+
+const MEMBER_PHONE = '08031234567'; // WA_ID in local form
+const send = (over: Partial<IncomingWhatsAppMessage>) =>
+  asSuperuser((c) => handleInboundMessage(pgrest(c) as never, inbound(over)));
+const contactRow = () => asSuperuser(async (c) => {
+  const { rows } = await c.query(`select * from public.whatsapp_contacts where wa_id = $1`, [WA_ID]);
+  return rows[0] ?? null;
+});
+const setMemberPhone = (phone: string | null) =>
+  asSuperuser((c) => c.query(`update public.profiles set phone = $1 where id = $2`, [phone, IDS.memberA]));
+const setWaSettings = (gymId: string, cols: Record<string, unknown>) => asSuperuser(async (c) => {
+  await c.query(`insert into public.gym_whatsapp_settings (gym_id) values ($1) on conflict (gym_id) do nothing`, [gymId]);
+  for (const [k, v] of Object.entries(cols)) {
+    await c.query(`update public.gym_whatsapp_settings set ${k} = $1 where gym_id = $2`, [v, gymId]);
+  }
+});
+const outboundBodies = () => asSuperuser(async (c) => {
+  const { rows } = await c.query<{ body: string | null }>(
+    `select body from public.whatsapp_messages where contact_id = (select id from public.whatsapp_contacts where wa_id = $1)
+     and direction = 'outbound' order by created_at, id`,
+    [WA_ID],
+  );
+  return rows.map((r) => r.body ?? '');
+});
+
+describe('audit fixes', () => {
+  beforeEach(async () => {
+    await asSuperuser((c) => c.query(`delete from public.check_ins where member_id = $1`, [IDS.memberA]));
+    await asSuperuser((c) => c.query(`delete from public.gym_whatsapp_settings where gym_id = any($1::uuid[])`, [[IDS.gymA, IDS.gymB]]));
+  });
+  afterEach(async () => {
+    await setMemberPhone(null);
+    await asSuperuser((c) => c.query(`delete from public.gym_whatsapp_settings where gym_id = any($1::uuid[])`, [[IDS.gymA, IDS.gymB]]));
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  });
+
+  it('sends the renewal template with a payload on each quick-reply button', async () => {
+    await seedContact(IDS.gymA); // never messaged in: outside the window → template
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-token';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '1245745388626014';
+    fetchReply = () => ({ messages: [{ id: 'wamid.OUT-1' }] });
+
+    const res = await asSuperuser((c) => sendRenewalReminder(pgrest(c) as never, {
+      memberId: IDS.memberA, memberPhone: null, memberFirstName: 'Ada',
+      gymId: IDS.gymA, endDate: '2026-12-20', daysLeft: 3,
+    }));
+    expect(res.sent).toBe(true);
+
+    const sent = JSON.parse(fetchedBodies.at(-1)!);
+    // Without these, tapping "Renew now" on the reminder sent back bare text
+    // that nothing routed.
+    expect(sent.template.components).toContainEqual(
+      { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'menu:renew' }] },
+    );
+    expect(sent.template.components).toContainEqual(
+      { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: 'menu:status' }] },
+    );
+    // The date reads like a date, not an ISO string.
+    expect(fetchedBodies.at(-1)).not.toContain('2026-12-20');
+  });
+
+  it('routes the bare button text of an older reminder like the button', async () => {
+    await seedContact(IDS.gymA);
+    await send({ kind: 'button', text: 'Renew now', messageId: 'wamid.AF-RENEW' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/package/i);
+  });
+
+  it('keeps a number signed out after "Sign out", instead of re-linking it by phone', async () => {
+    await setMemberPhone(MEMBER_PHONE);
+    await seedContact(IDS.gymA);
+    await send({ kind: 'button', text: 'Sign out', actionId: 'auth:signout', messageId: 'wamid.AF-OUT-1' });
+    await send({ text: 'menu', messageId: 'wamid.AF-OUT-2' });
+
+    const row = await contactRow();
+    expect(row.profile_id).toBeNull();
+    expect(row.autolink_blocked_profile_id).toBe(IDS.memberA);
+
+    // And the member's reminders no longer go to the number that disowned them.
+    const res = await asSuperuser((c) => sendRenewalReminder(pgrest(c) as never, {
+      memberId: IDS.memberA, memberPhone: MEMBER_PHONE, memberFirstName: 'Ada',
+      gymId: IDS.gymA, endDate: '2026-12-20', daysLeft: 3,
+    }));
+    expect(res).toEqual({ sent: false, skipped: 'no whatsapp contact' });
+  });
+
+  it('asks a phone-matched (unverified) contact to sign in before giving a door code', async () => {
+    await asSuperuser((c) => c.query(`delete from public.whatsapp_contacts where wa_id = $1`, [WA_ID]));
+    await setMemberPhone(MEMBER_PHONE);
+    await send({ text: 'code', messageId: 'wamid.AF-CODE' });
+
+    const row = await contactRow();
+    expect(row.profile_id).toBe(IDS.memberA); // recognised…
+    expect(row.verified_at).toBeNull(); // …not proven
+    const bodies = await outboundBodies();
+    expect(bodies.at(-1)).toMatch(/sign in/i);
+    expect(bodies.join('\n')).not.toMatch(/check-in code is/i);
+  });
+
+  it('does not check in a phone-matched contact from a door scan, and remembers the scan', async () => {
+    await asSuperuser((c) => c.query(`delete from public.whatsapp_contacts where wa_id = $1`, [WA_ID]));
+    await setMemberPhone(MEMBER_PHONE);
+    await send({ text: qrText('gym-a', IDS.gymA), messageId: 'wamid.AF-QR-UNV' });
+
+    expect(await visits()).toHaveLength(0);
+    const row = await contactRow();
+    expect(row.state.pending).toBe('qr_checkin');
+    expect(row.state.pending_gym_id).toBe(IDS.gymA);
+  });
+
+  it('refuses the printed QR once a gym uses the live one, and accepts the live one', async () => {
+    await seedContact(IDS.gymA);
+    await setWaSettings(IDS.gymA, { qr_rotating: true });
+
+    await send({ text: qrText('gym-a', IDS.gymA), messageId: 'wamid.AF-STATIC' });
+    expect(await visits()).toHaveLength(0);
+    expect(await lastOutboundBody()).toMatch(/expired/i);
+
+    await send({ text: `CHECKIN gym-a ${signRotatingGymQrToken(IDS.gymA)}`, messageId: 'wamid.AF-LIVE' });
+    expect(await visits()).toHaveLength(1);
+  });
+
+  it('accepts a live token for one window after it rotates, and no longer', () => {
+    const t0 = Date.UTC(2026, 11, 12, 10, 0, 0);
+    const token = signRotatingGymQrToken(IDS.gymA, t0)!;
+    const win = QR_WINDOW_SECONDS * 1000;
+    expect(verifyGymQrToken(IDS.gymA, token, { allowStatic: false, nowMs: t0 + win })).toBe(true);
+    expect(verifyGymQrToken(IDS.gymA, token, { allowStatic: false, nowMs: t0 + 2 * win })).toBe(false);
+    expect(verifyGymQrToken(IDS.gymB, token, { nowMs: t0 })).toBe(false);
+    expect(verifyGymQrToken(IDS.gymA, signGymQrToken(IDS.gymA)!, { allowStatic: false })).toBe(false);
+  });
+
+  it('does not treat a typed keyword as a gym code', async () => {
+    const original = await asSuperuser(async (c) =>
+      (await c.query<{ member_code: string }>(`select member_code from public.gyms where id = $1`, [IDS.gymB])).rows[0].member_code);
+    await asSuperuser((c) => c.query(`update public.gyms set member_code = 'PLAN' where id = $1`, [IDS.gymB]));
+    try {
+      await seedContact(IDS.gymA);
+      await send({ text: 'plan', messageId: 'wamid.AF-PLAN' });
+      expect((await contactRow()).active_gym_id).toBe(IDS.gymA);
+    } finally {
+      await asSuperuser((c) => c.query(`update public.gyms set member_code = $1 where id = $2`, [original, IDS.gymB]));
+    }
+  });
+
+  it('records the gym in the contact–gym link and sends its welcome message once', async () => {
+    await seedContact(IDS.gymA);
+    await setWaSettings(IDS.gymA, { welcome_message: 'Welcome to Gym A on WhatsApp!' });
+
+    await send({ text: 'menu', messageId: 'wamid.AF-WELCOME-1' });
+    await send({ text: 'menu', messageId: 'wamid.AF-WELCOME-2' });
+
+    const welcomes = (await outboundBodies()).filter((b) => b === 'Welcome to Gym A on WhatsApp!');
+    expect(welcomes).toHaveLength(1);
+    const links = await asSuperuser(async (c) =>
+      (await c.query(`select gym_id from public.whatsapp_contact_gyms where contact_id = $1`, [CONTACT_ID])).rows);
+    expect(links.map((r) => r.gym_id)).toEqual([IDS.gymA]);
+  });
+});
+
 function pgrest(client: PoolClient) {
   return {
     from(table: string) {
@@ -357,6 +524,7 @@ function pgrest(client: PoolClient) {
       let sets = '';
       let mode: 'select' | 'insert' | 'update' = 'select';
       let cols: string[] = [];
+      let conflict = '';
 
       const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
 
@@ -364,7 +532,7 @@ function pgrest(client: PoolClient) {
         const filter = where.length ? ` where ${where.join(' and ')}` : '';
         if (mode === 'insert') {
           return client.query(
-            `insert into public.${table} (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')}) returning *`,
+            `insert into public.${table} (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')})${conflict} returning *`,
             params,
           );
         }
@@ -387,6 +555,16 @@ function pgrest(client: PoolClient) {
           mode = 'insert';
           cols = Object.keys(row);
           for (const v of Object.values(row)) p(v);
+          return b;
+        },
+        /** supabase-js upsert: `on conflict … do nothing` or `do update`. */
+        upsert(row: Record<string, unknown>, o: { onConflict: string; ignoreDuplicates?: boolean }) {
+          mode = 'insert';
+          cols = Object.keys(row);
+          for (const v of Object.values(row)) p(v);
+          conflict = o.ignoreDuplicates
+            ? ` on conflict (${o.onConflict}) do nothing`
+            : ` on conflict (${o.onConflict}) do update set ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`;
           return b;
         },
         update(patch: Record<string, unknown>) {

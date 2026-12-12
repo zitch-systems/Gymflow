@@ -37,6 +37,7 @@ function aiLocked(gym: Parameters<typeof gymCanUse>[0]): string | null {
 export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: FormData): Promise<WhatsAppSaveState> {
   const enabled = formData.get('enabled') === 'on';
   const qr_checkin_enabled = formData.get('qr_checkin_enabled') === 'on';
+  const qr_rotating = formData.get('qr_rotating') === 'on';
   const support_phone = String(formData.get('support_phone') ?? '').trim() || null;
   const app_home_url = String(formData.get('app_home_url') ?? '').trim() || null;
   const welcome_message = String(formData.get('welcome_message') ?? '').trim() || null;
@@ -49,7 +50,7 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
     if (locked) return { ok: false, error: locked };
     const supabase = await createClient();
     const patch: Database['public']['Tables']['gym_whatsapp_settings']['Insert'] = {
-      gym_id: gym.id, enabled, support_phone, app_home_url, welcome_message, qr_checkin_enabled,
+      gym_id: gym.id, enabled, support_phone, app_home_url, welcome_message, qr_checkin_enabled, qr_rotating,
     };
     const { error } = await supabase.from('gym_whatsapp_settings').upsert(patch, { onConflict: 'gym_id' });
     if (error) return { ok: false, error: error.message };
@@ -63,10 +64,25 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
 
 // ── Staff replies ────────────────────────────────────────────────────────────
 // A member's WhatsApp identity has no gym-scoped foreign key of its own
-// (whatsapp_contacts is keyed on wa_id platform-wide), so re-checking
-// active_gym_id here — on top of the RLS select policy that already scopes the
-// read — is what stops a stale or forged contact_id from another gym reaching
-// sendStaffReply at all.
+// (whatsapp_contacts is keyed on wa_id platform-wide), so re-checking that the
+// contact has talked to THIS gym (whatsapp_contact_gyms) — on top of the RLS
+// select policy that already scopes the read — is what stops a forged
+// contact_id from another gym reaching sendStaffReply at all. It used to check
+// active_gym_id, which moves whenever the member names another gym, and that
+// locked staff out of a conversation they were in the middle of.
+async function contactBelongsToGym(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  contactId: string,
+  gymId: string,
+): Promise<boolean> {
+  const { data } = await supabase
+    .from('whatsapp_contact_gyms')
+    .select('contact_id')
+    .eq('contact_id', contactId)
+    .eq('gym_id', gymId)
+    .maybeSingle();
+  return Boolean(data);
+}
 export async function replyToContact(_prev: WhatsAppSaveState, formData: FormData): Promise<WhatsAppSaveState> {
   const contactId = String(formData.get('contact_id') ?? '').trim();
   const body = String(formData.get('body') ?? '').trim();
@@ -77,12 +93,7 @@ export async function replyToContact(_prev: WhatsAppSaveState, formData: FormDat
     const locked = whatsappLocked(gym);
     if (locked) return { ok: false, error: locked };
     const supabase = await createClient();
-    const { data: contact } = await supabase
-      .from('whatsapp_contacts')
-      .select('id, active_gym_id')
-      .eq('id', contactId)
-      .maybeSingle();
-    if (!contact || contact.active_gym_id !== gym.id) {
+    if (!(await contactBelongsToGym(supabase, contactId, gym.id))) {
       return { ok: false, error: 'That conversation isn’t part of this gym.' };
     }
     // whatsapp_messages carries no authenticated INSERT grant — every write is
@@ -123,12 +134,7 @@ export async function loadContactMessages(contactId: string): Promise<{ ok: bool
     const locked = whatsappLocked(gym);
     if (locked) return { ok: false, error: locked, messages: [] };
     const supabase = await createClient();
-    const { data: contact } = await supabase
-      .from('whatsapp_contacts')
-      .select('id, active_gym_id')
-      .eq('id', id)
-      .maybeSingle();
-    if (!contact || contact.active_gym_id !== gym.id) {
+    if (!(await contactBelongsToGym(supabase, id, gym.id))) {
       return { ok: false, error: 'That conversation isn’t part of this gym.', messages: [] };
     }
     const { data, error } = await supabase
@@ -219,6 +225,10 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
 // ai_providers key for this provider. Separate action (rather than folding
 // into saveAiSettings) so it can't be triggered by an empty field on a form
 // submit meant to change something else entirely.
+// Deliberately NOT gated on aiLocked, unlike every other write here. Removing a
+// stored secret only ever reduces what the platform holds, and a gym that has
+// downgraded below Growth is exactly the gym that should be able to take its
+// provider key back out. Manager role is still required.
 export async function clearAiKey(_prev: WhatsAppSaveState, _formData: FormData): Promise<WhatsAppSaveState> {
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);

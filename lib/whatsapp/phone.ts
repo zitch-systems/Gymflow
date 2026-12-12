@@ -24,9 +24,30 @@ export function localToWaId(phone: string | null | undefined): string | null {
   return local ? `234${local.slice(1)}` : null;
 }
 
-/** Normalise whatever Meta sent into the canonical wa_id we store. */
+/**
+ * Normalise whatever Meta sent into the canonical wa_id we store.
+ *
+ * Nigerian numbers are folded to one spelling (they arrive in several). Any
+ * other country's number is kept as plain E.164 digits: this used to return
+ * null for them, which silently dropped every message from a member on a
+ * foreign SIM — no reply, no log, nothing for the gym to see. A leading 0 means
+ * a local spelling with no country code, which cannot be placed, so it is
+ * still refused.
+ */
 export function canonicalWaId(waId: string | null | undefined): string | null {
-  return localToWaId(waIdToLocal(waId));
+  const ng = localToWaId(waIdToLocal(waId));
+  if (ng) return ng;
+  return internationalDigits(waId);
+}
+
+/** E.164 digits (8–15, no leading 0) for a non-Nigerian number, else null. */
+export function internationalDigits(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!/^[1-9]\d{7,14}$/.test(digits)) return null;
+  // "+…" or a bare international number; a local NG spelling already matched above.
+  return digits;
 }
 
 // The spellings a phone number might already be stored under in `profiles`.
@@ -41,7 +62,10 @@ export function phoneVariants(local: string): string[] {
 /** Pretty form for display back to a member: "+234 803 123 4567". */
 export function formatWaId(waId: string | null | undefined): string {
   const local = waIdToLocal(waId);
-  if (!local) return waId ?? '';
+  if (!local) {
+    const intl = internationalDigits(waId);
+    return intl ? `+${intl}` : waId ?? '';
+  }
   return `+234 ${local.slice(1, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
 }
 

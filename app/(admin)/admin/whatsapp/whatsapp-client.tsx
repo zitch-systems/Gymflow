@@ -64,6 +64,7 @@ export type WhatsAppSettingsData = {
   appHomeUrl: string | null;
   welcomeMessage: string | null;
   qrCheckinEnabled: boolean;
+  qrRotating: boolean;
 };
 
 export type AiSettingsData = {
@@ -347,12 +348,17 @@ function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: 
 
         <div className="gf-form-group">
           <label className="gf-form-label" htmlFor="wa-welcome-message">Welcome message (optional)</label>
-          <textarea id="wa-welcome-message" className="gf-input" name="welcome_message" rows={3} defaultValue={initial.welcomeMessage ?? ''} placeholder="Sent the first time a member messages you." style={{ resize: 'vertical' }} />
+          <textarea id="wa-welcome-message" className="gf-input" name="welcome_message" rows={3} defaultValue={initial.welcomeMessage ?? ''} placeholder="Sent the first time someone messages you about this gym." style={{ resize: 'vertical' }} />
         </div>
 
         <label className="set-row" style={{ cursor: 'pointer' }}>
           <div className="m"><strong>QR check-in over WhatsApp</strong><small>Members may check in by sending the code behind the door QR.</small></div>
           <input type="checkbox" name="qr_checkin_enabled" defaultChecked={initial.qrCheckinEnabled} style={{ width: 20, height: 20, accentColor: 'var(--gf-brand)', cursor: 'pointer', flexShrink: 0 }} />
+        </label>
+
+        <label className="set-row" style={{ cursor: 'pointer' }}>
+          <div className="m"><strong>Live QR only</strong><small>Accept only the QR on your check-in screen, which changes every 5 minutes, so a photo of it stops working. Printed WhatsApp posters stop working when this is on.</small></div>
+          <input type="checkbox" name="qr_rotating" defaultChecked={initial.qrRotating} style={{ width: 20, height: 20, accentColor: 'var(--gf-brand)', cursor: 'pointer', flexShrink: 0 }} />
         </label>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>

@@ -39,7 +39,7 @@ export type DeliveryStatus = {
  * POST rather than trusting an unsigned request. It is
  * documented as required in .env.example for that reason.
  */
-export function verifyMetaSignature(raw: string, header: string | null, appSecret: string | undefined): boolean {
+export function verifyMetaSignature(raw: string | Buffer, header: string | null, appSecret: string | undefined): boolean {
   if (!appSecret) return false;
   if (!header || header.length !== 71 || !/^sha256=[a-f0-9]{64}$/i.test(header)) return false;
   const expected = createHmac('sha256', appSecret).update(raw).digest('hex');
