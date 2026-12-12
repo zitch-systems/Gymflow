@@ -286,7 +286,7 @@
 }
 
 .qr-landing-url small {
-  color: #718078;
+  color: #56645d;
   font: 720 clamp(.58rem, 1.4vw, .69rem)/1.2 var(--gf-font-body), system-ui, sans-serif;
   letter-spacing: .08em;
   text-transform: uppercase;

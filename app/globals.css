@@ -127,6 +127,17 @@
   /* Raised from #8a89a3 (3.2:1, failed WCAG AA) to ~4.6:1 on the light surfaces. */
   --gf-text-muted: #6c6b85;
   --gf-text-subtle: #cdcde0;
+  /* Status colours: the dark-theme values (#00c896, #ffb020, #4080ff, #ff4560)
+     are 2–3:1 on white. These deeper shades keep the same hue and pass AA
+     (≥4.5:1) on surface, elevated and tinted backgrounds. */
+  --gf-success: #047857;
+  --gf-success-rgb: 4, 120, 87; /* @kind color */
+  --gf-warning: #9a4508;
+  --gf-warning-rgb: 154, 69, 8; /* @kind color */
+  --gf-info: #1d4ed8;
+  --gf-info-rgb: 29, 78, 216; /* @kind color */
+  --gf-danger: #c81e3a;
+  --gf-danger-rgb: 200, 30, 58; /* @kind color */
   /* Darkened from #08a86c (only 3.08:1 on white — failed WCAG AA as link/label
      text) to ~5.2:1, so brand-colored text passes AA. Kept vibrant enough for
      fills/icons; brand-light stays bright for glows and gradients. */
@@ -3364,8 +3375,6 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
 [data-theme="light"] .ds-member { --gf-brand-ink: var(--gf-brand-ink-light, var(--gf-brand)); }
 .ds-member :is(.gf-badge-brand, .gf-btn-outline, .gf-chip.active, .gf-quick-action:hover) { color: var(--gf-brand-ink); }
 .ds-member .gf-btn-outline { border-color: var(--gf-brand-ink); }
-/* The shared danger red is tuned for dark surfaces (3.3:1 on white). */
-[data-theme="light"] .ds-member { --gf-danger: #d92641; }
 
 .ds-member .tabbar-gym { display: none; }
 
@@ -3394,3 +3403,15 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
   .ds-member .tabbar-gym strong { font-family: var(--gf-font-display); font-weight: 800; font-size: 0.98rem; line-height: 1.25; min-width: 0; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 }
+
+/* Light theme: brand green on a brand-tinted chip lands at ~4.3:1, just under
+   AA. The deeper brand shade keeps the same look and clears 6:1. */
+[data-theme="light"] .eyebrow,
+[data-theme="light"] .nav .links a.cur,
+[data-theme="light"] .legal-nav a.cur,
+[data-theme="light"] .ds-admin .day.on .dn,
+[data-theme="light"] .ds-admin .subnav a.on,
+[data-theme="light"] .ds-admin .subnav button.on { color: var(--gf-brand-dark); }
+/* The home hero sits on a dark photo in both themes and sets its own eyebrow. */
+[data-theme="light"] .marketing-home .home-hero-copy .eyebrow { color: #6ff0bd; }
+[data-theme="light"] .ds-admin .day.on .dc { color: var(--gf-text-secondary); }

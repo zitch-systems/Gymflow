@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, memberBrandVars, textFor } from '@/lib/accent';
+import { accentVars, contrast, memberBrandVars, textFor } from '@/lib/accent';
 
 // Bright accents gyms actually pick — all fine as fills, all unreadable as text on white.
 const BRIGHT = ['#11d18b', '#ffb800', '#c6ff3d', '#ff7a1a', '#00d4ff', '#ffffff'];
@@ -34,5 +34,20 @@ describe('memberBrandVars', () => {
     const vars = memberBrandVars('rebeccapurple')!;
     expect(vars['--gf-brand']).toBe('rebeccapurple');
     expect(vars['--gf-brand-ink-light']).toBeUndefined();
+  });
+});
+
+describe('accentVars text shades (gym website)', () => {
+  it.each(BRIGHT)('gives %s a readable text shade in both themes', (accent) => {
+    const vars = accentVars(accent, null);
+    expect(vars['--accent']).toBe(accent);
+    expect(contrast(vars['--accent-text-light'], '#f0f0f7')).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(vars['--accent-text-dark'], '#1b1b2b')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('falls back to the default accent when none is set', () => {
+    const vars = accentVars(null, null);
+    expect(vars['--accent']).toBe('#11d18b');
+    expect(vars['--accent-text-dark']).toBe('#11d18b');
   });
 });
