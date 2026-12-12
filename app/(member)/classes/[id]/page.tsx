@@ -113,7 +113,7 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
       )}
 
       <div className="cd-coach">
-        <span className="gf-avatar gf-avatar-md" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand)', borderColor: 'var(--gf-brand-glow)' }}>{coach.charAt(0).toUpperCase()}</span>
+        <span className="gf-avatar gf-avatar-md" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand-ink)', borderColor: 'var(--gf-brand-glow)' }}>{coach.charAt(0).toUpperCase()}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: 'var(--gf-font-display)', fontWeight: 600, fontSize: '0.92rem' }}>{coach}</div>
           <small style={{ color: 'var(--gf-text-muted)', fontSize: '0.76rem' }}>Instructor</small>

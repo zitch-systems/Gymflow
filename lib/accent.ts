@@ -79,3 +79,51 @@ export function accentVars(accentColor: string | null | undefined, accentInk: st
     '--accent-ink': ink,
   };
 }
+
+function mix(hex: string, toward: string, amount: number): string {
+  const [a, b] = [rgb(hex), rgb(toward)];
+  const out = a.map((v, i) => Math.round(v + (b[i] - v) * amount));
+  return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** A version of the accent that is readable as TEXT on `surface` — the accent
+ *  itself when it already has `min` contrast, otherwise the nearest shade
+ *  (darker on a light surface, lighter on a dark one) that reaches it.
+ *
+ *  Gyms pick bright accents (lime, amber, emerald) that work as fills but sit
+ *  around 2:1 as link or icon colour on white. Stepping toward black/white
+ *  keeps the hue recognisable instead of falling back to plain body text. */
+export function textFor(accent: string, surface: string, min = 4.5): string {
+  if (contrast(accent, surface) >= min) return accent;
+  const toward = luminance(surface) > 0.5 ? '#000000' : '#ffffff';
+  for (let step = 1; step <= 20; step++) {
+    const shade = mix(accent, toward, step / 20);
+    if (contrast(shade, surface) >= min) return shade;
+  }
+  return toward;
+}
+
+/** Inline custom properties that re-tint the member app (and the gym-branded
+ *  login) off the gym's accent. `--gf-brand-ink-*` are the text-safe shades for
+ *  each theme; the stylesheet picks one by `data-theme`. They are measured
+ *  against the 12% brand tint over the card surface, the least favourable
+ *  background brand-coloured text sits on. */
+export function memberBrandVars(brandColor: string | null | undefined): Record<string, string> | undefined {
+  if (!brandColor) return undefined;
+  const hex = normalizeHex(brandColor);
+  const vars: Record<string, string> = {
+    '--gf-brand': brandColor,
+    '--gf-brand-dark': brandColor,
+    '--gf-brand-soft': `color-mix(in srgb, ${brandColor} 12%, transparent)`,
+    '--gf-brand-glow': `color-mix(in srgb, ${brandColor} 30%, transparent)`,
+  };
+  if (!hex) return vars;
+  return {
+    ...vars,
+    '--gf-brand-light': lighten(hex, 0.22),
+    // Labels on solid brand fills must stay readable on whatever colour the gym picked.
+    '--gf-on-brand': inkFor(hex),
+    '--gf-brand-ink-light': textFor(hex, mix('#ffffff', hex, 0.12)),
+    '--gf-brand-ink-dark': textFor(hex, mix('#1b1b2b', hex, 0.12)),
+  };
+}
