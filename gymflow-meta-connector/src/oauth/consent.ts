@@ -64,8 +64,11 @@ export function renderConsentPage(opts: {
   scope: string;
   request: string;
   error?: string | undefined;
+  /** Offer an unticked "also allow changes" box: write-enabled instance, read-only request. */
+  offerWrite?: boolean | undefined;
 }): string {
   const writes = opts.scope.split(/\s+/).includes('mcp:write');
+  const offer = !writes && opts.offerWrite === true;
   const error = opts.error
     ? `<p class="err">${esc(opts.error)}</p>`
     : '';
@@ -89,6 +92,13 @@ export function renderConsentPage(opts: {
     <label for="password">Operator passphrase</label>
     <input type="password" id="password" name="password" autocomplete="current-password"
            autofocus required>
+    ${offer
+      ? `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px">
+      <input type="checkbox" name="allow_write" value="1" style="width:auto;margin-top:3px">
+      <span>Also allow changes (mcp:write): send WhatsApp messages from the production number and
+      create, change, publish or delete templates and GymFlow's Flows. Leave unticked for read-only.</span>
+    </label>`
+      : ''}
     <button type="submit">Approve</button>
   </form>
   ${writes

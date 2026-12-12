@@ -306,6 +306,7 @@ export function buildOAuthRouter(config: Config): Router {
         redirectUri,
         scope,
         request: sign(pending, key),
+        offerWrite: !config.readOnly,
       }),
     );
   });
@@ -338,16 +339,25 @@ export function buildOAuthRouter(config: Config): Router {
           scope: pending.sc,
           request: blob,
           error: 'That passphrase was not correct.',
+          offerWrite: !config.readOnly,
         }),
       );
       return;
     }
 
+    // Write is granted only by the operator, on the consent screen, on a
+    // write-enabled instance. Clients such as claude.ai ask for read alone;
+    // the box lets the operator lift that without a client-side change. The
+    // checkbox is unsigned on purpose: ticking it is the operator's decision,
+    // and the passphrase above is what authorizes it.
+    const scope = body.allow_write === '1' && !config.readOnly && !hasWriteScope(pending.sc)
+      ? `${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}`
+      : pending.sc;
     const code = codes.issue({
       clientId: pending.cid,
       redirectUri: pending.ru,
       codeChallenge: pending.cc,
-      scope: pending.sc,
+      scope,
       resource: pending.rs,
     });
 
