@@ -257,7 +257,7 @@ body {
 .gf-logo-lg .gf-logo-text { font-size: 1.625rem; }
 /* The mark sits on an emerald fill in a few places (filled buttons, badges) —
    there it must flip to near-black rather than disappear. */
-.gf-btn-primary .gf-logo-mark, .gf-btn-primary > svg[aria-hidden] { color: var(--gf-brand-ink, #06140d); }
+.gf-btn-primary .gf-logo-mark, .gf-btn-primary > svg[aria-hidden] { color: currentColor; }
 
 /* ── Cards ── */
 .gf-card {
@@ -289,16 +289,16 @@ body {
 .gf-btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 .gf-btn-primary {
   background: linear-gradient(135deg, var(--gf-brand-light), var(--gf-brand) 55%, var(--gf-brand-dark));
-  color: #fff;
+  color: var(--gf-on-brand);
   box-shadow: 0 6px 20px -4px var(--gf-brand-glow), inset 0 1px 0 rgba(255,255,255,0.18);
 }
 .gf-btn-primary:hover { box-shadow: 0 10px 28px -6px var(--gf-brand-glow), inset 0 1px 0 rgba(255,255,255,0.18); transform: translateY(-2px); }
 .gf-btn-primary:active { transform: scale(0.97) translateY(0); }
 /* Light theme: the default gradient's bright stop (brand-light #11d18b) gives
    white text only ~1.8:1 (fails WCAG). Override to dark greens so the white
-   label clears 4.5:1 across the whole gradient; on dark theme the bright button
-   sits on a dark UI and is already fine. */
-[data-theme="light"] .gf-btn-primary { background: linear-gradient(135deg, #0c8659, #0a7d52 50%, #06603f); }
+   label clears 4.5:1 across the whole gradient. Dark theme keeps the bright
+   gradient and uses the dark --gf-on-brand ink for the label instead. */
+[data-theme="light"] .gf-btn-primary { background: linear-gradient(135deg, #0c8659, #0a7d52 50%, #06603f); color: #fff; }
 .gf-btn-accent { background: linear-gradient(135deg, var(--gf-accent), var(--gf-accent-dark)); color: #14121f; }
 .gf-btn-secondary { background: var(--gf-elevated); color: var(--gf-text); border: 1px solid var(--gf-border); }
 .gf-btn-secondary:hover { border-color: var(--gf-border-light); background: var(--gf-border); }
