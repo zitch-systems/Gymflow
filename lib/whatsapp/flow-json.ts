@@ -23,9 +23,12 @@
 // fills. Meta's inline `error_messages` mechanism only attaches to a named form
 // field, and most of what can go wrong here is about the submission as a whole
 // ("that gym code doesn't exist", "that email is already registered"), so one
-// line for the whole screen is both simpler and clearer. The endpoint sends ''
-// when there is nothing to report, which renders as blank — no `visible`
-// condition, because Meta's validator rejected the comparison expression.
+// line for the whole screen is both simpler and clearer. That line, and the
+// verify screen's notice, are hidden unless they have something to say:
+// `visible` is bound to a boolean (`has_error`, `has_notice`) that
+// withScreenFlags() derives from the string, because Meta's validator rejects
+// a comparison expression such as `${data.error} != ''` there. Without it an
+// empty TextBody still takes up a line, leaving a gap above the form.
 
 export const FLOW_NAME = 'GymFlow Member Portal';
 
@@ -61,6 +64,7 @@ export const flowJson = {
       data: {
         gym_name: { type: 'string', __example__: 'your gym' },
         error: { type: 'string', __example__: '' },
+        has_error: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
@@ -76,6 +80,8 @@ export const flowJson = {
           {
             type: 'TextBody',
             text: '${data.error}',
+            'font-weight': 'bold',
+            visible: '${data.has_error}',
           },
           {
             type: 'Form',
@@ -127,6 +133,7 @@ export const flowJson = {
       data: {
         gym_code: { type: 'string', __example__: '' },
         error: { type: 'string', __example__: '' },
+        has_error: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
@@ -142,6 +149,8 @@ export const flowJson = {
           {
             type: 'TextBody',
             text: '${data.error}',
+            'font-weight': 'bold',
+            visible: '${data.has_error}',
           },
           {
             type: 'Form',
@@ -213,7 +222,9 @@ export const flowJson = {
       data: {
         email: { type: 'string', __example__: 'you@example.com' },
         error: { type: 'string', __example__: '' },
+        has_error: { type: 'boolean', __example__: false },
         notice: { type: 'string', __example__: '' },
+        has_notice: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
@@ -222,23 +233,32 @@ export const flowJson = {
             type: 'TextHeading',
             text: 'Check your email',
           },
+          // Identical for a new and an already-registered address (see the
+          // privacy note in lib/whatsapp/auth.ts), so it must be true for both:
+          // a new address gets a code, a registered one an "already have an
+          // account" email with no code.
           {
             type: 'TextBody',
-            // Identical for a new and an already-registered address (see the
-            // privacy note in lib/whatsapp/auth.ts), so it must be true for both:
-            // a new address gets a code, a registered one an "already have an
-            // account" email with no code.
-            text:
-              'We’ve emailed ${data.email}. If it’s new to GymFlow, the email has a 6-digit code ' +
-              'that expires in 15 minutes. If you already have an account, it explains how to sign in instead.',
+            text: 'We’ve emailed ${data.email}.',
+          },
+          {
+            type: 'TextBody',
+            text: 'If it’s new to GymFlow, enter the 6-digit code from that email. The code expires in 15 minutes.',
+          },
+          {
+            type: 'TextCaption',
+            text: 'Already have an account? The email explains how to sign in instead.',
           },
           {
             type: 'TextBody',
             text: '${data.notice}',
+            visible: '${data.has_notice}',
           },
           {
             type: 'TextBody',
             text: '${data.error}',
+            'font-weight': 'bold',
+            visible: '${data.has_error}',
           },
           {
             type: 'Form',
@@ -305,5 +325,18 @@ export const flowJson = {
     },
   ],
 } as const;
+
+/**
+ * Adds the booleans the Flow's `visible` conditions read: `has_error` beside
+ * `error`, `has_notice` beside `notice`. Every payload that opens or answers a
+ * screen goes through this, so a screen never sees one without the other.
+ */
+export function withScreenFlags<T extends Record<string, unknown>>(data: T): T & { has_error?: boolean; has_notice?: boolean } {
+  return {
+    ...data,
+    ...('error' in data ? { has_error: typeof data.error === 'string' && data.error.trim() !== '' } : {}),
+    ...('notice' in data ? { has_notice: typeof data.notice === 'string' && data.notice.trim() !== '' } : {}),
+  };
+}
 
 export type FlowIntent = 'signin' | 'signup' | 'verify_email' | 'resend_code';
