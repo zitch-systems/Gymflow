@@ -18,7 +18,7 @@ const config: Config = {
   metaAppSecret: undefined,
   connectorApiKey: API_KEY,
   port: 8787,
-  graphApiVersion: 'v21.0',
+  graphApiVersion: 'v27.0',
   graphApiBaseUrl: 'https://graph.facebook.com',
   graphTimeoutMs: 10_000,
   rateLimitWindowMs: 60_000,

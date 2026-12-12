@@ -18,7 +18,7 @@ function makeConfig(readOnly: boolean): Config {
     metaAppSecret: undefined,
     connectorApiKey: PASS,
     port: 0,
-    graphApiVersion: 'v21.0',
+    graphApiVersion: 'v27.0',
     graphApiBaseUrl: 'https://graph.facebook.com',
     graphTimeoutMs: 10_000,
     rateLimitWindowMs: 60_000,
