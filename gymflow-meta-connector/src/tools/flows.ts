@@ -65,12 +65,14 @@ export interface InspectFlowResult {
   validationErrors: string[];
   previewUrl: string | undefined;
   previewExpiresAt: string | undefined;
+  /** The data-exchange endpoint Meta calls for this Flow. */
+  endpointUri: string | undefined;
 }
 
 export async function inspectFlow(config: Config, input: InspectFlowInput): Promise<InspectFlowResult> {
   const node = (await graphGet(config, input.flowId, {
-    fields: 'id,name,status,categories,updated_at,validation_errors,preview.invalidate(false)',
-  })) as FlowNode & { preview?: { preview_url?: string; expires_at?: string } };
+    fields: 'id,name,status,categories,updated_at,validation_errors,endpoint_uri,preview.invalidate(false)',
+  })) as FlowNode & { endpoint_uri?: string; preview?: { preview_url?: string; expires_at?: string } };
 
   return {
     flowId: input.flowId,
@@ -84,6 +86,7 @@ export async function inspectFlow(config: Config, input: InspectFlowInput): Prom
       .slice(0, 20),
     previewUrl: node.preview?.preview_url,
     previewExpiresAt: node.preview?.expires_at,
+    endpointUri: node.endpoint_uri,
   };
 }
 

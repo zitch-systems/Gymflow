@@ -168,7 +168,7 @@ export const flowJson = {
                 type: 'TextInput',
                 name: 'email',
                 label: 'Email address',
-                'helper-text': 'We send a 6-digit code here to confirm it',
+                'helper-text': 'We email you here to confirm it',
                 'input-type': 'email',
                 required: true,
               },
@@ -224,7 +224,13 @@ export const flowJson = {
           },
           {
             type: 'TextBody',
-            text: 'We sent a 6-digit code to ${data.email}. It expires in 15 minutes.',
+            // Identical for a new and an already-registered address (see the
+            // privacy note in lib/whatsapp/auth.ts), so it must be true for both:
+            // a new address gets a code, a registered one an "already have an
+            // account" email with no code.
+            text:
+              'We’ve emailed ${data.email}. If it’s new to GymFlow, the email has a 6-digit code ' +
+              'that expires in 15 minutes. If you already have an account, it explains how to sign in instead.',
           },
           {
             type: 'TextBody',

@@ -20,7 +20,7 @@
  * inference away from deprecating the Flow that booking depends on.
  */
 import type { Config } from '../config.js';
-import { graphDelete, graphGet, graphPost } from '../metaClient.js';
+import { graphDelete, graphGet, graphPost, graphPostMultipart } from '../metaClient.js';
 import type {
   CreateFlowInput,
   CreateMessageTemplateInput,
@@ -244,6 +244,7 @@ export async function createFlow(config: Config, input: CreateFlowInput): Promis
 export interface UpdateFlowJsonResult {
   action: 'update_whatsapp_flow_json';
   flowId: string;
+  endpointUri: string | undefined;
   success: boolean;
   validationErrors: string[];
   note: string;
@@ -267,15 +268,25 @@ export async function updateFlowJson(
   }
   await assertGymflowFlow(config, input.flowId);
 
-  const res = (await graphPost(config, `${input.flowId}/assets`, {
-    name: 'flow.json',
-    asset_type: 'FLOW_JSON',
-    file: input.flowJson,
-  })) as { success?: boolean; validation_errors?: Array<{ error?: string; message?: string; error_type?: string }> };
+  if (input.endpointUri) {
+    await graphPost(config, input.flowId, { endpoint_uri: input.endpointUri });
+  }
+
+  // Meta takes the Flow JSON only as a file part; a JSON body is refused with
+  // a generic "unknown error".
+  const res = (await graphPostMultipart(
+    config,
+    `${input.flowId}/assets`,
+    { name: 'flow.json', asset_type: 'FLOW_JSON' },
+    'file',
+    new Blob([input.flowJson], { type: 'application/json' }),
+    'flow.json',
+  )) as { success?: boolean; validation_errors?: Array<{ error?: string; message?: string; error_type?: string }> };
 
   return {
     action: 'update_whatsapp_flow_json',
     flowId: input.flowId,
+    endpointUri: input.endpointUri,
     success: res.success !== false,
     validationErrors: (res.validation_errors ?? [])
       .map((e) => [e.error_type, e.error ?? e.message].filter(Boolean).join(': '))

@@ -237,7 +237,7 @@ async function handleResend(admin: ReturnType<typeof createAdminClient>, session
   return screen(SCREEN.verifyEmail, {
     email,
     error: res.ok ? '' : res.error,
-    notice: res.ok ? 'A new code is on its way.' : '',
+    notice: res.ok ? 'We’ve emailed you again.' : '',
   });
 }
 
