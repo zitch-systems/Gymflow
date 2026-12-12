@@ -3367,6 +3367,8 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
 /* The shared danger red is tuned for dark surfaces (3.3:1 on white). */
 [data-theme="light"] .ds-member { --gf-danger: #d92641; }
 
+.ds-member .tabbar-gym { display: none; }
+
 /* ── Member app on desktop ──
    Below 960px the member app is the phone layout: a 480px column with a bottom
    tab bar. From 960px the tab bar becomes a left sidebar and the content uses
@@ -3387,4 +3389,8 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
   .ds-member .tabbar a:hover { background: var(--gf-elevated); color: var(--gf-text); }
   .ds-member .tabbar a.on, .ds-member .tabbar a.on:hover { background: var(--gf-brand-soft); color: var(--gf-brand-ink); }
   .ds-member .tabbar a svg { width: 20px; height: 20px; flex-shrink: 0; }
+  .ds-member .tabbar-gym { display: flex; align-items: center; gap: 12px; padding: 0 8px 20px; margin-bottom: 12px; border-bottom: 1px solid var(--gf-border); }
+  .ds-member .tabbar-gym .gf-avatar { background: var(--gf-brand-soft); color: var(--gf-brand-ink); border-color: var(--gf-brand-glow); flex-shrink: 0; }
+  .ds-member .tabbar-gym strong { font-family: var(--gf-font-display); font-weight: 800; font-size: 0.98rem; line-height: 1.25; min-width: 0; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 }

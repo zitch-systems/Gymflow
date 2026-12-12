@@ -52,7 +52,7 @@ export default async function MemberLayout({ children }: { children: React.React
   return (
     <div className="ds-member" style={style}>
       <main id="main-content">{children}</main>
-      <MemberTabBar />
+      <MemberTabBar gymName={gym.name} gymLogo={(gym as { logo_url?: string | null }).logo_url ?? null} />
     </div>
   );
 }
