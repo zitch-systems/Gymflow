@@ -2142,8 +2142,6 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .cl .info small { color:var(--gf-text-muted); font-size:0.78rem; }
 .ds-admin .capbar { height:7px; border-radius:99px; background:var(--gf-elevated); overflow:hidden; margin-top:8px; max-width:220px; }
 .ds-admin .capbar div { height:100%; border-radius:99px; background:var(--gf-brand); }
-.ds-admin .bar { height:7px; border-radius:99px; background:var(--gf-elevated); overflow:hidden; width:120px; }
-.ds-admin .bar div { height:100%; border-radius:99px; background:var(--gf-brand); }
 .ds-admin .grid2 { display:grid; grid-template-columns:1.4fr 1fr; gap:16px; align-items:start; }
 .ds-admin .ec { display:flex; align-items:flex-end; gap:9px; height:170px; padding-top:8px; }
 .ds-admin .ec .col { flex:1; display:flex; flex-direction:column; align-items:center; gap:7px; height:100%; justify-content:flex-end; }

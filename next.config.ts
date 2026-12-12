@@ -24,6 +24,9 @@ const config: NextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react'],
     serverActions: { bodySizeLimit: '3mb' },
+    // Upgrade reminders in `next dev`/`next build` flag only versions with a
+    // published security advisory (this is also Next's default policy).
+    agentUpgrade: 'security',
   },
 
   // Serve modern formats and allow optimizing the per-gym images hosted on
