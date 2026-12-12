@@ -56,6 +56,7 @@ export async function POST(req: NextRequest) {
 
   const messages = extractMessages(payload);
   const statuses = extractStatuses(payload);
+  console.info(`[whatsapp/webhook] authenticated POST: messages=${messages.length} statuses=${statuses.length}`);
   if (messages.length === 0 && statuses.length === 0) {
     console.info('[whatsapp/webhook] authenticated POST contained no parsed messages or statuses');
     return NextResponse.json({ received: true });
