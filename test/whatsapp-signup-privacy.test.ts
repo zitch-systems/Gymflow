@@ -254,7 +254,7 @@ describe('WhatsApp sign-up does not reveal registered addresses', () => {
       return { resend, after };
     });
     expect(existing).toEqual(fresh);
-    expect(fresh.resend.reply.data).toMatchObject({ error: '', notice: 'A new code is on its way.' });
+    expect(fresh.resend.reply.data).toMatchObject({ error: '', notice: 'We’ve emailed you again.' });
     expect(fresh.after.reply.data.error).toBe('That code isn’t right. 4 attempts left.');
     expect(state.mail.map((m) => m.template)).toEqual([
       'whatsapp_signup_code', 'whatsapp_signup_code', 'whatsapp_signup_existing', 'whatsapp_signup_existing',
