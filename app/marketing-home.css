@@ -120,7 +120,7 @@
   color: #fff;
   margin: 24px 0 0;
   font-size: clamp(3.15rem, 5.7vw, 5.75rem);
-  line-height: 0.94;
+  line-height: 1.02;
   text-wrap: balance;
   text-shadow: none;
 }
@@ -595,6 +595,9 @@
   border-radius: 24px;
   background: var(--gf-surface-grad);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 .marketing-home .outcome::after {
   content: "";
@@ -646,9 +649,9 @@
   line-height: 1.6;
 }
 .marketing-home .outcome-metric {
-  position: absolute;
-  left: 28px;
-  bottom: 25px;
+  position: relative;
+  margin-top: auto;
+  padding-top: 20px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
@@ -1296,9 +1299,6 @@
   .marketing-home .outcome-featured {
     min-height: 300px;
     padding: 24px;
-  }
-  .marketing-home .outcome-metric {
-    left: 24px;
   }
   .marketing-home .home-how-grid {
     grid-template-columns: 1fr;

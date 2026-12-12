@@ -23,7 +23,7 @@ export default async function AccountDeletionsPage() {
   const identities = new Map((profiles.data ?? []).map((profile) => [profile.id, profile]));
   return <>
     <div className="hdr"><div><span className="pill-plat">Privacy operations</span><h1>Account deletion requests</h1><p>Review daily. Process within the displayed 30-day target, including all gyms and processors.</p></div></div>
-    <div className="panel" style={{ padding: 20 }}>
+    <div className="panel prose-panel">
       <p>Follow docs/DATA_ERASURE.md in the release repository. Deactivation alone is not deletion. Never remove financial safeguards to force a cascading delete. Completion requires the actual erasure outcome and confirmation to the person.</p>
       <p>Showing the oldest 100 open requests and the 20 most recent completed requests.</p>
       {!requests.length && <p>No account deletion requests.</p>}
