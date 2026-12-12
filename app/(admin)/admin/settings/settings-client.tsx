@@ -334,8 +334,8 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
           {sec === 'branding' && (
             <section className="sec on">
               <form className="panel" action={logoAction} style={{ marginBottom: 18 }}>
-                <div className="panel-title">Logo</div>
-                <div className="panel-desc">Appears across the member app.</div>
+                <div className="panel-title" id="set-logo-title">Logo</div>
+                <div className="panel-desc" id="set-logo-desc">Appears across the member app.</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 14, flexWrap: 'wrap' }}>
                   {/* Placeholder is deliberately neutral, not GymFlow's mark: this
                       slot is the GYM's logo, and showing Flowbell here reads as
@@ -347,7 +347,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                         <Dumbbell strokeWidth={1.75} />
                       </span>
                     )}
-                  <input type="file" name="logo" accept="image/*" className="gf-input" style={{ padding: 8 }} />
+                  <input type="file" name="logo" accept="image/*" className="gf-input" style={{ padding: 8 }} aria-labelledby="set-logo-title" aria-describedby="set-logo-desc" />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <button className="gf-btn gf-btn-primary" type="submit" disabled={logoPending}>{logoPending ? 'Uploading…' : 'Upload logo'}</button>

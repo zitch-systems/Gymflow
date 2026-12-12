@@ -1046,7 +1046,10 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
 /* Tables inside console panels scroll sideways on phones instead of
    stretching the page. min-width keeps columns readable; the wrapper owns
    the scrollbar so panel chrome (header, padding) stays put. */
-.tbl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tbl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; position: relative; }
+/* position:relative makes the scroller the containing block for absolutely
+   positioned descendants (the .sr-only "Actions" header). Without it they
+   escape overflow clipping and widen the whole page on phones. */
 /* Grid/flex children default to min-width:auto, which lets a wide table
    stretch its column (and the page) instead of scrolling inside
    .tbl-scroll — pin every console layout cell so the scroller wins. */

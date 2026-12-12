@@ -714,13 +714,13 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
 
       {/* ── STICKY JOIN BAR (≤760px) ── */}
       {fromPrice != null && (
-        <div className="joinbar">
+        <aside className="joinbar" aria-label={`Join ${gym.name}`}>
           <span className="pr">
             <strong>From {fmtNaira(Math.round(fromPrice))}/mo</strong>
             <small>{gym.joining_fee != null && Number(gym.joining_fee) === 0 ? 'No joining fee · ' : ''}cancel anytime</small>
           </span>
           <a href={joinCta} className="b b-acc b-sm">Join now</a>
-        </div>
+        </aside>
       )}
     </div>
   );
