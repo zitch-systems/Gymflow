@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  admin: null as unknown, responder: vi.fn(), gym: vi.fn(), platform: vi.fn(), reminder: vi.fn(),
+  admin: null as unknown, responder: vi.fn(), gym: vi.fn(), platform: vi.fn(), reminder: vi.fn(), expired: vi.fn(),
   started: vi.fn(), succeeded: vi.fn(), failed: vi.fn(), contacts: vi.fn(), owners: vi.fn(), classesToday: vi.fn(),
 }));
 
@@ -27,6 +27,7 @@ vi.mock('@/lib/email/send', () => ({
 }));
 vi.mock('@/lib/notify', () => ({
   deliverRenewalReminder: h.reminder,
+  deliverMembershipExpired: h.expired,
   inSlices: async (items: unknown[], _size: number, fn: (item: unknown) => Promise<void>) => { for (const item of items) await fn(item); },
 }));
 vi.mock('@/lib/email/recipients', () => ({
@@ -186,5 +187,49 @@ describe('notifications cron correctness controls', () => {
     expect(sends.find((s) => s.gym.id === 'gym-a').html).not.toContain('Spin B');
     expect(sends.find((s) => s.gym.id === 'gym-b').html).toContain('Spin B');
     expect(sends.find((s) => s.gym.id === 'gym-b').html).not.toContain('Yoga A');
+  });
+  it('sends one expired notice per lapsed subscription, and none to a member who renewed', async () => {
+    const inserted: unknown[] = [];
+    h.expired.mockResolvedValue({ email: true, whatsapp: false });
+    h.responder.mockImplementation((table: string, state: { columns?: string; ops: string[] }) => {
+      if (table === 'member_subscriptions' && state.columns?.includes('membership_plans')) return { data: [
+        { id: 'sub-lapsed', member_id: 'member-1', gym_id: 'gym-a', end_date: '2026-10-05', membership_plans: { name: 'Monthly' } },
+        { id: 'sub-old', member_id: 'member-2', gym_id: 'gym-a', end_date: '2026-10-05', membership_plans: null },
+      ], error: null };
+      // member-2 already holds a later subscription at the same gym.
+      if (table === 'member_subscriptions' && state.columns === 'member_id, gym_id') return { data: [
+        { member_id: 'member-2', gym_id: 'gym-a' },
+      ], error: null };
+      if (table === 'profiles') return { data: [
+        { id: 'member-1', email: 'one@test.invalid', phone: null, full_name: 'One', notification_email: true },
+      ], error: null };
+      if (table === 'gyms' && state.columns === 'id,name') return { data: [{ id: 'gym-a', name: 'Gym A' }], error: null };
+      if (table === 'notifications' && state.ops.includes('insert')) inserted.push(table);
+      return { data: [], error: null };
+    });
+    const { GET } = await import('../app/api/cron/route');
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ expiredNoticesSent: 1, bestEffortWarnings: 0 });
+    expect(h.expired).toHaveBeenCalledOnce();
+    expect(h.expired.mock.calls[0][1]).toMatchObject({ memberId: 'member-1' });
+    expect(h.expired.mock.calls[0][2]).toEqual({ endDate: '2026-10-05', planName: 'Monthly' });
+    expect(inserted).toHaveLength(1);
+  });
+
+  it('does not repeat an expired notice the ledger already holds', async () => {
+    h.responder.mockImplementation((table: string, state: { columns?: string }) => {
+      if (table === 'member_subscriptions' && state.columns?.includes('membership_plans')) return { data: [
+        { id: 'sub-lapsed', member_id: 'member-1', gym_id: 'gym-a', end_date: '2026-10-05', membership_plans: null },
+      ], error: null };
+      if (table === 'notifications' && state.columns?.includes('subscription_id')) return { data: [
+        { user_id: 'member-1', subscription_id: 'sub-lapsed' },
+      ], error: null };
+      return { data: [], error: null };
+    });
+    const { GET } = await import('../app/api/cron/route');
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(h.expired).not.toHaveBeenCalled();
   });
 });

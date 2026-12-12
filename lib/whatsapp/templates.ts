@@ -21,13 +21,17 @@ export const TEMPLATES = {
   renewalReminder: {
     name: 'gymflow_renewal_reminder',
     language: 'en',
-    category: 'UTILITY',
+    // MARKETING, not UTILITY: this is what Meta approved it as. A reminder or a
+    // win-back nudge is promotional in Meta's eyes however it is worded, so it
+    // bills at the marketing rate and counts toward marketing limits. Declaring
+    // UTILITY here only made the code disagree with the live template.
+    category: 'MARKETING',
     components: [
       {
         type: 'BODY',
         // 1 first name · 2 gym name · 3 days left · 4 end date
         text: 'Hi {{1}}, your {{2}} membership expires in {{3}} day(s), on {{4}}. Renew now to keep training without a break.',
-        example: { body_text: [['Ada', 'Iron Republic', '3', '2026-09-01']] },
+        example: { body_text: [['Ada', 'Iron Republic', '3', '1 Sept 2026']] },
       },
       { type: 'FOOTER', text: 'Reply MENU for options or STOP to unsubscribe' },
       {
@@ -46,7 +50,7 @@ export const TEMPLATES = {
         type: 'BODY',
         // 1 gym name · 2 amount · 3 new end date
         text: 'Payment received. Your {{1}} membership has been credited with {{2}} and now runs to {{3}}. Thank you.',
-        example: { body_text: [['Iron Republic', '₦25,000', '2026-10-01']] },
+        example: { body_text: [['Iron Republic', '₦25,000', '1 Oct 2026']] },
       },
       { type: 'FOOTER', text: 'Reply MENU for options' },
     ],
@@ -98,13 +102,17 @@ export const TEMPLATES = {
   membershipExpired: {
     name: 'gymflow_membership_expired',
     language: 'en',
-    category: 'UTILITY',
+    // MARKETING, not UTILITY: this is what Meta approved it as. A reminder or a
+    // win-back nudge is promotional in Meta's eyes however it is worded, so it
+    // bills at the marketing rate and counts toward marketing limits. Declaring
+    // UTILITY here only made the code disagree with the live template.
+    category: 'MARKETING',
     components: [
       {
         type: 'BODY',
         // 1 first name · 2 gym name · 3 end date
         text: 'Hi {{1}}, your {{2}} membership ended on {{3}}. Renew any time to pick up where you left off.',
-        example: { body_text: [['Ada', 'Iron Republic', '2026-08-01']] },
+        example: { body_text: [['Ada', 'Iron Republic', '1 Aug 2026']] },
       },
       { type: 'FOOTER', text: 'Reply MENU for options or STOP to unsubscribe' },
       { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Renew now' }] },
