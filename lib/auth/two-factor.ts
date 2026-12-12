@@ -128,7 +128,7 @@ export async function issueChallenge(target: { userId: string; email: string }):
   const expiresAt = new Date(Date.now() + CODE_TTL_SECONDS * 1000).toISOString();
 
   const { data: row, error } = await admin
-    .from('auth_challenges' as never)
+    .from('auth_challenges')
     .insert({ user_id: target.userId, email: target.email, code_hash: 'pending', expires_at: expiresAt, ip } as never)
     .select('id')
     .maybeSingle();
@@ -138,11 +138,11 @@ export async function issueChallenge(target: { userId: string; email: string }):
   // The hash is salted with the id, which only exists after the insert — hence
   // the two-step write rather than a single insert.
   const { error: hashErr } = await admin
-    .from('auth_challenges' as never)
+    .from('auth_challenges')
     .update({ code_hash: hashCode(challengeId, code) } as never)
     .eq('id', challengeId);
   if (hashErr) {
-    await admin.from('auth_challenges' as never).delete().eq('id', challengeId);
+    await admin.from('auth_challenges').delete().eq('id', challengeId);
     return { ok: false, error: 'Could not start two-factor verification. Please try again.' };
   }
 
@@ -154,7 +154,7 @@ export async function issueChallenge(target: { userId: string; email: string }):
   if (!sent.ok) {
     // Nothing was delivered — retire the challenge so a later guess can't land
     // on a code nobody ever received.
-    await admin.from('auth_challenges' as never).delete().eq('id', challengeId);
+    await admin.from('auth_challenges').delete().eq('id', challengeId);
     return {
       ok: false,
       error: sent.skipped
@@ -179,7 +179,7 @@ export async function readPendingChallenge(): Promise<PendingChallenge | null> {
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch { return null; }
   const { data } = await admin
-    .from('auth_challenges' as never)
+    .from('auth_challenges')
     .select('id, user_id, email, consumed_at')
     .eq('id', id)
     .maybeSingle();
@@ -245,7 +245,7 @@ export async function trustedDeviceForUser(userId: string): Promise<string | nul
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch { return null; }
   const { data } = await admin
-    .from('trusted_devices' as never)
+    .from('trusted_devices')
     .select('id, expires_at')
     .eq('user_id', userId)
     .eq('token_hash', hashDeviceToken(token))
@@ -254,7 +254,7 @@ export async function trustedDeviceForUser(userId: string): Promise<string | nul
   const row = data as { id: string } | null;
   if (!row) return null;
 
-  await admin.from('trusted_devices' as never).update({ last_used_at: new Date().toISOString() } as never).eq('id', row.id);
+  await admin.from('trusted_devices').update({ last_used_at: new Date().toISOString() } as never).eq('id', row.id);
   return row.id;
 }
 
@@ -273,7 +273,7 @@ export async function rememberDevice(userId: string): Promise<void> {
   try { label = deviceLabel((await headers()).get('user-agent')); } catch { /* header-less context */ }
 
   const { error } = await admin
-    .from('trusted_devices' as never)
+    .from('trusted_devices')
     .insert({ user_id: userId, token_hash: hashDeviceToken(token), label, expires_at: expiresAt } as never);
   if (error) return; // trusting the device is a convenience, never a gate
 

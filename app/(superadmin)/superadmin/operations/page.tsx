@@ -28,16 +28,16 @@ export default async function OperationsPage() {
   await requirePlatformAdmin();
   const admin = createAdminClient();
   const [jobsRes, incidentsRes, webhookRes, backupRes] = await Promise.all([
-    admin.from('operational_job_state' as never)
+    admin.from('operational_job_state')
       .select('job_name, last_heartbeat_at, last_succeeded_at, last_error, consecutive_failures, watermark')
       .order('job_name'),
-    admin.from('operational_incidents' as never)
+    admin.from('operational_incidents')
       .select('id, kind, reference, error, attempts, last_seen_at')
       .is('resolved_at', null).order('last_seen_at', { ascending: false }).limit(50),
-    admin.from('payment_webhook_jobs' as never)
+    admin.from('payment_webhook_jobs')
       .select('body_hash, event_name, reference, status, attempts, last_error, next_attempt_at')
       .in('status', ['retry', 'dead', 'processing']).order('next_attempt_at').limit(50),
-    admin.from('gym_backup_jobs' as never)
+    admin.from('gym_backup_jobs')
       .select('gym_id, due_at, status, attempts, last_error, next_attempt_at')
       .order('due_at').limit(50),
   ]);

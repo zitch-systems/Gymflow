@@ -51,7 +51,7 @@ export async function requireAuth() {
  * members must not receive staff challenges merely for visiting a wrong URL. */
 export const requirePrivilegedSession = cache(async (user: NonNullable<Awaited<ReturnType<typeof getUser>>>) => {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('privileged_session_verified' as never);
+  const { data, error } = await supabase.rpc('privileged_session_verified');
   if (!error && data === true) return;
 
   const pending = await readPendingChallenge();

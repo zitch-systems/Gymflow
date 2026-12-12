@@ -31,13 +31,13 @@ export async function GET(req: Request) {
     // Completed rows contain encrypted provider bodies. Keep a finite support
     // window, then erase in bounded batches; dead rows remain until repaired.
     const staleBefore = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const { data: stale, error: staleError } = await admin.from('payment_webhook_jobs' as never)
+    const { data: stale, error: staleError } = await admin.from('payment_webhook_jobs')
       .select('body_hash').eq('status', 'completed').lt('completed_at', staleBefore)
       .order('completed_at', { ascending: true }).limit(1000);
     if (staleError) throw new Error('could not inspect completed payment recovery retention');
     const staleHashes = (stale ?? []).map((row) => (row as { body_hash: string }).body_hash);
     if (staleHashes.length) {
-      const { error: deleteError } = await admin.from('payment_webhook_jobs' as never).delete().in('body_hash', staleHashes);
+      const { error: deleteError } = await admin.from('payment_webhook_jobs').delete().in('body_hash', staleHashes);
       if (deleteError) throw new Error('could not apply payment recovery retention');
     }
 

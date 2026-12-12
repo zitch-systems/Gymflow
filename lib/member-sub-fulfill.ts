@@ -157,11 +157,11 @@ async function mandateCheckout(
   amountKobo: number | null,
 ): Promise<AgreedCheckout | null> {
   if (!planCode || amountKobo === null || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) return null;
-  const { data: intent } = await admin.from('member_auto_renewal_intents' as never)
+  const { data: intent } = await admin.from('member_auto_renewal_intents')
     .select('reference').eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
   const reference = (intent as unknown as { reference?: unknown } | null)?.reference;
   if (typeof reference !== 'string') return null;
-  const { data: checkout } = await admin.from('member_payment_checkouts' as never)
+  const { data: checkout } = await admin.from('member_payment_checkouts')
     .select('*').eq('reference', reference).eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
   const row = checkout as unknown as (AgreedCheckout & { provider_plan_code: string | null }) | null;
   if (!row || row.provider_plan_code !== planCode || Number(row.amount_kobo) !== amountKobo) return null;
@@ -280,7 +280,7 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   const custCode = str(customer.customer_code);
 
   const { data: reserved, error: reservationError } = await admin
-    .from('member_payment_checkouts' as never).select('*').eq('reference', reference).maybeSingle();
+    .from('member_payment_checkouts').select('*').eq('reference', reference).maybeSingle();
   if (reservationError) return { ok: false, handled: true, error: reservationError.message };
   const checkout = reserved as unknown as {
     gym_id: string; member_id: string; plan_id: string; trainer_addon: boolean;

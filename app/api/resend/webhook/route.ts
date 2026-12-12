@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
 
   // `as never`: email_events / email_suppressions postdate the generated
   // database.types.ts (same pattern as webhook_events in the Paystack route).
-  const { error: ledgerError } = await admin.from('email_events' as never).upsert({
+  const { error: ledgerError } = await admin.from('email_events').upsert({
     event_id: eventId,
     email_id: str(data.email_id),
     type,
@@ -177,7 +177,7 @@ export async function POST(req: NextRequest) {
     // ignoreDuplicates: the FIRST record wins, so created_at stays "when we
     // stopped mailing this address" — the number that matters when explaining a
     // reputation dip — instead of being reset by every later event.
-    const { error } = await admin.from('email_suppressions' as never).upsert({
+    const { error } = await admin.from('email_suppressions').upsert({
       address: recipient,
       reason: type === 'email.complained' ? 'complained' : 'bounced',
       detail: type === 'email.complained' ? null : bounceDetail(data),

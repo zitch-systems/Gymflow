@@ -278,7 +278,7 @@ async function fulfillCharge(admin: Admin, data: Json): Promise<PlatformResult> 
       admin, gymId, settlement.old_subscription_code, settlement.new_subscription_code,
     );
     if (retired) {
-      await admin.from('platform_payment_coverage' as never)
+      await admin.from('platform_payment_coverage')
         .update({ superseded_retired_at: new Date().toISOString() } as never)
         .eq('payment_id', settlement.payment_id);
     }

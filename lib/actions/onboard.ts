@@ -107,7 +107,7 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
       if (authErr || !created?.user) return { ok: true, error: null, message: `Gym created, but owner invite failed: ${authErr?.message ?? 'unknown error'}` };
       uid = created.user.id;
       // full_name is GENERATED in the live DB — write the split parts instead.
-      await admin.from('profiles').upsert({ id: uid, email: ownerEmail, ...splitName(ownerName), role: 'owner', gym_id: gym.id });
+      await admin.from('profiles').upsert({ id: uid, user_id: uid, email: ownerEmail, ...splitName(ownerName), role: 'owner', gym_id: gym.id });
     }
     if (uid) {
       // The unique key is (gym_id, user_id, role); an upsert on (user_id,

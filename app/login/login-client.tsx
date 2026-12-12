@@ -41,7 +41,7 @@ const NOTICES: Record<NonNullable<LoginNotice>, { tone: 'info' | 'success' | 'er
 // platform login (Sign in / Create gym tabs). On a gym subdomain
 // (gym prop set) it's that gym's member sign-in — no "Create gym",
 // with the gym logo, colour, and a "Join <gym>" link for new members.
-export function LoginClient({ initialMode = 'in', notice = null, gym = null }: { initialMode?: 'in' | 'up'; notice?: LoginNotice; gym?: LoginGym | null }) {
+export function LoginClient({ initialMode = 'in', notice = null, gym = null, next = null }: { initialMode?: 'in' | 'up'; notice?: LoginNotice; gym?: LoginGym | null; next?: string | null }) {
   const memberMode = !!gym;
   const [mode, setMode] = useState<'in' | 'up'>(initialMode);
   const up = memberMode ? false : mode === 'up';
@@ -203,6 +203,7 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null }: {
           )}
 
           <form action={up ? upAction : inAction} aria-busy={pending} {...(!memberMode ? { id: 'auth-panel', role: 'tabpanel' as const, 'aria-labelledby': up ? 'auth-tab-up' : 'auth-tab-in' } : {})}>
+            {!up && next && <input type="hidden" name="next" value={next} />}
             {up && (
               <div className="field gf-form-group">
                 <label className="gf-form-label" htmlFor="auth-gym-name">Gym name</label>

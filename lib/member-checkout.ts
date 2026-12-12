@@ -16,7 +16,7 @@ export async function reserveMemberCheckout(input: {
   try {
     const reference = `GYM-${randomUUID()}`;
     const admin = client ?? createAdminClient();
-    const { error } = await admin.from('member_payment_checkouts' as never).insert({
+    const { error } = await admin.from('member_payment_checkouts').insert({
       reference, gym_id: input.gymId, member_id: input.memberId, plan_id: input.planId,
       amount_kobo: input.amountKobo, currency: 'NGN', duration_days: input.durationDays,
       duration_months: input.durationMonths, trainer_addon: input.trainerAddon,
