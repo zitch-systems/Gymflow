@@ -21,6 +21,9 @@ import { CommissionEditor } from '@/components/superadmin/commission-editor';
 import { GymControls } from '@/components/superadmin/gym-controls';
 import { sa } from '@/lib/superadmin-path';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
+import { auditActionLabel, auditTableLabel } from '@/lib/audit-labels';
+import { parseGymReportingSummary, type GymReportingSummary, type ReportingRpcClient } from '@/lib/reporting';
 
 export const metadata = { title: 'Gym' };
 export const dynamic = 'force-dynamic';
@@ -130,7 +133,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
   const [
     { data: memberLinks }, { data: staffLinks }, { data: plans }, { count: classCount },
-    { count: checkIns30 }, { data: payments }, { data: platPay }, { data: subs },
+    { count: checkIns30 }, { data: payments }, { data: platPay }, summaryRes,
     { data: payoutAccounts }, { data: payouts }, { count: zoneCount }, { count: hoursCount },
     { data: audit }, { data: tickets },
   ] = await Promise.all([
@@ -141,7 +144,9 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
     supabase.from('check_ins').select('id', { count: 'exact', head: true }).eq('gym_id', id).gte('checked_in_at', monthAgo),
     supabase.from('payments').select('id, amount, refunded_amount, status, payment_status, payment_date, created_at, paystack_reference, plan_id, payment_method, platform_settlement, platform_commission_amount').eq('gym_id', id).order('payment_date', { ascending: false }).limit(200),
     supabase.from('platform_payments').select('id, amount, refunded_amount, plan, payment_status, paystack_reference, billing_period_start, billing_period_end, created_at').eq('gym_id', id).order('created_at', { ascending: false }).limit(12),
-    supabase.from('member_subscriptions').select('plan_id, status, end_date').eq('gym_id', id).eq('status', 'active'),
+    // member_subscriptions is not readable by a platform admin under RLS, so the
+    // active plan mix comes from the staff/platform-gated reporting RPC.
+    (supabase as unknown as ReportingRpcClient).rpc('gym_reporting_summary', { p_gym_id: id }),
     supabase.from('gym_payout_accounts').select('id, bank_name, account_number, account_name, verified, is_active, paystack_subaccount_code').eq('gym_id', id),
     supabase.from('instructor_payouts').select('id, amount, status, requested_at, instructor_id').eq('gym_id', id).order('requested_at', { ascending: false }).limit(10),
     supabase.from('gym_zones').select('id', { count: 'exact', head: true }).eq('gym_id', id),
@@ -161,9 +166,13 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   // Member-side MRR: monthly equivalent of the gym's currently-active
   // memberships. This is the gym's revenue, NOT GymFlow's — the platform earns
   // the subscription plus its commission on these.
-  const memberMrr = (subs ?? []).reduce((s, r) => {
-    const p = r.plan_id ? planById.get(r.plan_id) : null;
-    return s + (p ? perMonth(p.price, p.duration_months, p.duration_days) : 0);
+  let planMix: GymReportingSummary['planMix'] | null = null;
+  if (!summaryRes.error) {
+    try { planMix = parseGymReportingSummary(summaryRes.data).planMix; } catch { planMix = null; }
+  }
+  const memberMrr = planMix === null ? null : planMix.reduce((s, r) => {
+    const p = r.planId ? planById.get(r.planId) : null;
+    return s + (p ? perMonth(p.price, p.duration_months, p.duration_days) * r.total : 0);
   }, 0);
 
   const pays = ((payments ?? []) as unknown as PayRow[]);
@@ -238,7 +247,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
   const KPIS = [
     { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: String(activeMembers), lbl: `Active members · ${newMembers30} joined in 30d` },
-    { icon: Coins, fg: '#4080ff', bg: '#4080ff1f', val: fmtNaira(memberMrr), lbl: 'Member MRR (the gym’s own)' },
+    { icon: Coins, fg: '#4080ff', bg: '#4080ff1f', val: memberMrr === null ? '—' : fmtNaira(memberMrr), lbl: 'Member MRR (the gym’s own)' },
     { icon: Activity, fg: '#c6f24e', bg: '#c6f24e24', val: String(checkIns30 ?? 0), lbl: 'Check-ins · last 30 days' },
     { icon: Wallet, fg: '#ffb020', bg: '#ffb0201f', val: fmtNaira(platformMrr), lbl: planName ? `Platform MRR · ${planName}` : 'Platform MRR · no plan' },
   ];
@@ -328,7 +337,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
       <div className="md-grid">
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><div><h3>GymFlow subscription</h3><div className="sub">What this gym pays the platform</div></div></div>
+            <div className="panel-h"><div><h2>GymFlow subscription</h2><div className="sub">What this gym pays the platform</div></div></div>
             <div className="md-sub-top">
               <div><strong>{planName ?? 'No plan'}</strong><small>{planName ? `${fmtNaira(planAmountKobo(tier!, cycle) / 100)} ${CYCLE_SUFFIX[cycle]}` : 'Not subscribed'}</small></div>
               <span className={`gf-badge ${billing[0]}`}>{billing[1]}</span>
@@ -340,7 +349,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
               <div><span>Paystack subscription</span><b>{gym.paystack_subscription_code ? 'Linked' : 'Not linked'}</b></div>
             </div>
             {platPay?.length ? (
-              <div className="tbl-scroll" style={{ marginTop: 14 }}>
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Platform payments" style={{ marginTop: 14 }}>
                 <table className="tbl">
                   <thead><tr><th>Period</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
@@ -363,7 +372,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Commission &amp; payouts</h3><div className="sub">The platform’s cut of member payments</div></div>
+              <div><h2>Commission &amp; payouts</h2><div className="sub">The platform’s cut of member payments</div></div>
             </div>
             <div className="md-sub-rows" style={{ marginBottom: 14 }}>
               {/* Not wrapped in <b> like its neighbours: .md-sub-rows b sets the
@@ -414,7 +423,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
           </div>
 
           <div className="panel">
-            <div className="panel-h"><div><h3>Gym profile</h3><div className="sub">Settings the gym controls itself</div></div></div>
+            <div className="panel-h"><div><h2>Gym profile</h2><div className="sub">Settings the gym controls itself</div></div></div>
             <div className="infolist">
               {profileRows.map((r) => { const Icon = r.icon; return (
                 <div className="info-row" key={r.label}>
@@ -428,7 +437,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Public page readiness</h3><div className="sub">{readyCount} of {readiness.length} complete</div></div>
+              <div><h2>Public page readiness</h2><div className="sub">{readyCount} of {readiness.length} complete</div></div>
               <a className="gf-btn gf-btn-secondary gf-btn-sm" href={`/g/${gym.slug}`} target="_blank" rel="noreferrer"><ExternalLink strokeWidth={1.9} size={14} /> View</a>
             </div>
             <div className="infolist">
@@ -450,10 +459,10 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
         <div className="md-col">
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Team</h3><div className="sub">{staff.length} active staff member{staff.length === 1 ? '' : 's'}</div></div>
+              <div><h2>Team</h2><div className="sub">{staff.length} active staff member{staff.length === 1 ? '' : 's'}</div></div>
             </div>
             {staff.length ? (
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Team table">
                 <table className="tbl">
                   <thead><tr><th>Name</th><th>Role</th><th style={{ textAlign: 'right' }}>Since</th></tr></thead>
                   <tbody>
@@ -468,13 +477,13 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 </table>
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No staff linked</h3><p>Nobody can sign in to this gym’s console yet.</p></div>
+              <div className="empty sm"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No staff linked</h2><p>Nobody can sign in to this gym’s console yet.</p></div>
             )}
           </div>
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Catalogue</h3><div className="sub">What members can buy and book</div></div>
+              <div><h2>Catalogue</h2><div className="sub">What members can buy and book</div></div>
             </div>
             <div className="md-sub-rows" style={{ marginBottom: planList.length ? 14 : 0 }}>
               <div><span>Membership plans</span><b>{planList.length}</b></div>
@@ -483,7 +492,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
               <div><span>Day pass</span><b className="naira">{extra.day_pass_price != null ? fmtNaira(Number(extra.day_pass_price)) : '—'}</b></div>
             </div>
             {planList.length ? (
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Catalogue table">
                 <table className="tbl">
                   <thead><tr><th>Plan</th><th>Length</th><th style={{ textAlign: 'right' }}>Price</th></tr></thead>
                   <tbody>
@@ -498,16 +507,16 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 </table>
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h3>No plans yet</h3><p>Members can’t subscribe until this gym prices a plan.</p></div>
+              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No plans yet</h2><p>Members can’t subscribe until this gym prices a plan.</p></div>
             )}
           </div>
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Member payments</h3><div className="sub">{fmtNaira(memberGmv)} net collected · {paidPays.length} payment{paidPays.length === 1 ? '' : 's'}</div></div>
+              <div><h2>Member payments</h2><div className="sub">{fmtNaira(memberGmv)} net collected · {paidPays.length} payment{paidPays.length === 1 ? '' : 's'}</div></div>
             </div>
             {pays.length ? (
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Member payments table">
                 <table className="tbl">
                   <thead><tr><th>Date</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
@@ -516,7 +525,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                       const amounts = paymentAmounts(p);
                       return (
                         <tr key={p.id}>
-                          <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small>{p.paystack_reference ?? p.payment_method ?? '—'}</small></div></td>
+                          <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small>{p.paystack_reference ?? (p.payment_method ? paymentMethodLabel(p.payment_method) : '—')}</small></div></td>
                           <td>{p.plan_id ? planById.get(p.plan_id)?.name ?? '—' : '—'}</td>
                           <td><span className={`gf-badge ${amounts.refundState !== 'none' ? 'gf-badge-warning' : paid ? 'gf-badge-success' : 'gf-badge-danger'}`}>{paymentStatusLabel(p)}</span></td>
                           <td className="naira" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
@@ -528,19 +537,19 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 {pays.length > 10 && <div className="md-sub-hist">Showing 10 of {pays.length}</div>}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h3>No member payments</h3><p>Nothing has been collected through this gym yet.</p></div>
+              <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No member payments</h2><p>Nothing has been collected through this gym yet.</p></div>
             )}
           </div>
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Instructor payouts</h3><div className="sub">{pendingPayouts.length ? `${pendingPayouts.length} awaiting approval` : 'Nothing pending'}</div></div>
+              <div><h2>Instructor payouts</h2><div className="sub">{pendingPayouts.length ? `${pendingPayouts.length} awaiting approval` : 'Nothing pending'}</div></div>
               {pendingPayouts.length > 0 && (
                 <Link href={sa('/payout-approvals')} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Review</Link>
               )}
             </div>
             {payouts?.length ? (
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Instructor payouts table">
                 <table className="tbl">
                   <thead><tr><th>Instructor</th><th>Requested</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
@@ -559,13 +568,13 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 </table>
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Wallet strokeWidth={1.6} /></div><h3>No payout requests</h3><p>Instructors at this gym haven’t requested a payout.</p></div>
+              <div className="empty sm"><div className="eic"><Wallet strokeWidth={1.6} /></div><h2>No payout requests</h2><p>Instructors at this gym haven’t requested a payout.</p></div>
             )}
           </div>
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Support</h3><div className="sub">{openTickets ? `${openTickets} open` : 'No open tickets'}</div></div>
+              <div><h2>Support</h2><div className="sub">{openTickets ? `${openTickets} open` : 'No open tickets'}</div></div>
               <Link href={sa('/support')} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Inbox</Link>
             </div>
             {tickets?.length ? (
@@ -582,13 +591,13 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 })}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h3>No tickets</h3><p>This gym hasn’t raised a support request.</p></div>
+              <div className="empty sm"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h2>No tickets</h2><p>This gym hasn’t raised a support request.</p></div>
             )}
           </div>
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Audit trail</h3><div className="sub">Most recent activity on this gym</div></div>
+              <div><h2>Audit trail</h2><div className="sub">Most recent activity on this gym</div></div>
               <Link href={sa('/audit')} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Full log</Link>
             </div>
             {audit?.length ? (
@@ -597,15 +606,15 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                   <div className="info-row" key={a.id} style={{ gridTemplateColumns: '22px 1fr auto' }}>
                     <span className="info-ic"><ScrollText strokeWidth={1.8} size={16} /></span>
                     <span>
-                      <strong style={{ fontWeight: 600 }}>{a.action.replace(/_/g, ' ')}</strong>
-                      <small style={{ display: 'block', color: 'var(--gf-text-muted)', fontSize: '0.72rem' }}>{a.table_name} · {nameOf(a.actor_id)}</small>
+                      <strong style={{ fontWeight: 600 }}>{auditActionLabel(a.action)}</strong>
+                      <small style={{ display: 'block', color: 'var(--gf-text-muted)', fontSize: '0.72rem' }}>{auditTableLabel(a.table_name)} · {a.actor_id ? nameOf(a.actor_id) : 'System'}</small>
                     </span>
                     <span style={{ color: 'var(--gf-text-muted)', fontSize: '0.74rem', whiteSpace: 'nowrap' }}>{fmtDateTime(a.created_at)}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Building2 strokeWidth={1.6} /></div><h3>Nothing logged</h3><p>Audited actions on this gym appear here.</p></div>
+              <div className="empty sm"><div className="eic"><Building2 strokeWidth={1.6} /></div><h2>Nothing logged</h2><p>Audited actions on this gym appear here.</p></div>
             )}
           </div>
         </div>

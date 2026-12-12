@@ -17,7 +17,7 @@ export function AutoRenewAction({ subId, on }: { subId: string | null; on: boole
 
   return (
     <div className="panel actions-panel">
-      <div className="panel-h"><h3>Auto-renew</h3></div>
+      <div className="panel-h"><h2>Auto-renew</h2></div>
       <p style={{ margin: '0 0 12px', color: 'var(--gf-muted)' }}>
         This member is on Paystack auto-renew. Turning it off stops future charges; access continues until the current period ends.
       </p>

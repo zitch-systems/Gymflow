@@ -68,7 +68,7 @@ export default async function PayoutApprovalsPage({ searchParams }: { searchPara
       {(past.length > 0 || page > 1) && (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-title">Reviewed</div>
-          <div className="tbl-scroll">
+          <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payout approvals table">
             <table style={{ width: '100%', fontSize: '0.86rem', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ textAlign: 'left', color: 'var(--gf-text-muted)', fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.06em' }}>

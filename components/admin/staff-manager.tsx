@@ -89,7 +89,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
 
   return (
     <div className="panel">
-      <div className="panel-h"><div><h3>Team</h3><div className="sub">Roles &amp; access · change a role, suspend or reset a password</div></div></div>
+      <div className="panel-h"><div><h2>Team</h2><div className="sub">Roles &amp; access · change a role, suspend or reset a password</div></div></div>
       {error && <p className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
 
       {resetCreds && (
@@ -106,9 +106,9 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
       )}
 
       {rows.length === 0 ? (
-        <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No staff yet</h3><p>Invite instructors and front-desk staff to your gym.</p><Link href="/admin/instructors/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ marginTop: 14 }}><UserPlus strokeWidth={1.9} size={15} /> Add staff</Link></div>
+        <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No staff yet</h2><p>Invite instructors and front-desk staff to your gym.</p><Link href="/admin/instructors/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ marginTop: 14 }}><UserPlus strokeWidth={1.9} size={15} /> Add staff</Link></div>
       ) : (
-        <div className="tbl-scroll">
+        <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Team table">
           <table className="tbl staff-tbl">
             <thead><tr><th>Member</th><th>Role</th><th style={{ textAlign: 'right' }}>Access</th><th aria-hidden /></tr></thead>
             <tbody>

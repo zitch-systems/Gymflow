@@ -119,7 +119,7 @@ export async function remindAllDue(): Promise<RemindResult> {
     const weekAhead = watDateISO(new Date(Date.now() + 7 * 86_400_000));
     const { data: subs } = await supabase
       .from('member_subscriptions').select('id, member_id, end_date')
-      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lte('end_date', weekAhead)
+      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lt('end_date', weekAhead)
       .limit(100);
 
     // Batch instead of a dedup SELECT + INSERT per subscription (the old loop was

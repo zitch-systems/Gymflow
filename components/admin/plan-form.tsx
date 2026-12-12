@@ -6,6 +6,7 @@ import { Save, AlertCircle, UserRoundCheck } from 'lucide-react';
 import { savePlan, type CState } from '@/lib/actions/admin-class';
 import { INTERVAL_PRESETS, intervalOf } from '@/lib/plan-duration';
 import { fmtNaira } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: CState = { ok: false, error: null };
 type Plan = {
@@ -16,6 +17,7 @@ type Plan = {
 
 export function PlanForm({ plan }: { plan?: Plan }) {
   const [state, action, pending] = useActionState(savePlan, INIT);
+  const keep = useKeepFormValues(state);
   // Pre-select the matching preset (daily/weekly/monthly/quarterly/yearly) or
   // fall back to "custom" for an unusual stored duration.
   const [period, setPeriod] = useState<string>(
@@ -41,7 +43,7 @@ export function PlanForm({ plan }: { plan?: Plan }) {
   const addonNum = Number(trainerPrice) || 0;
 
   return (
-    <form action={action} className="addmember" aria-busy={pending}>
+    <form {...keep} action={action} className="addmember" aria-busy={pending}>
       {plan?.id && <input type="hidden" name="id" value={plan.id} />}
       <div className="af-grid">
         <label>Plan name<input className="gf-input" name="name" defaultValue={plan?.name ?? ''} placeholder="e.g. Weekly" required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
@@ -71,8 +73,10 @@ export function PlanForm({ plan }: { plan?: Plan }) {
           premium plan at no extra charge. */}
       <fieldset className="af-addon">
         <legend className="af-check" style={{ margin: 0 }}>
-          <input type="checkbox" name="trainer_addon_enabled" checked={trainer} onChange={(e) => setTrainer(e.target.checked)} />
-          <UserRoundCheck size={15} strokeWidth={1.9} /> Offer a private trainer with this plan
+          <label className="af-check" style={{ margin: 0, display: 'flex', cursor: 'pointer' }}>
+            <input type="checkbox" name="trainer_addon_enabled" checked={trainer} onChange={(e) => setTrainer(e.target.checked)} />
+            <UserRoundCheck size={15} strokeWidth={1.9} /> Offer a private trainer with this plan
+          </label>
         </legend>
         {trainer ? (
           <div className="af-addon-body">

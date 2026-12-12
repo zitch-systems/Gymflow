@@ -53,7 +53,7 @@ export default async function OperationsPage() {
     job: jobsByName.get(jobName),
   }));
   const unavailable = (message: string) => (
-    <div className="empty sm"><h3>Unavailable</h3><p>{message}</p></div>
+    <div className="empty sm"><h2>Unavailable</h2><p>{message}</p></div>
   );
 
   return (
@@ -62,7 +62,7 @@ export default async function OperationsPage() {
 
       <div className="grid-2">
         <div className="panel">
-          <div className="panel-h"><div><h3>Scheduled jobs</h3><div className="sub">A missed success stays visible after logs expire</div></div><Activity size={18} /></div>
+          <div className="panel-h"><div><h2>Scheduled jobs</h2><div className="sub">A missed success stays visible after logs expire</div></div><Activity size={18} /></div>
           {jobsRes.error ? unavailable('Scheduled job state could not be loaded.') : scheduledJobs.map(({ jobName, job }) => {
             const status = jobDisplayStatus(jobName, job);
             return (
@@ -75,8 +75,8 @@ export default async function OperationsPage() {
         </div>
 
         <div className="panel">
-          <div className="panel-h"><div><h3>Backup queue</h3><div className="sub">Oldest due first; failed work backs off and retries</div></div><DatabaseBackup size={18} /></div>
-          {backupRes.error ? unavailable('Backup queue state could not be loaded.') : backups.length === 0 ? <div className="empty sm"><h3>Queue drained</h3><p>No gym backup is waiting.</p></div> : backups.map((job) => (
+          <div className="panel-h"><div><h2>Backup queue</h2><div className="sub">Oldest due first; failed work backs off and retries</div></div><DatabaseBackup size={18} /></div>
+          {backupRes.error ? unavailable('Backup queue state could not be loaded.') : backups.length === 0 ? <div className="empty sm"><h2>Queue drained</h2><p>No gym backup is waiting.</p></div> : backups.map((job) => (
             <div className="act-row" key={job.gym_id}>
               <div className="m"><strong>Gym {job.gym_id.slice(0, 8)}</strong><small>Due {when(job.due_at)} · {job.status} · attempt {job.attempts}</small>{job.last_error && <small style={{ color: 'var(--gf-danger)' }}>{job.last_error}</small>}</div>
             </div>
@@ -85,8 +85,8 @@ export default async function OperationsPage() {
       </div>
 
       <div className="panel" style={{ marginTop: 16 }}>
-        <div className="panel-h"><div><h3>Payment recovery queue</h3><div className="sub">Provider payloads stay restricted and are never rendered here</div></div><RefreshCw size={18} /></div>
-        {webhookRes.error ? unavailable('Payment recovery queue state could not be loaded.') : webhook.length === 0 ? <div className="empty sm"><h3>No stuck payment events</h3><p>Retry and repair work is clear.</p></div> : webhook.map((job) => (
+        <div className="panel-h"><div><h2>Payment recovery queue</h2><div className="sub">Provider payloads stay restricted and are never rendered here</div></div><RefreshCw size={18} /></div>
+        {webhookRes.error ? unavailable('Payment recovery queue state could not be loaded.') : webhook.length === 0 ? <div className="empty sm"><h2>No stuck payment events</h2><p>Retry and repair work is clear.</p></div> : webhook.map((job) => (
           <div className="act-row" key={job.body_hash}>
             <div className="m"><strong>{job.event_name} · {job.reference ?? 'no reference'}</strong><small>{job.status} · attempt {job.attempts} · next {when(job.next_attempt_at)}</small>{job.last_error && <small style={{ color: 'var(--gf-danger)' }}>{job.last_error}</small>}</div>
             {job.status === 'dead' && <form action={requeuePaymentWebhook}><input type="hidden" name="body_hash" value={job.body_hash} /><button className="gf-btn gf-btn-secondary gf-btn-sm" type="submit">Verify &amp; retry</button></form>}
@@ -95,8 +95,8 @@ export default async function OperationsPage() {
       </div>
 
       <div className="panel" style={{ marginTop: 16 }}>
-        <div className="panel-h"><div><h3>Open incidents</h3><div className="sub">Repeated handled errors collapse into one incident with an attempt count</div></div><AlertTriangle size={18} /></div>
-        {incidentsRes.error ? unavailable('Open incident state could not be loaded.') : incidents.length === 0 ? <div className="empty sm"><h3>No open incidents</h3><p>Handled operational errors will appear here.</p></div> : incidents.map((incident) => (
+        <div className="panel-h"><div><h2>Open incidents</h2><div className="sub">Repeated handled errors collapse into one incident with an attempt count</div></div><AlertTriangle size={18} /></div>
+        {incidentsRes.error ? unavailable('Open incident state could not be loaded.') : incidents.length === 0 ? <div className="empty sm"><h2>No open incidents</h2><p>Handled operational errors will appear here.</p></div> : incidents.map((incident) => (
           <div className="act-row" key={incident.id}>
             <div className="m"><strong>{incident.kind}</strong><small>{incident.reference ? `${incident.reference} · ` : ''}{incident.error}</small></div>
             <span className="t">{incident.attempts}× · {when(incident.last_seen_at)}</span>

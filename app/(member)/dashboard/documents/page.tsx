@@ -18,7 +18,7 @@ export default async function DocumentsPage() {
     <section className="view on" data-v="documents">
       <div className="mhead" style={{ justifyContent: 'flex-start', gap: 10, paddingBottom: 6 }}>
         <Link href="/dashboard/profile" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back"><ArrowLeft strokeWidth={1.9} /></Link>
-        <strong className="htitle">Waiver &amp; documents</strong>
+        <h1 className="htitle">Waiver &amp; documents</h1>
       </div>
 
       <div className="doc-card">

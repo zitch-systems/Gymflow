@@ -71,7 +71,7 @@ export function AiConsole({ providers, secretsReady }: { providers: ProviderCard
         <Kpi label="Gyms configured" value={String(providers.reduce((n, p) => n + p.gymsUsing, 0))} sub={`${providers.reduce((n, p) => n + p.gymsLive, 0)} with the assistant on`} />
       </div>
 
-      <nav className="seg" style={{ marginBottom: 14 }}>
+      <nav className="seg" aria-label="AI sections" style={{ marginBottom: 14 }}>
         {([['all', 'All'], ['enabled', 'Enabled'], ['keyed', 'With platform key'], ['unsupported', 'Needs more than a key']] as [Filter, string][]).map(([id, label]) => (
           <button type="button" key={id} className={filter === id ? 'on' : undefined} onClick={() => setFilter(id)} aria-current={filter === id ? 'true' : undefined}>
             {label}
@@ -167,21 +167,21 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
             <input type="hidden" name="slug" value={p.slug} />
             <div className="frow">
               <div className="gf-form-group">
-                <label className="gf-form-label">Default model</label>
-                <input className="gf-input" name="default_model" defaultValue={p.defaultModel ?? ''} placeholder={p.models[0] ?? 'model id'} list={`models-${p.slug}`} />
+                <label className="gf-form-label" htmlFor="ai-default-model">Default model</label>
+                <input id="ai-default-model" className="gf-input" name="default_model" defaultValue={p.defaultModel ?? ''} placeholder={p.models[0] ?? 'model id'} list={`models-${p.slug}`} />
                 <datalist id={`models-${p.slug}`}>
                   {p.models.map((m) => <option key={m} value={m} />)}
                 </datalist>
               </div>
               <div className="gf-form-group">
-                <label className="gf-form-label">Base URL</label>
-                <input className="gf-input" name="base_url" defaultValue={p.baseUrl ?? ''} placeholder="https://api.vendor.com/v1" />
+                <label className="gf-form-label" htmlFor="ai-base-url">Base URL</label>
+                <input id="ai-base-url" className="gf-input" name="base_url" defaultValue={p.baseUrl ?? ''} placeholder="https://api.vendor.com/v1" />
               </div>
             </div>
 
             <div className="gf-form-group">
-              <label className="gf-form-label">Platform API key</label>
-              <input className="gf-input" name="api_key" type="password" autoComplete="off" placeholder={p.hasKey ? '•••••••• stored — leave blank to keep it' : keyOptional ? 'Not required for this provider' : 'Paste the vendor key'} />
+              <label className="gf-form-label" htmlFor="ai-api-key">Platform API key</label>
+              <input id="ai-api-key" className="gf-input" name="api_key" type="password" autoComplete="off" placeholder={p.hasKey ? '•••••••• stored — leave blank to keep it' : keyOptional ? 'Not required for this provider' : 'Paste the vendor key'} />
               <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
                 Encrypted at rest and never shown again. A gym that sets its own key uses that instead, and is billed by
                 its own vendor account.
@@ -198,8 +198,8 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
                 </a>
               )}
               {p.updatedAt && <span style={{ fontSize: '0.72rem', color: 'var(--gf-text-muted)' }}>Updated {fmtDateTime(p.updatedAt)}</span>}
-              {saveState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>{saveState.message ?? 'Saved ✓'}</span>}
-              {saveState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{saveState.error}</span>}
+              {saveState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>{saveState.message ?? 'Saved ✓'}</span>}
+              {saveState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{saveState.error}</span>}
             </div>
           </form>
 
@@ -215,8 +215,8 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
                     ? `${p.gymsLive} gym${p.gymsLive === 1 ? '' : 's'} answering on this provider — any without their own key stop replying.`
                     : 'No gym is answering on this provider right now.'}
                 </span>
-                {clearState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>{clearState.message}</span>}
-                {clearState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{clearState.error}</span>}
+                {clearState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.82rem', fontWeight: 600 }}>{clearState.message}</span>}
+                {clearState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.82rem', fontWeight: 600 }}>{clearState.error}</span>}
               </div>
             </form>
           )}
@@ -228,7 +228,7 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
 
 function Note({ tone, children }: { tone: 'danger' | 'success'; children: React.ReactNode }) {
   return (
-    <div style={{
+    <div role={tone === 'danger' ? 'alert' : 'status'} style={{
       padding: '8px 16px', fontSize: '0.8rem', fontWeight: 600,
       color: tone === 'danger' ? 'var(--gf-danger)' : 'var(--gf-success)',
       borderTop: '1px solid var(--gf-border)',

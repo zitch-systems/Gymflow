@@ -3,12 +3,14 @@
 import { useActionState } from 'react';
 import { Send, Check, AlertCircle } from 'lucide-react';
 import { submitContact, type ContactState } from '@/lib/actions/contact';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const initial: ContactState = { ok: false, error: null };
 
 // Marketing contact form — submits to the support inbox (superadmin Support).
 export function ContactForm() {
   const [state, action, pending] = useActionState(submitContact, initial);
+  const keep = useKeepFormValues(state);
   // submitContact returns one generic error (rate-limited / DB failure / bad
   // email), not per-field — tie it to the required inputs it can be about.
   const errorId = 'contact-form-error';
@@ -24,7 +26,7 @@ export function ContactForm() {
   }
 
   return (
-    <form className="cform" action={action} aria-busy={pending}>
+    <form {...keep} className="cform" action={action} aria-busy={pending}>
       <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden style={{ position: 'absolute', left: -9999, width: 1, height: 1, opacity: 0 }} />
       <div className="gf-form-group">
         <label className="gf-form-label" htmlFor="contact-first">First name</label>

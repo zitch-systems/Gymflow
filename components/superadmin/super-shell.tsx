@@ -83,7 +83,7 @@ export function SuperShell({ children, base, userName, userEmail, userInitial }:
             </div>
           </div>
         </div>
-        <nav className="gf-sidebar-nav">
+        <nav className="gf-sidebar-nav" aria-label="Main navigation">
           <span className="gf-sidebar-section">Platform</span>
           {platform.map(link)}
           <span className="gf-sidebar-section">Operations</span>

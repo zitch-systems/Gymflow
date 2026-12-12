@@ -52,9 +52,9 @@ export default async function CoachClients() {
       </section>
 
       <div className="panel">
-        <div className="panel-h"><div><h3>Clients</h3><div className="sub">Active PT packs</div></div></div>
+        <div className="panel-h"><div><h2>Clients</h2><div className="sub">Active PT packs</div></div></div>
         {active.length === 0 ? (
-          <div className="empty"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h3>No clients yet</h3><p>Members with an active PT pack with you appear here.</p></div>
+          <div className="empty"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No clients yet</h2><p>Members with an active PT pack with you appear here.</p></div>
         ) : active.map((s) => {
           const nm = s.member_id ? (nameById.get(s.member_id) ?? 'Member') : 'Member';
           return (

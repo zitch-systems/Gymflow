@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { requireAuth } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { dateOfBirthError } from '@/lib/profile-validation';
-import { splitName } from '@/lib/format';
+import { normalizeNgPhone, splitName } from '@/lib/format';
 
 export type SaveState = { ok: boolean; error: string | null };
 
@@ -18,15 +18,27 @@ export async function updateMemberProfile(_prev: SaveState, formData: FormData):
   const dateOfBirth = String(formData.get('date_of_birth') ?? '').trim();
   const birthError = dateOfBirthError(dateOfBirth);
   if (birthError) return { ok: false, error: birthError };
+  // Phone feeds WhatsApp/SMS reminders and front-desk lookup, which only work
+  // on a valid Nigerian number — same rule as join and staff walk-in. Stored
+  // normalized (0803…), or cleared when left blank.
+  const phoneRaw = String(formData.get('phone') ?? '').trim();
+  const phone = phoneRaw ? normalizeNgPhone(phoneRaw) : null;
+  if (phoneRaw && !phone) return { ok: false, error: 'Enter a valid phone number (e.g. 0803 123 4567), or leave it blank.' };
+  // An emergency contact may be abroad, so only the shape is checked.
+  const emergencyPhone = String(formData.get('emergency_contact_phone') ?? '').trim().slice(0, 32) || null;
+  const emergencyDigits = (emergencyPhone ?? '').replace(/\D/g, '').length;
+  if (emergencyPhone && (emergencyDigits < 7 || emergencyDigits > 15 || /[^\d\s()+-]/.test(emergencyPhone))) {
+    return { ok: false, error: 'Enter a valid emergency contact number, or leave it blank.' };
+  }
   // full_name is GENERATED in the live DB — update the split parts instead.
   const patch = {
     ...splitName(full_name),
-    phone: String(formData.get('phone') ?? '').trim().slice(0, 32) || null,
+    phone,
     date_of_birth: dateOfBirth || null,
     gender: String(formData.get('gender') ?? '').trim().slice(0, 24) || null,
     address: String(formData.get('address') ?? '').trim().slice(0, 300) || null,
     emergency_contact_name: String(formData.get('emergency_contact_name') ?? '').trim().slice(0, 120) || null,
-    emergency_contact_phone: String(formData.get('emergency_contact_phone') ?? '').trim().slice(0, 32) || null,
+    emergency_contact_phone: emergencyPhone,
     updated_at: new Date().toISOString(),
   };
   const supabase = await createClient();

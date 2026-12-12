@@ -107,7 +107,7 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
       <div className="md-grid">
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>Profile &amp; access</h3></div>
+            <div className="panel-h"><h2>Profile &amp; access</h2></div>
             <div className="infolist">
               {details.map((d) => { const Icon = d.icon; return (
                 <div className="info-row" key={d.label}>
@@ -122,11 +122,11 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
 
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>{isInstructor ? 'PT clients' : 'Activity'}</h3>{isInstructor && <span className="sub">{clientList.length} active</span>}</div>
+            <div className="panel-h"><h2>{isInstructor ? 'PT clients' : 'Activity'}</h2>{isInstructor && <span className="sub">{clientList.length} active</span>}</div>
             {!isInstructor ? (
-              <div className="empty sm"><div className="eic"><ShieldCheck strokeWidth={1.6} /></div><h3>{ROLE_LABEL[role] ?? role}</h3><p>This role doesn’t coach PT clients.</p></div>
+              <div className="empty sm"><div className="eic"><ShieldCheck strokeWidth={1.6} /></div><h2>{ROLE_LABEL[role] ?? role}</h2><p>This role doesn’t coach PT clients.</p></div>
             ) : clientList.length === 0 ? (
-              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h3>No active clients</h3><p>PT clients appear here when this instructor sells a pack.</p></div>
+              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active clients</h2><p>PT clients appear here when this instructor sells a pack.</p></div>
             ) : (
               <div className="ci-list">
                 {clientList.map((c, i) => (

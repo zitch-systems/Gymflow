@@ -6,6 +6,7 @@ import { requireStaff, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { fmtNaira, fmtDate, daysLeft, firstName, watNow } from '@/lib/format';
 import { parseGymReportingSummary, parseRosterPage, type ReportingRpcClient } from '@/lib/reporting';
+import { checkInMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Overview' };
 export const dynamic = 'force-dynamic';
@@ -16,7 +17,9 @@ const initialOf = (name: string) => name.charAt(0).toUpperCase();
 export default async function AdminDashboard() {
   // Parallel: both resolve the same cached getUser(), so this costs one auth
   // round-trip instead of two sequential ones.
-  const [{ gym }, profile] = await Promise.all([requireStaff(), getProfile()]);
+  const [{ gym, role }, profile] = await Promise.all([requireStaff(), getProfile()]);
+  // Analytics is a finance screen (owner/manager/accountant); front desk is bounced.
+  const canSeeAnalytics = ['gym_owner', 'owner', 'manager', 'accountant'].includes(role);
   const supabase = await createClient();
 
   const rpc = supabase as unknown as ReportingRpcClient;
@@ -89,7 +92,18 @@ export default async function AdminDashboard() {
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const ownerName = firstName(profile?.full_name ?? profile?.first_name, 'there');
   const fmtTime = (t: string | null) => (t ? String(t).slice(0, 5) : '—');
-  const feedTime = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false }) : '');
+  // The feed is the last few check-ins, not just today's: an older one carries
+  // its day, so "20:55" under "0 check-ins today" doesn't read as tonight.
+  const watKey = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+  const todayWat = watKey(new Date());
+  const feedTime = (iso: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false });
+    if (watKey(d) === todayWat) return time;
+    const yesterday = watKey(new Date(Date.now() - 86_400_000));
+    return `${watKey(d) === yesterday ? 'Yesterday' : d.toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' })} ${time}`;
+  };
 
   return (
     <>
@@ -119,8 +133,8 @@ export default async function AdminDashboard() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Revenue</h3><div className="sub">Last 7 days · {fmtNaira(revTotal)} collected</div></div>
-              <Link className="link" href="/admin/analytics">View report <ArrowRight strokeWidth={2} /></Link>
+              <div><h2>Revenue</h2><div className="sub">Last 7 days · {fmtNaira(revTotal)} collected</div></div>
+              {canSeeAnalytics && <Link className="link" href="/admin/analytics">View report <ArrowRight strokeWidth={2} /></Link>}
             </div>
             <div className="chart">
               {revByDay.map((v, i) => (
@@ -134,16 +148,16 @@ export default async function AdminDashboard() {
 
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Members</h3><div className="sub">{members} active · {summary.expiring} expiring this week</div></div>
+              <div><h2>Members</h2><div className="sub">{members} active · {summary.expiring} expiring this week</div></div>
               <Link className="link" href="/admin/members">All members <ArrowRight strokeWidth={2} /></Link>
             </div>
             {memberRows.length === 0 ? (
-              <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h3>No members yet</h3><p>New sign-ups will appear here.</p></div>
+              <div className="empty"><div className="eic"><Users strokeWidth={1.6} /></div><h2>No members yet</h2><p>New sign-ups will appear here.</p></div>
             ) : (
               // .tbl-scroll: without it the ~620px-wide table stretches the
               // whole document (~276px of body-level horizontal scroll on a
               // 390px phone). Same wrapper the members page uses.
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
                 <table className="mtbl">
                   <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Renews</th><th style={{ textAlign: 'right' }}>Value</th></tr></thead>
                   <tbody>
@@ -166,11 +180,11 @@ export default async function AdminDashboard() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="panel">
             <div className="panel-h">
-              <div><h3>Live check-ins</h3><div className="sub"><span className="gf-status-dot active">Live</span></div></div>
+              <div><h2>Live check-ins</h2><div className="sub"><span className="gf-status-dot active">Live</span></div></div>
               <Link className="link" href="/admin/staff-checkin">Front desk <ArrowRight strokeWidth={2} /></Link>
             </div>
             {(feed ?? []).length === 0 ? (
-              <div className="empty"><div className="eic"><ScanLine strokeWidth={1.6} /></div><h3>No check-ins yet</h3><p>Today&apos;s arrivals will appear here.</p></div>
+              <div className="empty"><div className="eic"><ScanLine strokeWidth={1.6} /></div><h2>No check-ins yet</h2><p>Today&apos;s arrivals will appear here.</p></div>
             ) : (
               <div className="feed">
                 {(feed ?? []).map((f, i) => {
@@ -178,7 +192,7 @@ export default async function AdminDashboard() {
                   return (
                     <div className="feed-row" key={i}>
                       <span className="gf-avatar gf-avatar-sm">{initialOf(nm)}</span>
-                      <span className="feed-meta"><strong>{nm}</strong><small>{f.check_in_method ?? 'QR'}</small></span>
+                      <span className="feed-meta"><strong>{nm}</strong><small>{checkInMethodLabel(f.check_in_method, 'QR scan')}</small></span>
                       <span className="feed-time">{feedTime(f.checked_in_at)}</span>
                     </div>
                   );
@@ -188,9 +202,9 @@ export default async function AdminDashboard() {
           </div>
 
           <div className="panel">
-            <div className="panel-h"><div><h3>Needs attention</h3><div className="sub">Memberships expiring soon</div></div></div>
+            <div className="panel-h"><div><h2>Needs attention</h2><div className="sub">Memberships expiring soon</div></div></div>
             {expiring.length === 0 ? (
-              <div className="empty"><div className="eic"><Inbox strokeWidth={1.6} /></div><h3>All clear</h3><p>Nothing lapses in the next 7 days.</p></div>
+              <div className="empty"><div className="eic"><Inbox strokeWidth={1.6} /></div><h2>All clear</h2><p>Nothing lapses in the next 7 days.</p></div>
             ) : (
               <div className="att">
                 {expiring.map((e) => {
@@ -209,9 +223,9 @@ export default async function AdminDashboard() {
           </div>
 
           <div className="panel">
-            <div className="panel-h"><div><h3>Today&apos;s classes</h3><div className="sub">{(schedules ?? []).length} session{(schedules ?? []).length === 1 ? '' : 's'} scheduled</div></div></div>
+            <div className="panel-h"><div><h2>Today&apos;s classes</h2><div className="sub">{(schedules ?? []).length} session{(schedules ?? []).length === 1 ? '' : 's'} scheduled</div></div></div>
             {(schedules ?? []).length === 0 ? (
-              <div className="empty"><div className="eic"><CalendarDays strokeWidth={1.6} /></div><h3>No classes today</h3><p>The timetable is clear.</p></div>
+              <div className="empty"><div className="eic"><CalendarDays strokeWidth={1.6} /></div><h2>No classes today</h2><p>The timetable is clear.</p></div>
             ) : (
               <div className="cls">
                 {(schedules ?? []).map((s) => {

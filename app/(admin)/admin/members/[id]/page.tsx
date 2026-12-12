@@ -13,6 +13,7 @@ import { FreezeActions } from '@/components/admin/freeze-actions';
 import { AutoRenewAction } from '@/components/admin/auto-renew-action';
 import { TrainerAssign, type TrainerOption } from '@/components/admin/trainer-assign';
 import { paymentAmounts, paymentStatusLabel, type RefundAwarePayment } from '@/lib/payment-display';
+import { checkInMethodLabel, paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Member' };
 export const dynamic = 'force-dynamic';
@@ -42,11 +43,6 @@ function duration(a: string | null, b: string | null): string | null {
   const h = Math.floor(m / 60);
   return h ? `${h}h ${m % 60}m` : `${m}m`;
 }
-
-const methodLabel: Record<string, string> = {
-  qr: 'QR scan', manual: 'Manual', front_desk: 'Front desk', self: 'Self', code: 'Front-desk code',
-  card: 'Card', bank_transfer: 'Bank transfer', cash: 'Cash', crypto: 'Crypto',
-};
 
 // id is interpolated into a PostgREST .or() filter below; reject anything that
 // isn't a clean UUID so it can't smuggle in extra filter terms.
@@ -130,7 +126,11 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
 
   const totalSpent = pays.filter((p) => PAID.has(String(p.status ?? p.payment_status ?? '').toLowerCase())).reduce((s, p) => s + paymentAmounts(p).net, 0);
   const visits = visitCount ?? cins.length;
-  const memberNo = profile.member_id || `#${id.slice(0, 8).toUpperCase()}`;
+  // profiles.member_id is generated from the UUID (32 hex chars), which made a
+  // wall of characters in the header. Show the short form; the full ID is in
+  // the tooltip for anyone who needs to quote it.
+  const memberIdFull = profile.member_id || id.replace(/-/g, '').toUpperCase();
+  const memberNo = `#${memberIdFull.slice(0, 8)}`;
 
   const STATS = [
     { icon: Wallet, fg: '#11d18b', bg: '#11d18b1f', val: fmtNaira(totalSpent), lbl: 'Net spent' },
@@ -160,7 +160,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         <div className="mdh-id">
           <div className="mdh-name"><h1>{name}</h1><span className={`gf-badge ${statusBadge[0]}`}>{statusBadge[1]}</span></div>
           <div className="mdh-meta">
-            <span><BadgeCheck strokeWidth={1.8} size={14} /> {memberNo}</span>
+            <span title={`Member ID ${memberIdFull}`}><BadgeCheck strokeWidth={1.8} size={14} /> {memberNo}</span>
             {profile.email && <span><Mail strokeWidth={1.8} size={14} /> {profile.email}</span>}
             {profile.phone && <span><Phone strokeWidth={1.8} size={14} /> {profile.phone}</span>}
           </div>
@@ -212,7 +212,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
       <div className="md-grid">
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>Membership</h3></div>
+            <div className="panel-h"><h2>Membership</h2></div>
             {activeSub ? (
               <div className="md-sub">
                 <div className="md-sub-top">
@@ -222,18 +222,18 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                 <div className="md-sub-rows">
                   <div><span>Start</span><b>{fmtDate(activeSub.start_date)}</b></div>
                   <div><span>Renews</span><b>{fmtDate(activeSub.end_date)}</b></div>
-                  <div><span>Payment method</span><b>{activeSub.payment_method ? (methodLabel[activeSub.payment_method] ?? activeSub.payment_method) : '—'}</b></div>
+                  <div><span>Payment method</span><b>{paymentMethodLabel(activeSub.payment_method, '—')}</b></div>
                   <div><span>Auto-debit</span><b>{activeSub.auto_debit_enabled ? 'On' : 'Off'}</b></div>
                 </div>
                 {subList.length > 1 && <div className="md-sub-hist">{subList.length} subscription{subList.length === 1 ? '' : 's'} on record</div>}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Wallet strokeWidth={1.6} /></div><h3>No membership</h3><p>This member has no subscription yet.</p></div>
+              <div className="empty sm"><div className="eic"><Wallet strokeWidth={1.6} /></div><h2>No membership</h2><p>This member has no subscription yet.</p></div>
             )}
           </div>
 
           <div className="panel">
-            <div className="panel-h"><h3>Personal details</h3></div>
+            <div className="panel-h"><h2>Personal details</h2></div>
             {shownDetails.length ? (
               <div className="infolist">
                 {shownDetails.map((d) => {
@@ -248,18 +248,18 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                 })}
               </div>
             ) : (
-              <div className="empty sm"><h3>No details on file</h3><p>This member hasn’t added profile details.</p></div>
+              <div className="empty sm"><h2>No details on file</h2><p>This member hasn’t added profile details.</p></div>
             )}
           </div>
         </div>
 
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h3>Payment history</h3><span className="sub">{pays.length} payment{pays.length === 1 ? '' : 's'} · {fmtNaira(totalSpent)} net collected</span></div>
+            <div className="panel-h"><h2>Payment history</h2><span className="sub">{pays.length} payment{pays.length === 1 ? '' : 's'} · {fmtNaira(totalSpent)} net collected</span></div>
             {pays.length ? (
               // .tbl-scroll: without it the table stretches the page sideways
               // on phones (same fix as the dashboard Members table).
-              <div className="tbl-scroll">
+              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
               <table className="tbl">
                 <thead><tr><th>Date</th><th>Plan</th><th>Method</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                 <tbody>
@@ -270,7 +270,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                       <tr key={p.id}>
                         <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small>{p.paystack_reference ?? '—'}</small></div></td>
                         <td>{p.plan_id ? planById.get(p.plan_id)?.name ?? '—' : '—'}</td>
-                        <td style={{ color: 'var(--gf-text-secondary)' }}>{p.payment_method ? (methodLabel[p.payment_method] ?? p.payment_method) : '—'}</td>
+                        <td style={{ color: 'var(--gf-text-secondary)' }}>{paymentMethodLabel(p.payment_method, '—')}</td>
                         <td><span className={`gf-badge ${badge[0]}`}>{badge[1]}</span></td>
                         <td className="naira" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
                       </tr>
@@ -280,12 +280,12 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
               </table>
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h3>No payments yet</h3><p>Payments show here once this member is billed.</p></div>
+              <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No payments yet</h2><p>Payments show here once this member is billed.</p></div>
             )}
           </div>
 
           <div className="panel">
-            <div className="panel-h"><h3>Check-in history</h3><span className="sub">{visits} total visit{visits === 1 ? '' : 's'}</span></div>
+            <div className="panel-h"><h2>Check-in history</h2><span className="sub">{visits} total visit{visits === 1 ? '' : 's'}</span></div>
             {cins.length ? (
               <div className="ci-list">
                 {cins.map((c) => {
@@ -293,7 +293,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                   return (
                     <div className="ci-item" key={c.id}>
                       <span className="ci-ic"><ScanLine strokeWidth={1.8} size={16} /></span>
-                      <div className="ci-m"><strong>{fmtDate(c.checked_in_at)}</strong><small>{timeOf(c.checked_in_at)}{d ? ` · ${d}` : ''} · {c.check_in_method ? (methodLabel[c.check_in_method] ?? c.check_in_method) : 'Check-in'}</small></div>
+                      <div className="ci-m"><strong>{fmtDate(c.checked_in_at)}</strong><small>{timeOf(c.checked_in_at)}{d ? ` · ${d}` : ''} · {checkInMethodLabel(c.check_in_method)}</small></div>
                       {c.status === 'overstay'
                         ? <span className="gf-badge gf-badge-warning">Overstay</span>
                         : <span className="ci-time"><Clock strokeWidth={1.8} size={13} /> {timeOf(c.checked_in_at)}</span>}
@@ -303,7 +303,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                 {visits > cins.length && <div className="md-sub-hist">Showing {cins.length} of {visits}</div>}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><Activity strokeWidth={1.6} /></div><h3>No check-ins yet</h3><p>Visits appear here when this member checks in.</p></div>
+              <div className="empty sm"><div className="eic"><Activity strokeWidth={1.6} /></div><h2>No check-ins yet</h2><p>Visits appear here when this member checks in.</p></div>
             )}
           </div>
         </div>

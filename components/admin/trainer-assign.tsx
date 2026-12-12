@@ -24,7 +24,7 @@ export function TrainerAssign({
 
   return (
     <div className="panel actions-panel">
-      <div className="panel-h"><h3>Private trainer</h3></div>
+      <div className="panel-h"><h2>Private trainer</h2></div>
       <p style={{ margin: '0 0 12px', color: 'var(--gf-muted)' }}>
         {current
           ? <>This member paid for the private-trainer add-on and is training with <strong>{current.name}</strong>.</>

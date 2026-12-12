@@ -116,7 +116,7 @@ export function AdminShell({ children, gymName, gymMeta, gymInitial, userName, u
           </div>
           <GymSwitcher gyms={gyms} activeId={activeGymId} redirectTo="/admin/dashboard" />
         </div>
-        <nav className="gf-sidebar-nav">
+        <nav className="gf-sidebar-nav" aria-label="Main navigation">
           <span className="gf-sidebar-section">Main</span>
           {main.map(navLink)}
           <span className="gf-sidebar-section">Admin</span>

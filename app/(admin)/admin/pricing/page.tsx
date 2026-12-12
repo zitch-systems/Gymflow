@@ -46,7 +46,7 @@ export default async function AdminPricing() {
       </section>
 
       {rows.length === 0 ? (
-        <div className="panel"><div className="empty"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h3>No plans yet</h3><p>Create a membership plan to start taking subscriptions.</p><Link href="/admin/pricing/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none', marginTop: 14 }}><PlusCircle strokeWidth={1.9} size={15} /> Add your first plan</Link></div></div>
+        <div className="panel"><div className="empty"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No plans yet</h2><p>Create a membership plan to start taking subscriptions.</p><Link href="/admin/pricing/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none', marginTop: 14 }}><PlusCircle strokeWidth={1.9} size={15} /> Add your first plan</Link></div></div>
       ) : (
         <div className="plans">
           {rows.map((p) => {

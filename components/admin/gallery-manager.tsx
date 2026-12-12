@@ -53,8 +53,8 @@ export function GalleryManager({ photos }: { photos: string[] }) {
         </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10 }}>
           {upPending && <span style={{ color: 'var(--gf-text-secondary)', fontSize: '0.84rem' }}>Uploading…</span>}
-          {upState.ok && <span style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
-          {upState.error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{upState.error}</span>}
+          {upState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
+          {upState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{upState.error}</span>}
         </div>
       </form>
     </div>

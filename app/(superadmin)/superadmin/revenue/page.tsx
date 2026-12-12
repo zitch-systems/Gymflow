@@ -116,7 +116,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
       </section>
       <section className="grid2">
         <div className="panel">
-          <div className="panel-h"><div><h3>Platform revenue</h3><div className="sub">Net subscription income after refunds · trailing 12 months</div></div></div>
+          <div className="panel-h"><div><h2>Platform revenue</h2><div className="sub">Net subscription income after refunds · trailing 12 months</div></div></div>
           {/* bars--dense: 12 month columns can't shrink below their label's
               min-content width, so on phones the tail of the chart rendered
               OUTSIDE the panel. The modifier lets columns compress and shows
@@ -124,19 +124,19 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
           <div className="bars bars--dense" style={{ height: 200 }}>{months.map((m, i) => <div className="bcol" key={i}><div className="bar" style={{ height: `${Math.max(2, Math.round((m.total / maxT) * 100))}%` }} data-v={fmtNaira(m.total)} /><div className="blbl">{m.label}</div></div>)}</div>
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Subscriptions by plan</h3><div className="sub">Active gyms per tier</div></div></div>
+          <div className="panel-h"><div><h2>Subscriptions by plan</h2><div className="sub">Active gyms per tier</div></div></div>
           {mix.length ? (
             <>
               <div className="donut" style={{ background: donut, borderRadius: '50%', position: 'relative' }}><div style={{ position: 'absolute', inset: '26%', borderRadius: '50%', background: 'var(--gf-surface)' }} /></div>
               <div className="legend">{mix.map((m) => <div className="lg-row" key={m.label}><span className="lg-dot" style={{ background: m.color }} /><span className="nm">{m.label}</span><span className="vl">{m.count} · {m.pct}%</span></div>)}</div>
             </>
           ) : (
-            <div className="empty sm"><h3>No paying gyms yet</h3><p>The plan mix appears once gyms subscribe.</p></div>
+            <div className="empty sm"><h2>No paying gyms yet</h2><p>The plan mix appears once gyms subscribe.</p></div>
           )}
         </div>
       </section>
       <section className="panel" style={{ marginTop: 18 }}>
-        <div className="panel-h"><div><h3>Net member payment volume (GMV)</h3><div className="sub">Member charges less refunds — flows to gyms, not platform revenue</div></div></div>
+        <div className="panel-h"><div><h2>Net member payment volume (GMV)</h2><div className="sub">Member charges less refunds — flows to gyms, not platform revenue</div></div></div>
         <div style={{ padding: '6px 2px', fontSize: '1.5rem', fontWeight: 700 }}>{fmtNaira(memberGmv)}<span style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--gf-text-muted)', marginLeft: 10 }}>processed across all gyms, all-time</span></div>
       </section>
 
@@ -145,7 +145,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
           reversals are not independently verified here. */}
       <section className="panel" style={{ marginTop: 18 }}>
         <div className="panel-h" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div style={{ flex: '1 1 260px', minWidth: 0 }}><h3>Refund-adjusted commission estimate</h3><div className="sub">Recorded split × net charge / gross charge · {period.label.toLowerCase()} · provider reversals not independently verified</div></div>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}><h2>Refund-adjusted commission estimate</h2><div className="sub">Recorded split × net charge / gross charge · {period.label.toLowerCase()} · provider reversals not independently verified</div></div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {COMMISSION_PERIODS.map(([k, label]) => (
               <Link key={k} href={sa(k === COMMISSION_PERIODS[0][0] ? '/revenue' : `/revenue?p=${k}`)} className={period.key === k ? 'gf-chip active' : 'gf-chip'} style={{ textDecoration: 'none' }}>{label}</Link>
@@ -163,10 +163,10 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
         </div>
 
         {commission.rows.length === 0 ? (
-          <div className="empty"><div className="eic"><Coins strokeWidth={1.6} /></div><h3>No commission in this period</h3><p>Commission is recorded when a member pays a gym that has connected its Paystack payouts.</p></div>
+          <div className="empty"><div className="eic"><Coins strokeWidth={1.6} /></div><h2>No commission in this period</h2><p>Commission is recorded when a member pays a gym that has connected its Paystack payouts.</p></div>
         ) : (
           <>
-            <div className="tbl-scroll">
+            <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Commission table">
               <table className="gt">
                 <thead><tr><th>Gym</th><th>Rate today</th><th style={{ textAlign: 'right' }}>Payments</th><th style={{ textAlign: 'right' }}>From rate</th><th style={{ textAlign: 'right' }}>From flat fee</th><th style={{ textAlign: 'right' }}>Commission</th></tr></thead>
                 <tbody>{commission.rows.map((g) => (

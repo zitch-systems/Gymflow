@@ -10,6 +10,7 @@ import { rateLimit } from '@/lib/rate-limit';
 import { storagePathFromPublicUrl } from '@/lib/format';
 import { checkImage } from '@/lib/upload-image';
 import { cacDocError, parseCacNumber } from '@/lib/cac';
+import { normalizeWebsite } from '@/lib/website-url';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { getGymOwnerEmails } from '@/lib/email/recipients';
 import { payoutAccountReviewed } from '@/lib/email/templates/platform';
@@ -200,6 +201,17 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
     cac_number = parsed.value;
   }
 
+  // Website: owners type bare domains ("powerhouse.ng"), so the field is plain
+  // text and the scheme is added here. Anything that is not an http(s) URL is
+  // refused, never stored, so a later link to it can't become javascript:.
+  const websiteRaw = String(formData.get('website') ?? '').trim().slice(0, 300);
+  let website: string | null = null;
+  if (websiteRaw) {
+    const normalized = normalizeWebsite(websiteRaw);
+    if (!normalized) return { ok: false, error: 'Enter a valid website, e.g. powerhouse.ng or https://powerhouse.ng.' };
+    website = normalized;
+  }
+
   const patch = {
     name,
     cac_number,
@@ -210,7 +222,7 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
     phone: String(formData.get('phone') ?? '').trim() || null,
     email: String(formData.get('email') ?? '').trim() || null,
     address: String(formData.get('address') ?? '').trim() || null,
-    website: String(formData.get('website') ?? '').trim() || null,
+    website,
     amenities,
     social_links,
     instagram_posts: instagram_posts.length ? instagram_posts : null,

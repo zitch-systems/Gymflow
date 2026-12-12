@@ -90,7 +90,7 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
     <section className="view on" data-v="classdetail">
       <div className="mhead" style={{ justifyContent: 'space-between', paddingBottom: 6 }}>
         <Link href="/classes" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back to schedule"><ArrowLeft strokeWidth={2} /></Link>
-        <strong className="htitle">Class details</strong>
+        <h1 className="htitle">Class details</h1>
         <span style={{ width: 34 }} />
       </div>
 

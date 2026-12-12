@@ -39,7 +39,7 @@ export default async function ProfilePage() {
     <section className="view on" data-v="profile">
       <div className="prof-top">
         <span className="gf-avatar gf-avatar-xl">{initial}</span>
-        <h2>{name}</h2>
+        <h1>{name}</h1>
         <p>{joined ? `Member since ${joined} · ${gym.name}` : gym.name}</p>
       </div>
 

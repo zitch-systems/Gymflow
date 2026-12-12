@@ -174,8 +174,8 @@ function GymRow({ g }: { g: GymChannelRow }) {
         <Link href={`https://${g.slug}.${ROOT_DOMAIN}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gf-brand)' }}>
           <Users size={12} strokeWidth={2} style={{ verticalAlign: '-2px' }} /> Member site
         </Link>
-        {state.ok && <span style={{ color: 'var(--gf-success)', fontWeight: 600 }}>{state.message}</span>}
-        {state.error && <span style={{ color: 'var(--gf-danger)', fontWeight: 600 }}>{state.error}</span>}
+        {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontWeight: 600 }}>{state.message}</span>}
+        {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontWeight: 600 }}>{state.error}</span>}
       </div>
     </div>
   );

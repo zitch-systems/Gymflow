@@ -4,6 +4,7 @@ import { useActionState, useState } from 'react';
 import Link from 'next/link';
 import { UserPlus, AlertCircle, CheckCircle2, KeyRound, Copy, Check, Link2 } from 'lucide-react';
 import { inviteStaff, type StaffState } from '@/lib/actions/admin-staff';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const INIT: StaffState = { ok: false, error: null };
 
@@ -46,6 +47,7 @@ const ROLES = [
 
 export function AddStaffForm() {
   const [state, action, pending] = useActionState(inviteStaff, INIT);
+  const keep = useKeepFormValues(state);
 
   // Success — show the message and, when the email could not go out, the link
   // the staff member needs (an invite for an existing account, a set-password
@@ -80,7 +82,7 @@ export function AddStaffForm() {
   }
 
   return (
-    <form action={action} className="addmember">
+    <form {...keep} action={action} className="addmember">
       <div className="af-grid">
         <label>Full name *<input name="full_name" className="gf-input" placeholder="e.g. Tunde Bello" required /></label>
         <label>Email *<input name="email" type="email" className="gf-input" placeholder="tunde@email.com" required /></label>
@@ -91,7 +93,7 @@ export function AddStaffForm() {
         </label>
       </div>
       <p className="addmember-note">Creates a sign-in account linked to your gym. If this email already has a GymFlow account, they get an invite to accept instead — they join only once they say yes. Owner &amp; manager only.</p>
-      {state.error && <p className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
+      {state.error && <p role="alert" className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
       <div className="addmember-actions">
         <button className="gf-btn gf-btn-primary" disabled={pending}><UserPlus strokeWidth={1.9} size={16} /> {pending ? 'Adding…' : 'Add staff'}</button>
         <Link href="/admin/instructors" className="gf-btn gf-btn-secondary">Cancel</Link>

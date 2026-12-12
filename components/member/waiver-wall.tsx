@@ -27,7 +27,7 @@ export function WaiverWall({ gymId, gymName, document }: { gymId: string; gymNam
   return (
     <section className="view on" data-v="waiver">
       <div className="mhead" style={{ justifyContent: 'center', paddingBottom: 6 }}>
-        <strong className="htitle">Sign waiver</strong>
+        <h1 className="htitle">Sign waiver</h1>
       </div>
 
       <div className="waiver-intro">

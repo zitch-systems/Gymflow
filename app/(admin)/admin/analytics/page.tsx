@@ -87,7 +87,7 @@ export default async function AdminAnalytics() {
 
       <section className="grid2">
         <div className="panel">
-          <div className="panel-h"><div><h3>Revenue trend</h3><div className="sub">Last 6 weeks · {fmtNaira(revenue6w)} collected</div></div></div>
+          <div className="panel-h"><div><h2>Revenue trend</h2><div className="sub">Last 6 weeks · {fmtNaira(revenue6w)} collected</div></div></div>
           <div className="bars">
             {weeks.map((w) => (
               <div className="bcol" key={w.label}><div className="bar" style={{ height: `${Math.round((w.amount / wkMax) * 100)}%` }} data-v={fmtNaira(w.amount)} /><div className="blbl">{w.label}</div></div>
@@ -95,7 +95,7 @@ export default async function AdminAnalytics() {
           </div>
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Plan mix</h3><div className="sub">By active members</div></div></div>
+          <div className="panel-h"><div><h2>Plan mix</h2><div className="sub">By active members</div></div></div>
           {mix.length === 0 ? (
             <div className="sub" style={{ padding: '20px 0' }}>No active subscriptions yet.</div>
           ) : (
@@ -117,7 +117,7 @@ export default async function AdminAnalytics() {
           mobile collapse and the two charts overlapped at phone widths. */}
       <section className="grid2 g-even">
         <div className="panel">
-          <div className="panel-h"><div><h3>Check-ins by day</h3><div className="sub">Last 7 days</div></div></div>
+          <div className="panel-h"><div><h2>Check-ins by day</h2><div className="sub">Last 7 days</div></div></div>
           <div className="bars">
             {byDay.map((b, i) => (
               <div className="bcol" key={i}><div className="bar" style={{ height: `${Math.round((b.n / dayMax) * 100)}%` }} data-v={`${b.n}`} /><div className="blbl">{b.label}</div></div>
@@ -125,7 +125,7 @@ export default async function AdminAnalytics() {
           </div>
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Members</h3><div className="sub">Active membership base</div></div></div>
+          <div className="panel-h"><div><h2>Members</h2><div className="sub">Active membership base</div></div></div>
           <div style={{ display: 'grid', placeItems: 'center', padding: '28px 0' }}>
             <div style={{ fontFamily: 'var(--gf-font-display)', fontSize: '3rem', fontWeight: 800, letterSpacing: '-0.03em' }}>{members}</div>
             <div className="sub">active members at {gym.name}</div>

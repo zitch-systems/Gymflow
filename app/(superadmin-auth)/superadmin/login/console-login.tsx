@@ -25,7 +25,7 @@ export function ConsoleLogin({ denied, twoFactor }: { denied: boolean; twoFactor
   const errorId = 'console-auth-error';
 
   return (
-    <main className="ds-admin" style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--gf-bg)', padding: 24 }}>
+    <main id="main-content" className="ds-admin" style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--gf-bg)', padding: 24 }}>
       <div style={{ width: '100%', maxWidth: 380 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 28 }}>
           <LogoMark size={32} className="mark-md" />

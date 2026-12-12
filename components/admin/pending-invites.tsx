@@ -44,9 +44,9 @@ export function PendingInvites({ rows, roleLabels }: { rows: PendingInviteRow[];
   const now = Date.now();
   return (
     <div className="panel">
-      <div className="panel-h"><div><h3>Pending invites</h3><div className="sub">Waiting for the person to accept · add them again to send a new link</div></div></div>
+      <div className="panel-h"><div><h2>Pending invites</h2><div className="sub">Waiting for the person to accept · add them again to send a new link</div></div></div>
       {error && <p className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
-      <div className="tbl-scroll">
+      <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Pending invites table">
         <table className="tbl staff-tbl">
           <thead><tr><th>Invited</th><th>Role</th><th>Status</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
           <tbody>

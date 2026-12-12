@@ -65,7 +65,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
 
       <section className="grid">
         <div className="panel">
-          <div className="panel-h"><div><h3>Member payments</h3><div className="sub">Trailing 12 months · {fmtNaira(trailingTotal)}</div></div><Link className="link" href={sa('/revenue')}>Revenue report <ArrowRight strokeWidth={2} /></Link></div>
+          <div className="panel-h"><div><h2>Member payments</h2><div className="sub">Trailing 12 months · {fmtNaira(trailingTotal)}</div></div><Link className="link" href={sa('/revenue')}>Revenue report <ArrowRight strokeWidth={2} /></Link></div>
           <svg viewBox="0 0 600 170" className="area" preserveAspectRatio="none" aria-hidden>
             <polyline points={pts} fill="none" stroke="#11d18b" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -74,9 +74,9 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
           </div>
         </div>
         <div className="panel">
-          <div className="panel-h"><div><h3>Recent activity</h3><div className="sub">Latest payments</div></div><Link className="link" href={sa('/audit')}>Audit log <ArrowRight strokeWidth={2} /></Link></div>
+          <div className="panel-h"><div><h2>Recent activity</h2><div className="sub">Latest payments</div></div><Link className="link" href={sa('/audit')}>Audit log <ArrowRight strokeWidth={2} /></Link></div>
           {(recent ?? []).length === 0 ? (
-            <div className="empty sm"><h3>No activity yet</h3><p>Payments across gyms will appear here.</p></div>
+            <div className="empty sm"><h2>No activity yet</h2><p>Payments across gyms will appear here.</p></div>
           ) : (recent ?? []).map((a, i) => (
             <div className="act-row" key={i}><div className="ic" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)' }}><Banknote strokeWidth={1.9} /></div><div className="m"><strong>{fmtNaira(Number(a.amount ?? 0))} received</strong><small>{(a as unknown as { gyms: { name: string } | null }).gyms?.name ?? 'Gym'}</small></div><span className="t">{fmtDate(a.payment_date)}</span></div>
           ))}
@@ -85,7 +85,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
 
       <div className="panel">
         <div className="panel-h">
-          <div><h3>Gyms</h3><div className="sub">{gyms} total · {trial} on trial · {pastDue} past due</div></div>
+          <div><h2>Gyms</h2><div className="sub">{gyms} total · {trial} on trial · {pastDue} past due</div></div>
           <div style={{ display: 'flex', gap: 8 }}>
             {GYM_FILTERS.map(([k, label]) => (
               <Link key={k} href={k === 'all' ? sa() : sa(`?f=${k}`)} className={gymFilter === k ? 'gf-chip active' : 'gf-chip'} style={{ textDecoration: 'none' }}>{label}</Link>

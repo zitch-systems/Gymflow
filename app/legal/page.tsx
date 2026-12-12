@@ -38,7 +38,7 @@ export default function LegalPage() {
 
       <section className="blk">
         <div className="wrap legal-layout">
-          <nav className="legal-nav">
+          <nav className="legal-nav" aria-label="Legal sections">
             <a href="#privacy" className="cur"><Lock strokeWidth={1.75} /> Privacy</a>
             <a href="#terms"><FileText strokeWidth={1.75} /> Terms of Service</a>
             <a href="#waiver"><ClipboardCheck strokeWidth={1.75} /> Liability Waiver</a>

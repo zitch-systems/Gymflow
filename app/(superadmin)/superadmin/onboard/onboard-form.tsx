@@ -5,6 +5,7 @@ import { UserPlus, Check, AlertCircle } from 'lucide-react';
 import { provisionGym, type OnboardState } from '@/lib/actions/onboard';
 import { PLATFORM_PLANS, PLAN_TIERS, DEFAULT_CYCLE, CYCLE_SUFFIX, planPrice } from '@/lib/platform-plans';
 import { fmtNaira } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
 
 const initial: OnboardState = { ok: false, error: null };
 
@@ -17,25 +18,26 @@ const PLAN_OPTIONS = PLAN_TIERS.map((tier) => ({
 
 export function OnboardForm() {
   const [state, action, pending] = useActionState(provisionGym, initial);
+  const keep = useKeepFormValues(state);
 
   return (
-    <form className="panel" action={action}>
+    <form {...keep} className="panel" action={action}>
       <div className="panel-title">Gym details</div>
       <div className="panel-desc">The basics — we provision the subdomain instantly.</div>
       <div className="frow">
-        <div className="gf-form-group"><label className="gf-form-label">Gym name</label><input className="gf-input" name="name" placeholder="e.g. Summit Fitness" required /></div>
-        <div className="gf-form-group"><label className="gf-form-label">Subdomain</label><input className="gf-input" name="slug" placeholder="summit" required /></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-name">Gym name</label><input id="onboard-name" className="gf-input" name="name" placeholder="e.g. Summit Fitness" required /></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-slug">Subdomain</label><input id="onboard-slug" className="gf-input" name="slug" placeholder="summit" required /></div>
       </div>
       <div className="frow">
-        <div className="gf-form-group"><label className="gf-form-label">City</label><input className="gf-input" name="city" placeholder="Lagos" /></div>
-        <div className="gf-form-group"><label className="gf-form-label">Plan</label><select className="gf-select" name="plan">{PLAN_OPTIONS.map((p) => <option key={p.tier} value={p.tier}>{p.label}</option>)}</select></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-city">City</label><input id="onboard-city" className="gf-input" name="city" placeholder="Lagos" /></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-plan">Plan</label><select id="onboard-plan" className="gf-select" name="plan">{PLAN_OPTIONS.map((p) => <option key={p.tier} value={p.tier}>{p.label}</option>)}</select></div>
       </div>
       <div className="frow">
-        <div className="gf-form-group"><label className="gf-form-label">Owner name</label><input className="gf-input" name="owner_name" placeholder="Owner full name" /></div>
-        <div className="gf-form-group"><label className="gf-form-label">Owner email</label><input className="gf-input" type="email" name="owner_email" placeholder="owner@gym.ng" /></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-owner-name">Owner name</label><input id="onboard-owner-name" className="gf-input" name="owner_name" placeholder="Owner full name" /></div>
+        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-owner-email">Owner email</label><input id="onboard-owner-email" className="gf-input" type="email" name="owner_email" placeholder="owner@gym.ng" /></div>
       </div>
-      {state.error && <p style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '0 0 12px' }}><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
-      {state.ok && <p style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-brand)', fontSize: '0.84rem', margin: '0 0 12px' }}><Check size={15} strokeWidth={2.4} /> {state.message}</p>}
+      {state.error && <p role="alert" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '0 0 12px' }}><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
+      {state.ok && <p role="status" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-brand)', fontSize: '0.84rem', margin: '0 0 12px' }}><Check size={15} strokeWidth={2.4} /> {state.message}</p>}
       <button className="gf-btn gf-btn-primary" style={{ marginTop: 6 }} type="submit" disabled={pending}>
         <UserPlus strokeWidth={1.9} size={16} /> {pending ? 'Provisioning…' : 'Provision gym'}
       </button>

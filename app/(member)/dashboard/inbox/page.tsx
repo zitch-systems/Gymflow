@@ -58,14 +58,14 @@ export default async function InboxPage() {
     <section className="view on" data-v="notifications">
       <div className="mhead" style={{ justifyContent: 'space-between', paddingBottom: 6 }}>
         <Link href="/dashboard" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back"><ArrowLeft strokeWidth={1.9} /></Link>
-        <strong className="htitle">Notifications</strong>
+        <h1 className="htitle">Notifications</h1>
         <MarkNotificationsRead hasUnread={rows.some((row) => !row.is_read)} />
       </div>
 
       {rows.length === 0 ? (
         <div className="empty">
           <div className="eic"><Bell strokeWidth={1.6} /></div>
-          <h3>No messages yet</h3>
+          <h2>No messages yet</h2>
           <p>Reminders, receipts and gym alerts will appear here.</p>
         </div>
       ) : (
