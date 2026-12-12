@@ -407,7 +407,7 @@ body {
 .gf-sidebar-header { padding: 20px 18px 14px; border-bottom: 1px solid var(--gf-border); flex-shrink: 0; }
 .gf-sidebar-gym-name { margin-top: 10px; font-size: 0.75rem; font-weight: 600; color: var(--gf-text-muted); }
 .gf-sidebar-nav { flex: 1; padding: 10px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
-.gf-sidebar-section { padding: 12px 10px 4px; font-family: var(--gf-font-display); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gf-text-subtle); }
+.gf-sidebar-section { padding: 12px 10px 4px; font-family: var(--gf-font-display); font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gf-text-muted); }
 .gf-nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--gf-radius-xs); color: var(--gf-text-secondary); font-family: var(--gf-font-display); font-size: 0.875rem; font-weight: 500; text-decoration: none; cursor: pointer; border: none; background: none; width: 100%; text-align: left; transition: all var(--gf-t-fast); line-height: 1.4; }
 .gf-nav-item > svg { flex-shrink: 0; color: var(--gf-text-muted); transition: color 0.15s; }
 .gf-nav-item:hover { background: var(--gf-elevated); color: var(--gf-text); }
@@ -1388,7 +1388,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .promo .m { flex: 1; min-width: 0; }
 .ds-member .promo .m strong { font-family: var(--gf-font-display); font-weight: 700; font-size: 0.92rem; display: block; }
 .ds-member .promo .m small { opacity: 0.92; font-size: 0.76rem; }
-.ds-member .promo .pill { background: #fff; color: var(--gf-brand-dark); font-family: var(--gf-font-display); font-weight: 700; font-size: 0.8rem; padding: 8px 18px; border-radius: var(--gf-radius-pill); border: none; cursor: pointer; flex-shrink: 0; }
+.ds-member .promo .pill { background: #fff; color: #10241b; font-family: var(--gf-font-display); font-weight: 700; font-size: 0.8rem; padding: 8px 18px; border-radius: var(--gf-radius-pill); border: none; cursor: pointer; flex-shrink: 0; }
 .ds-member .group { background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 6px 16px; margin-bottom: 14px; }
 .ds-member .row { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-top: 1px solid var(--gf-border); color: var(--gf-text); text-decoration: none; cursor: pointer; }
 .ds-member .row:first-child { border-top: none; }
@@ -1895,13 +1895,13 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .grid2 {grid-template-columns:1fr}
 .ds-admin .zones {grid-template-columns:1fr}
 }
-.ds-admin .plans { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin-bottom:16px; }
+.ds-admin .plans { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:16px; margin-bottom:16px; }
 .ds-admin .plan { background:var(--gf-surface); border:1px solid var(--gf-border); border-radius:var(--gf-radius-lg); padding:24px; display:flex; flex-direction:column; position:relative; transition:all var(--gf-t); }
 .ds-admin .plan:hover { border-color:var(--gf-border-light); }
 .ds-admin .plan.pop { border-color:var(--gf-brand); box-shadow:var(--gf-shadow-glow); }
 .ds-admin .plan-top { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
 .ds-admin .plan .nm { font-family:var(--gf-font-display); font-weight:700; font-size:1.1rem; }
-.ds-admin .plan .amt { font-family:var(--gf-font-display); font-size:2.4rem; font-weight:800; letter-spacing:-0.03em; margin:8px 0 0; }
+.ds-admin .plan .amt { font-family:var(--gf-font-display); font-size:clamp(1.8rem,2.6vw,2.4rem); overflow-wrap:anywhere; font-weight:800; letter-spacing:-0.03em; margin:8px 0 0; }
 .ds-admin .plan .amt small { font-size:0.85rem; color:var(--gf-text-muted); font-weight:500; }
 .ds-admin .plan .desc { color:var(--gf-text-muted); font-size:0.84rem; margin:6px 0 0; }
 .ds-admin .plan-addon { display:flex; align-items:center; gap:6px; margin:10px 0 0; padding:6px 9px; border-radius:var(--gf-radius-sm); background:var(--gf-brand-soft); color:var(--gf-brand); font-size:0.78rem; font-weight:600; }
@@ -2579,7 +2579,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .pf-actions { display:flex; flex-direction:column; gap:10px; margin-top:6px; }
 
 /* Admin attendance buttons */
-.ds-admin .att { display:inline-flex; gap:6px; }
+.ds-admin form.att { display:inline-flex; gap:6px; }
 .ds-admin .att-btn { border:1px solid var(--gf-border); background:var(--gf-surface); color:var(--gf-text-muted); font-family:var(--gf-font-display); font-weight:600; font-size:0.72rem; padding:5px 10px; border-radius:var(--gf-radius-pill); cursor:pointer; transition:all var(--gf-t); white-space:nowrap; }
 .ds-admin .att-btn:disabled { opacity:0.6; }
 .ds-admin .att-btn.ok.on { background:var(--gf-success-soft); color:var(--gf-success); border-color:transparent; }
@@ -3334,3 +3334,24 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
   .ds-admin .bars.bars--dense { gap: 4px; }
   .ds-admin .bars.bars--dense .bcol:nth-child(even) .blbl { visibility: hidden; }
 }
+
+/* ═══════════════ Layout audit (desktop dark + tablet) ═══════════════
+   Stat rows with 3 or 5 cards left an empty slot or a lone card on its own
+   row. Size the row to its card count; where the row is two-up, a trailing
+   odd card spans the full width. */
+.ds-admin .kpis:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, 1fr); }
+.ds-admin .kpis:has(> :nth-child(5):last-child) { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 1100px) {
+  .ds-admin .kpis:has(> :nth-child(3):last-child),
+  .ds-admin .kpis:has(> :nth-child(5):last-child) { grid-template-columns: 1fr 1fr; }
+  .ds-admin .kpis > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+/* Dates in tables broke across three lines on tablets. */
+.ds-admin :is(.tbl, .mtbl, .gt) td { white-space: nowrap; }
+.ds-admin :is(.tbl, .mtbl, .gt) td:first-child { white-space: normal; }
+/* Console pages that used an undefined two-up wrapper or bare paragraphs. */
+.ds-admin .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin-bottom: 16px; }
+@media (max-width: 1000px) { .ds-admin .grid-2 { grid-template-columns: 1fr; } }
+.ds-admin .panel.prose-panel { padding: 20px; }
+.ds-admin .panel.prose-panel > p { margin: 0 0 10px; color: var(--gf-text-secondary); font-size: 0.88rem; line-height: 1.6; max-width: 78ch; }
+.ds-admin .panel.prose-panel > p:last-child { margin-bottom: 0; }

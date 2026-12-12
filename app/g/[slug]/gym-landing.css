@@ -148,7 +148,7 @@
 .gym-public .live .nx { margin-top: 10px; }
 .gym-public .live .nx strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.06rem; letter-spacing: -.02em; }
 .gym-public .live .nx small { display: block; color: var(--gf-text-muted); font-size: .79rem; margin-top: 3px; }
-@media (max-width: 820px) { .gym-public .live-in { grid-template-columns: 1fr; gap: 20px; } }
+@media (max-width: 820px) { .gym-public .live-in { grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; align-items: start; } }
 
 /* ── SECTION ── */
 .gym-public .sec { padding: clamp(52px,7vw,96px) 0; }
@@ -351,6 +351,7 @@
 .gym-public .hero .b-out { color: #fff; border-color: rgba(255,255,255,.3); background: rgba(4,12,9,.24); backdrop-filter: blur(8px); }
 .gym-public .hero .b-out:hover { color: #fff; border-color: var(--accent); }
 .gym-public .hero-facts { display: grid; grid-template-columns: repeat(2,minmax(140px,1fr)); gap: 10px; max-width: 610px; margin-top: 32px; }
+@media (min-width: 761px) { .gym-public .hero-facts:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 .gym-public .hero .fact { min-width: 0; padding: 13px 15px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: rgba(4,12,9,.43); backdrop-filter: blur(10px); }
 .gym-public .hero .fact dt { color: rgba(255,255,255,.5); }
 .gym-public .hero .fact dd { color: #fff; font-size: 1.12rem; overflow-wrap: anywhere; }
@@ -371,7 +372,7 @@
 /* Below-fold rendering work is skipped until the visitor approaches it. */
 .gym-public .sec:nth-of-type(n+3) { content-visibility: auto; contain-intrinsic-size: auto 720px; }
 
-@media (max-width: 820px) {
+@media (max-width: 640px) {
   .gym-public .live { overflow: hidden; }
   .gym-public .live-in {
     display: grid;

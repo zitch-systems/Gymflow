@@ -56,7 +56,7 @@ export default async function PayoutApprovalsPage({ searchParams }: { searchPara
 
   return (
     <>
-      <div className="page-h"><div><h1>Payout approvals</h1><p>Review gym bank-account changes. Approving writes the new bank to the gym and rebuilds the Paystack subaccount.</p></div></div>
+      <div className="page-h"><div><span className="pill-plat">Operations</span><h1>Payout approvals</h1><p>Review gym bank-account changes. Approving writes the new bank to the gym and rebuilds the Paystack subaccount.</p></div></div>
 
       <div className="panel">
         <div className="panel-title">Pending review <span className="gf-badge gf-badge-warning" style={{ marginLeft: 8 }}>{pending.length}</span></div>
