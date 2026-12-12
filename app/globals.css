@@ -3366,3 +3366,25 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
 .ds-member .gf-btn-outline { border-color: var(--gf-brand-ink); }
 /* The shared danger red is tuned for dark surfaces (3.3:1 on white). */
 [data-theme="light"] .ds-member { --gf-danger: #d92641; }
+
+/* ── Member app on desktop ──
+   Below 960px the member app is the phone layout: a 480px column with a bottom
+   tab bar. From 960px the tab bar becomes a left sidebar and the content uses
+   the width — a two-column home, a readable 720px column everywhere else. */
+@media (min-width: 960px) {
+  .ds-member { --gut: 32px; max-width: none; border-left: 0; border-right: 0; }
+  .ds-member:has(> .tabbar) { padding-left: 232px; }
+  .ds-member main { padding-bottom: 48px; }
+  .ds-member .view { max-width: 720px; margin: 0 auto; padding-top: 28px; }
+  .ds-member .view[data-v="home"] { max-width: 1120px; }
+  .ds-member .home-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+  .ds-member .home-grid .col-b > .sect-t:first-child { margin-top: 0; }
+  .ds-member .tabbar { top: 0; bottom: 0; left: 0; right: auto; width: 232px; max-width: none; margin: 0;
+    flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; padding: 28px 14px;
+    border-top: 0; border-right: 1px solid var(--gf-border); }
+  .ds-member .tabbar a { flex: 0 0 auto; flex-direction: row; justify-content: flex-start; gap: 12px;
+    padding: 11px 14px; border-radius: 12px; font-size: 0.9rem; }
+  .ds-member .tabbar a:hover { background: var(--gf-elevated); color: var(--gf-text); }
+  .ds-member .tabbar a.on, .ds-member .tabbar a.on:hover { background: var(--gf-brand-soft); color: var(--gf-brand-ink); }
+  .ds-member .tabbar a svg { width: 20px; height: 20px; flex-shrink: 0; }
+}
