@@ -46,13 +46,13 @@ function fmtDate(d: string | null): string {
 }
 
 const STATUS_LABEL: Record<string, { text: string; color: string }> = {
-  trial: { text: 'Free trial', color: '#4080ff' },
-  active: { text: 'Active', color: '#11d18b' },
-  past_due: { text: 'Payment failed', color: '#ffb020' },
-  cancelling: { text: 'Cancelling', color: '#ffb020' },
-  trial_expired: { text: 'Trial ended', color: '#ff4560' },
-  cancelled: { text: 'Cancelled', color: '#ff4560' },
-  suspended: { text: 'Suspended', color: '#ff4560' },
+  trial: { text: 'Free trial', color: 'var(--gf-info)' },
+  active: { text: 'Active', color: 'var(--gf-success)' },
+  past_due: { text: 'Payment failed', color: 'var(--gf-warning)' },
+  cancelling: { text: 'Cancelling', color: 'var(--gf-warning)' },
+  trial_expired: { text: 'Trial ended', color: 'var(--gf-danger)' },
+  cancelled: { text: 'Cancelled', color: 'var(--gf-danger)' },
+  suspended: { text: 'Suspended', color: 'var(--gf-danger)' },
 };
 
 export default async function AdminBilling({ searchParams }: { searchParams: Promise<{ billing_error?: string; billing_cancelled?: string }> }) {
@@ -95,18 +95,18 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
 
       {sp.billing_error && (
         <div style={{ padding: '12px 16px', borderRadius: 12, background: '#ff456016', border: '1px solid #ff456040', color: 'var(--gf-text)', marginBottom: 18 }}>
-          <strong style={{ color: '#ff4560' }}>Couldn’t cancel:</strong> {sp.billing_error}
+          <strong style={{ color: 'var(--gf-danger)' }}>Couldn’t cancel:</strong> {sp.billing_error}
         </div>
       )}
       {sp.billing_cancelled && (
         <div style={{ padding: '12px 16px', borderRadius: 12, background: '#11d18b16', border: '1px solid #11d18b40', color: 'var(--gf-text)', marginBottom: 18 }}>
-          <strong style={{ color: '#11d18b' }}>Subscription cancelled.</strong> You keep access until the current period ends.
+          <strong style={{ color: 'var(--gf-success)' }}>Subscription cancelled.</strong> You keep access until the current period ends.
         </div>
       )}
 
       {state === 'past_due' && (
         <div style={{ padding: '12px 16px', borderRadius: 12, background: '#ffb02016', border: '1px solid #ffb02040', color: 'var(--gf-text)', marginBottom: 18 }}>
-          <strong style={{ color: '#ffb020' }}>Last payment failed.</strong> Paystack will retry automatically. Update your card on the
+          <strong style={{ color: 'var(--gf-warning)' }}>Last payment failed.</strong> Paystack will retry automatically. Update your card on the
           next charge or re-subscribe below to avoid losing access.
         </div>
       )}

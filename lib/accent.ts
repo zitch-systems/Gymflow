@@ -62,6 +62,11 @@ export type AccentVars = {
   '--accent-soft': string;
   '--accent-glow': string;
   '--accent-ink': string;
+  /** Text-safe accent shades: the accent itself when it already reads at
+   *  4.5:1, otherwise the nearest darker (light theme) or lighter (dark theme)
+   *  shade. gym-landing.css picks one per theme as `--accent-text`. */
+  '--accent-text-light': string;
+  '--accent-text-dark': string;
 };
 
 /** The inline custom properties for the server-rendered page wrapper. Set on the
@@ -77,6 +82,10 @@ export function accentVars(accentColor: string | null | undefined, accentInk: st
     '--accent-soft': `${accent}21`,
     '--accent-glow': `${accent}52`,
     '--accent-ink': ink,
+    // Checked against the accent's own 13% tint over the elevated surface —
+    // the darkest background accent text sits on in each theme.
+    '--accent-text-light': textFor(accent, mix('#f0f0f7', accent, 0.13)),
+    '--accent-text-dark': textFor(accent, mix('#1b1b2b', accent, 0.13)),
   };
 }
 

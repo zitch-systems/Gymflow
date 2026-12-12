@@ -12,8 +12,13 @@
    exactly as they do everywhere else — only the accent is tenant-owned. */
 
 .gym-public { --accent: #11d18b; --accent-l: #4fe3a8; --accent-soft: rgba(17,209,139,.13); --accent-glow: rgba(17,209,139,.32); --accent-ink: #06140d; }
+/* --accent is for fills (buttons, tiles, pins). Text and icons on the page
+   surfaces use --accent-text: a shade of the accent that reads at 4.5:1 in the
+   current theme. Bright accents (lime, amber) are ~2:1 as text on white. */
+.gym-public { --accent-text: var(--accent-text-dark, var(--accent)); }
+[data-theme="light"] .gym-public { --accent-text: var(--accent-text-light, #0a7d52); }
 .gym-public { background: var(--gf-bg); color: var(--gf-text); overflow-x: hidden; }
-.gym-public a { color: var(--accent); text-decoration: none; }
+.gym-public a { color: var(--accent-text); text-decoration: none; }
 .gym-public a:hover { color: var(--accent-l); }
 .gym-public .wrap { max-width: 1200px; margin: 0 auto; padding: 0 clamp(16px,4vw,40px); }
 .gym-public h1, .gym-public h2, .gym-public h3 { font-family: var(--gf-font-display); letter-spacing: -.03em; margin: 0; }
@@ -24,7 +29,7 @@
 .gym-public .b-acc { background: var(--accent); color: var(--accent-ink); box-shadow: 0 6px 20px -6px var(--accent-glow); }
 .gym-public .b-acc:hover { background: var(--accent-l); transform: translateY(-2px); color: var(--accent-ink); }
 .gym-public .b-out { background: transparent; color: var(--gf-text); border-color: var(--gf-border-light); }
-.gym-public .b-out:hover { border-color: var(--accent); color: var(--accent); }
+.gym-public .b-out:hover { border-color: var(--accent-text); color: var(--accent-text); }
 .gym-public .b-wa { background: #25d366; color: #05230f; }
 .gym-public .b-wa:hover { background: #4ae285; transform: translateY(-2px); color: #05230f; }
 .gym-public .b-sm { font-size: .84rem; padding: 10px 18px; }
@@ -74,7 +79,7 @@
    and the theme toggle all drop below 560px, but the way back into your own
    account should not. */
 .gym-public .nav-signin { display: inline-flex; align-items: center; min-height: 44px; flex: none; padding-inline: 2px; color: var(--gf-text-secondary); font-size: .9rem; font-weight: 600; white-space: nowrap; transition: color var(--gf-t); }
-.gym-public .nav-signin:hover { color: var(--accent); }
+.gym-public .nav-signin:hover { color: var(--accent-text); }
 @media (max-width: 1000px) { .gym-public .nav-links { display: none; } }
 @media (max-width: 560px) { .gym-public .nav .open, .gym-public .nav .b-out { display: none; } }
 @media (max-width: 400px) { .gym-public .nav-signin { font-size: .84rem; } }
@@ -154,7 +159,7 @@
 .gym-public .sec { padding: clamp(52px,7vw,96px) 0; }
 .gym-public .sec.alt { background: var(--gf-surface); border-top: 1px solid var(--gf-border); border-bottom: 1px solid var(--gf-border); }
 .gym-public .sh { margin-bottom: clamp(28px,4vw,44px); display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
-.gym-public .eb { font-family: var(--gf-font-display); font-weight: 700; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.gym-public .eb { font-family: var(--gf-font-display); font-weight: 700; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--accent-text); }
 .gym-public .sh h2, .gym-public .sech2 { font-size: clamp(1.7rem,3.6vw,2.7rem); font-weight: 800; line-height: 1.04; margin: 11px 0 0; }
 .gym-public .sh p, .gym-public .secp { color: var(--gf-text-secondary); font-size: .98rem; line-height: 1.6; margin: 12px 0 0; max-width: 52ch; }
 
@@ -171,12 +176,12 @@
 .gym-public .plan .save.plain { color: var(--gf-text-muted); }
 .gym-public .plan ul { list-style: none; padding: 0; margin: 20px 0 24px; display: flex; flex-direction: column; gap: 11px; flex: 1; }
 .gym-public .plan li { display: flex; gap: 10px; font-size: .9rem; color: var(--gf-text-secondary); line-height: 1.45; }
-.gym-public .plan li svg { width: 16px; height: 16px; color: var(--accent); flex: none; margin-top: 2px; }
+.gym-public .plan li svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; margin-top: 2px; }
 /* Optional extra on a plan (private trainer). Sits below the feature list and
    above the CTA, tinted so it reads as an add-on rather than another included
    feature — the price above it is still what joining costs. */
 .gym-public .plan-extra { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--gf-text-secondary); font-size: .84rem; line-height: 1.4; }
-.gym-public .plan-extra svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.gym-public .plan-extra svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; }
 .gym-public .plan-extra b { color: var(--gf-text); font-family: var(--gf-font-display); }
 .gym-public .paynote { display: flex; align-items: center; gap: 9px; margin-top: 22px; color: var(--gf-text-muted); font-size: .82rem; flex-wrap: wrap; }
 .gym-public .paynote svg { width: 15px; height: 15px; color: var(--gf-success); }
@@ -191,7 +196,7 @@
 .gym-public .tt-row .cn { font-family: var(--gf-font-display); font-weight: 700; font-size: 1rem; letter-spacing: -.01em; }
 .gym-public .tt-row .cn small { display: block; font-family: var(--gf-font-body); font-weight: 400; color: var(--gf-text-muted); font-size: .79rem; margin-top: 2px; letter-spacing: 0; }
 .gym-public .tt-row .co { display: flex; align-items: center; gap: 9px; color: var(--gf-text-secondary); font-size: .87rem; }
-.gym-public .tt-row .co .av { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; flex: none; }
+.gym-public .tt-row .co .av { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; flex: none; }
 .gym-public .spots { font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; padding: 5px 11px; border-radius: var(--gf-radius-pill); white-space: nowrap; }
 .gym-public .spots.ok { color: var(--gf-success); background: var(--gf-success-soft); }
 .gym-public .spots.low { color: var(--gf-warning); background: var(--gf-warning-soft); }
@@ -220,10 +225,10 @@
 .gym-public .coaches { display: grid; grid-template-columns: repeat(3,1fr); gap: 16px; }
 .gym-public .coach { background: var(--gf-bg); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 24px; display: flex; gap: 16px; align-items: center; }
 .gym-public .sec.alt .coach { background: var(--gf-elevated); }
-.gym-public .coach .av { width: 60px; height: 60px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.35rem; flex: none; overflow: hidden; }
+.gym-public .coach .av { width: 60px; height: 60px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.35rem; flex: none; overflow: hidden; }
 .gym-public .coach .av img { width: 100%; height: 100%; object-fit: cover; }
 .gym-public .coach strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: 1.04rem; letter-spacing: -.02em; }
-.gym-public .coach small { display: block; color: var(--accent); font-size: .79rem; font-weight: 600; margin-top: 3px; }
+.gym-public .coach small { display: block; color: var(--accent-text); font-size: .79rem; font-weight: 600; margin-top: 3px; }
 .gym-public .coach p { margin: 8px 0 0; color: var(--gf-text-secondary); font-size: .86rem; line-height: 1.5; }
 @media (max-width: 860px) { .gym-public .coaches { grid-template-columns: 1fr; } }
 
@@ -237,7 +242,7 @@
 .gym-public .hours span:first-child { color: var(--gf-text-secondary); }
 .gym-public .hours span:last-child { font-family: var(--gf-font-mono); font-size: .85rem; }
 .gym-public .addr { display: flex; gap: 13px; margin-bottom: 20px; }
-.gym-public .addr .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+.gym-public .addr .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .gym-public .addr .ic svg { width: 19px; height: 19px; }
 .gym-public .addr strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: .98rem; color: var(--gf-text); }
 .gym-public .addr small { display: block; color: var(--gf-text-secondary); font-size: .87rem; margin-top: 3px; line-height: 1.5; }
@@ -257,12 +262,12 @@
 .gym-public .app-vis .nmx small { color: var(--gf-text-muted); font-size: .78rem; }
 .gym-public .app-feats { list-style: none; padding: 0; margin: 20px 0 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 11px 20px; }
 .gym-public .app-feats li { display: flex; gap: 9px; align-items: flex-start; font-size: .9rem; color: var(--gf-text-secondary); line-height: 1.45; }
-.gym-public .app-feats li svg { width: 16px; height: 16px; color: var(--accent); flex: none; margin-top: 2px; }
+.gym-public .app-feats li svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; margin-top: 2px; }
 .gym-public .inst { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .gym-public .ins { background: var(--gf-bg); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 20px; }
 .gym-public .sec.alt .ins { background: var(--gf-elevated); }
 .gym-public .ins .hd { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
-.gym-public .ins .hd .ic { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+.gym-public .ins .hd .ic { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .gym-public .ins .hd .ic svg { width: 17px; height: 17px; }
 .gym-public .ins .hd strong { font-family: var(--gf-font-display); font-weight: 700; font-size: .94rem; letter-spacing: -.01em; }
 .gym-public .ins ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
@@ -288,7 +293,7 @@
 .gym-public .f-top { display: flex; justify-content: space-between; gap: 28px; flex-wrap: wrap; }
 .gym-public .f-links { display: flex; gap: 30px; flex-wrap: wrap; }
 .gym-public .f-links a { color: var(--gf-text-secondary); font-size: .89rem; }
-.gym-public .f-links a:hover { color: var(--accent); }
+.gym-public .f-links a:hover { color: var(--accent-text); }
 .gym-public .f-base { border-top: 1px solid var(--gf-border); margin-top: 30px; padding-top: 22px; display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--gf-text-muted); font-size: .79rem; }
 /* The one and only place GymFlow appears on a tenant page. */
 .gym-public .pw { display: inline-flex; align-items: center; gap: 8px; color: var(--gf-text-muted); }
@@ -304,7 +309,7 @@
 
 /* theme toggle in nav */
 .gym-public .th { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--gf-border); background: var(--gf-elevated); color: var(--gf-text-secondary); display: grid; place-items: center; cursor: pointer; flex: none; transition: color var(--gf-t), border-color var(--gf-t); }
-.gym-public .th:hover { color: var(--accent); border-color: var(--accent); }
+.gym-public .th:hover { color: var(--accent-text); border-color: var(--accent); }
 .gym-public .th svg { width: 17px; height: 17px; }
 
 /* anchors clear the sticky nav */
