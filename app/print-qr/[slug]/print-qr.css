@@ -4,6 +4,7 @@
 }
 
 .qr-print-shell {
+  color-scheme: light;
   min-height: 100vh;
   padding: 28px 16px 48px;
   background:
@@ -299,7 +300,11 @@
 
 .qr-poster-footer {
   margin-top: auto;
-  padding-top: clamp(15px, 3vw, 8mm);
+  /* Reset the site-wide `footer` rule (border, 110px bottom padding, themed
+     surface) so the poster stays a light sheet in dark theme and in print. */
+  padding: clamp(15px, 3vw, 8mm) 0 0;
+  border-top: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;

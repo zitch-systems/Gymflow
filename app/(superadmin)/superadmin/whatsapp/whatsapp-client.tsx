@@ -141,7 +141,7 @@ function GymRow({ g }: { g: GymChannelRow }) {
       <input type="hidden" name="flag" value={name} />
       <input type="hidden" name="value" value={on ? 'false' : 'true'} />
       <button
-        className={`gf-btn gf-btn-sm${on ? ' gf-btn-primary' : ''}`}
+        className={`gf-btn gf-btn-sm ${on ? 'gf-btn-primary' : 'gf-btn-secondary'}`}
         type="submit"
         disabled={pending}
         title={`${on ? 'Turn off' : 'Turn on'} ${label} for ${g.name}`}
