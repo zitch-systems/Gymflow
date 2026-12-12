@@ -147,7 +147,7 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
             <Power size={13} strokeWidth={2} /> {togglePending ? '…' : p.enabled ? 'Disable' : 'Enable'}
           </button>
         </form>
-        <button className="gf-btn gf-btn-sm" type="button" onClick={onToggleOpen} aria-expanded={open}>
+        <button className="gf-btn gf-btn-secondary gf-btn-sm" type="button" onClick={onToggleOpen} aria-expanded={open}>
           {open ? 'Close' : 'Configure'}
         </button>
       </div>
@@ -193,7 +193,7 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
                 {savePending ? 'Saving…' : 'Save'}
               </button>
               {p.docsUrl && (
-                <a className="gf-btn gf-btn-sm" href={p.docsUrl} target="_blank" rel="noopener noreferrer">
+                <a className="gf-btn gf-btn-secondary gf-btn-sm" href={p.docsUrl} target="_blank" rel="noopener noreferrer">
                   <ExternalLink size={13} strokeWidth={2} /> Vendor docs
                 </a>
               )}
