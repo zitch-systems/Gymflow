@@ -21,7 +21,7 @@
 import type { Config } from '../config.js';
 import { graphGet, graphPost } from '../metaClient.js';
 import type { GetBusinessEncryptionInput, SetBusinessEncryptionInput } from '../schemas.js';
-import { assertConfirmed } from './writes.js';
+import { assertConfirmed, assertGymflowPhoneNumber } from './writes.js';
 
 export interface BusinessEncryptionResult {
   phoneNumberId: string;
@@ -76,6 +76,7 @@ export async function setBusinessEncryption(
 ): Promise<SetBusinessEncryptionResult> {
   const phoneNumberId = input.phoneNumberId ?? config.metaPhoneNumberId;
   assertConfirmed(config, phoneNumberId, input.confirm);
+  await assertGymflowPhoneNumber(config, phoneNumberId);
   const res = (await graphPost(config, `${phoneNumberId}/whatsapp_business_encryption`, {
     business_public_key: input.businessPublicKey,
   })) as { success?: boolean };

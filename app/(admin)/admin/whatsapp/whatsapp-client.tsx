@@ -301,7 +301,7 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
       <form ref={formRef} action={replyAction}>
         <input type="hidden" name="contact_id" value={contactId} />
         <div className="gf-form-group">
-          <textarea className="gf-input" name="body" rows={2} placeholder="Type a reply…" required style={{ resize: 'vertical' }} />
+          <textarea className="gf-input" name="body" rows={2} placeholder="Type a reply…" aria-label="Reply message" required style={{ resize: 'vertical' }} />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="gf-btn gf-btn-primary gf-btn-sm" type="submit" disabled={replyPending}>

@@ -1,5 +1,6 @@
 'use server';
 
+import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -24,8 +25,13 @@ const STAFF_ROLES = new Set(['manager', 'front_desk', 'accountant', 'instructor'
 // instructor/member/platform_admin). front_desk & accountant map to 'staff'.
 const PROFILE_ROLE: Record<string, string> = { manager: 'manager', instructor: 'instructor', front_desk: 'staff', accountant: 'staff' };
 
+// Shown once and mailed, so it has to be unguessable: Math.random() is not a
+// CSPRNG and its output can be predicted from a few samples.
 function tempPassword(): string {
-  return `Gym-${Math.random().toString(36).slice(2, 8)}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let body = '';
+  for (let i = 0; i < 12; i++) body += alphabet[randomInt(alphabet.length)];
+  return `Gym-${body.slice(0, 6)}-${body.slice(6)}`;
 }
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -370,10 +376,28 @@ export async function resetStaffPassword(_prev: StaffState, formData: FormData):
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
 
-  // Target must be staff at THIS gym and never the owner.
-  const { data: link } = await admin.from('gym_staff_links').select('id, role').eq('user_id', targetUserId).eq('gym_id', gymId).maybeSingle();
-  if (!link) return { ok: false, error: 'That person isn’t staff at this gym.' };
-  if ((link as { role: string }).role === 'gym_owner') return { ok: false, error: 'The gym owner’s password can’t be reset here.' };
+  // Target must be ACTIVE staff at THIS gym and never the owner. A person can
+  // hold more than one link here (unique on gym, user, role), so read them all.
+  const { data: links } = await admin.from('gym_staff_links').select('id, role, is_active').eq('user_id', targetUserId).eq('gym_id', gymId);
+  const here = ((links ?? []) as { role: string; is_active: boolean }[]);
+  if (!here.some((l) => l.is_active)) return { ok: false, error: 'That person isn’t active staff at this gym.' };
+  if (here.some((l) => l.role === 'gym_owner')) return { ok: false, error: 'The gym owner’s password can’t be reset here.' };
+
+  // One login is shared across every gym a person belongs to. Resetting it
+  // hands this manager the whole account, so it is only allowed when the
+  // account has no footing anywhere else: no staff or member link at another
+  // gym and no platform-admin seat. Anyone else resets their own password.
+  const [otherStaff, otherMember, platformSeat] = await Promise.all([
+    admin.from('gym_staff_links').select('id', { count: 'exact', head: true }).eq('user_id', targetUserId).neq('gym_id', gymId),
+    admin.from('gym_member_links').select('id', { count: 'exact', head: true }).eq('user_id', targetUserId).neq('gym_id', gymId),
+    admin.from('platform_admins').select('user_id', { count: 'exact', head: true }).eq('user_id', targetUserId),
+  ]);
+  if (otherStaff.error || otherMember.error || platformSeat.error) {
+    return { ok: false, error: 'Could not check this account. Try again.' };
+  }
+  if ((otherStaff.count ?? 0) > 0 || (otherMember.count ?? 0) > 0 || (platformSeat.count ?? 0) > 0) {
+    return { ok: false, error: 'This person’s login is also used outside this gym, so it can’t be reset here. Ask them to use “Forgot password?” on the login page.' };
+  }
 
   // Unconditional (not staffContact): the address is returned in the state so
   // the manager can hand the password over in person, which is the flow whether

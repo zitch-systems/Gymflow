@@ -48,8 +48,9 @@ startRateLimiterSweep(ipLimiter);
 
 app.use(ipRateLimitMiddleware(ipLimiter), buildOAuthRouter(config));
 
+// The per-IP limiter is already mounted for every path just above; adding it
+// here again would charge two tokens per request and halve the real limit.
 const authenticated = [
-  ipRateLimitMiddleware(ipLimiter),
   requireApiKey(config),
   rateLimitMiddleware(config, limiter),
 ];

@@ -444,6 +444,16 @@ async function onSubscriptionEnd(admin: Admin, data: Json): Promise<Result> {
     status: newStatus, updated_at: new Date().toISOString(),
   }).eq('id', sub.id).eq('status', sub.status ?? '');
   if (endErr) return { ok: false, handled: true, error: endErr.message };
+  // Release the opt-in record too, exactly as a member-initiated cancel does
+  // (lib/member-billing-core.ts). Left 'fulfilled', it still counts as a live
+  // mandate, and the member whose bank or card ended the subscription could
+  // never switch auto-renew back on at this gym.
+  if (sub.gym_id && sub.member_id) {
+    const { error: intentErr } = await admin.from('member_auto_renewal_intents')
+      .update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
+      .eq('gym_id', sub.gym_id).eq('member_id', sub.member_id).eq('state', 'fulfilled');
+    if (intentErr) return { ok: false, handled: true, error: intentErr.message };
+  }
 
   // The mandate is gone either way — whether access lapsed with it or still has
   // paid-for time on it. Silence here is how a member discovers the card stopped

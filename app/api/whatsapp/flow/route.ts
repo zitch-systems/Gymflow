@@ -25,6 +25,7 @@ import {
 import { contactByWaId, linkContact } from '@/lib/whatsapp/contacts';
 import { gymById } from '@/lib/whatsapp/settings';
 import { captureServerEvent } from '@/lib/server-error';
+import { rateLimit } from '@/lib/rate-limit';
 
 // Meta Flows data-exchange endpoint.
 //
@@ -220,6 +221,20 @@ async function handleResend(admin: ReturnType<typeof createAdminClient>, session
 
   const fullName = str(session.data?.full_name);
   const decoy = readDecoy(session.data?.decoy);
+  // Every resend mints a fresh code with a fresh attempt allowance, so an
+  // unlimited resend is an unlimited number of guesses at the code (and an
+  // email cannon aimed at whoever owns the address). Same ceiling as sign-up
+  // itself, and applied identically to the decoy path so the limit says
+  // nothing about whether the address is registered.
+  const [waOk, emailOk] = await Promise.all([
+    rateLimit(`wa-resend:wa:${session.wa_id}`, 5, 3600),
+    rateLimit(`wa-resend:email:${email.toLowerCase()}`, 5, 3600),
+  ]);
+  if (!waOk || !emailOk) {
+    return atLeast(FLOW_RESPONSE_FLOOR_MS.resend, async () => screen(SCREEN.verifyEmail, {
+      email, error: 'Too many codes requested. Please wait an hour and try again.', notice: '',
+    }));
+  }
   const res = await atLeast(FLOW_RESPONSE_FLOOR_MS.resend, async () => {
     if (!decoy) {
       return issueEmailOtp(admin, {

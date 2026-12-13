@@ -10,7 +10,9 @@ const INIT: ActionState = { ok: false, error: null };
 // Must match MIN_DAYS_TO_FREEZE in lib/actions/freeze.ts.
 const MIN_DAYS_TO_FREEZE = 7;
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+// WAT calendar day, not UTC: between midnight and 01:00 Lagos time the UTC
+// date is still yesterday, which pre-filled and min-bounded the pickers a day early.
+const iso = (d: Date) => watDateISO(d);
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
 

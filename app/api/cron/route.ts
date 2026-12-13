@@ -10,11 +10,19 @@ import { classesToday, freezeResumed, MEMBER_TEMPLATES, type ClassFacts } from '
 import { trialEnded, trialEnding } from '@/lib/email/templates/platform';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { markJobFailed, markJobStarted, markJobSucceeded } from '@/lib/operational-jobs';
+import { chunksOf, readBoundedPages } from '@/lib/paged-query';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 type Admin = NonNullable<ReturnType<typeof adminOrNull>>;
+
+// Renewal reminders: how many subscriptions one run will look at, how many it
+// claims and delivers at a time, and how long it may spend doing so before the
+// rest is left for the next run (the route has 60s for everything it does).
+const RENEWAL_SCAN_MAX = 20_000;
+const RENEWAL_BATCH = 100;
+const RENEWAL_BUDGET_MS = 30_000;
 
 // Constant-time compare that doesn't leak length (hash both to a fixed width
 // first) — guards the secret comparison against timing side-channels.
@@ -111,72 +119,84 @@ export async function GET(req: Request) {
     const in3 = watDay(3);
     const cutoff = new Date(Date.now() - 3 * 86_400_000).toISOString();
 
-    const { data: subs, error: subsError } = await admin.from('member_subscriptions')
-      .select('id, member_id, gym_id, end_date')
-      .eq('status', 'active').gte('end_date', today).lte('end_date', in3);
-    if (subsError) throw new Error(`Renewal scan failed: ${subsError.message}`);
+    // Paged: the API returns at most 1,000 rows per request, and a busy
+    // platform has more than that expiring inside three days.
+    type DueSub = { id: string; member_id: string | null; gym_id: string | null; end_date: string | null };
+    let subs: DueSub[];
+    try {
+      ({ rows: subs } = await readBoundedPages<DueSub>((from, to) => admin.from('member_subscriptions')
+        .select('id, member_id, gym_id, end_date')
+        .eq('status', 'active').gte('end_date', today).lte('end_date', in3)
+        .order('id', { ascending: true }).range(from, to), RENEWAL_SCAN_MAX));
+    } catch (e) {
+      throw new Error(`Renewal scan failed: ${(e as Error).message}`);
+    }
 
-    const due = (subs ?? []).filter((s) => s.member_id && s.end_date);
-    if (due.length) {
-      // Batch the dedup into ONE query (was a SELECT per subscription → N+1 that
-      // could exceed the 60s budget on large platforms), then bulk-insert.
+    const due = subs.filter((s) => s.member_id && s.end_date);
+    // Work through the due list in batches. Each batch is deduplicated,
+    // claimed in the notifications ledger and delivered before the next one
+    // starts, so a reminder is never recorded as sent without a delivery
+    // attempt. (The whole list used to be claimed up front while only the
+    // first 200 were delivered; everyone past 200 was marked reminded and
+    // heard nothing.) When the time budget runs out the rest stay unclaimed
+    // and the next run picks them up.
+    const renewalDeadline = Date.now() + RENEWAL_BUDGET_MS;
+    for (const batch of chunksOf(due, RENEWAL_BATCH)) {
+      if (Date.now() > renewalDeadline) { bestEffortWarnings++; break; }
+      // Dedup per batch: one bounded `in` list instead of every due member in
+      // a single URL, which outgrew the request-line limit.
       const { data: dupes, error: dupesError } = await admin.from('notifications')
         .select('user_id, metadata->>subscription_id')
         .eq('type', 'warning').gte('created_at', cutoff)
-        .in('user_id', due.map((s) => s.member_id as string));
+        .in('user_id', [...new Set(batch.map((s) => s.member_id as string))])
+        .limit(1000);
       if (dupesError) throw new Error(`Renewal deduplication failed: ${dupesError.message}`);
       const seen = new Set(
         (dupes ?? []).map((d: { user_id: string | null; subscription_id?: string | null }) => `${d.user_id}:${d.subscription_id}`),
       );
-      const rows = due
-        .filter((s) => !seen.has(`${s.member_id}:${s.id}`))
-        .map((s) => {
-          const days = Math.max(0, Math.ceil((new Date(s.end_date as string).getTime() - Date.now()) / 86_400_000));
-          return {
-            gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
-            title: 'Membership expiring soon',
-            body: `Your membership ends in ${days} day${days === 1 ? '' : 's'}. Renew to keep training.`,
-            metadata: { kind: 'renewal_reminder', subscription_id: s.id },
-          };
-        });
-      if (rows.length) {
-        // Resolve delivery prerequisites before claiming the reminder in the
-        // dedupe ledger. A failed lookup can then be retried on the next run.
-        const fresh = due.filter((s) => !seen.has(`${s.member_id}:${s.id}`)).slice(0, 200);
-        const gymIds = [...new Set(fresh.map((s) => s.gym_id as string))];
-        const [{ data: contacts, error: contactsError }, { data: gyms, error: gymsError }] = await Promise.all([
-          admin.from('profiles').select('id, email, phone, full_name, notification_email').in('id', fresh.map((s) => s.member_id as string)),
-          admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', gymIds).not('status', 'in', OFFLINE_GYM_FILTER),
-        ]);
-        if (contactsError) throw new Error(`Renewal contact lookup failed: ${contactsError.message}`);
-        if (gymsError) throw new Error(`Renewal gym lookup failed: ${gymsError.message}`);
+      const fresh = batch.filter((s) => !seen.has(`${s.member_id}:${s.id}`));
+      if (!fresh.length) continue;
+      const daysLeft = (s: DueSub) => Math.max(0, Math.ceil((new Date(s.end_date as string).getTime() - Date.now()) / 86_400_000));
 
-        const { error } = await admin.from('notifications').insert(rows);
-        if (error) throw new Error(`Renewal notification write failed: ${error.message}`);
-        {
-          remindersCreated = rows.length;
-          // External fan-out (email all tiers, WhatsApp Growth+ — lib/notify
-          // applies the per-gym toggles). Batched contact + gym lookups, then
-          // bounded-parallel delivery capped so the run stays inside the 60s
-          // budget even on a big platform day.
-          const contactById = new Map((contacts ?? []).map((c) => [c.id, c]));
-          const gymById = new Map(((gyms ?? []) as unknown as NotifyGym[]).map((g) => [g.id, g]));
-          await inSlices(fresh, 10, async (s) => {
-            const c = contactById.get(s.member_id as string);
-            const g = gymById.get(s.gym_id as string);
-            if (!c || !g) return;
-            const days = Math.max(0, Math.ceil((new Date(s.end_date as string).getTime() - Date.now()) / 86_400_000));
-            await deliverRenewalReminder(
-              g,
-              // memberId is what lets the reminder go out over the WhatsApp
-              // Cloud API into the member's existing thread rather than the
-              // plain Termii fallback.
-              { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
-              { days, endDate: s.end_date },
-            );
-          });
-        }
-      }
+      // Resolve delivery prerequisites before claiming the reminder in the
+      // dedupe ledger. A failed lookup can then be retried on the next run.
+      const gymIds = [...new Set(fresh.map((s) => s.gym_id as string))];
+      const [{ data: contacts, error: contactsError }, { data: gyms, error: gymsError }] = await Promise.all([
+        admin.from('profiles').select('id, email, phone, full_name, notification_email').in('id', [...new Set(fresh.map((s) => s.member_id as string))]),
+        admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', gymIds).not('status', 'in', OFFLINE_GYM_FILTER),
+      ]);
+      if (contactsError) throw new Error(`Renewal contact lookup failed: ${contactsError.message}`);
+      if (gymsError) throw new Error(`Renewal gym lookup failed: ${gymsError.message}`);
+
+      const { error } = await admin.from('notifications').insert(fresh.map((s) => {
+        const days = daysLeft(s);
+        return {
+          gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
+          title: 'Membership expiring soon',
+          body: `Your membership ends in ${days} day${days === 1 ? '' : 's'}. Renew to keep training.`,
+          metadata: { kind: 'renewal_reminder', subscription_id: s.id },
+        };
+      }));
+      if (error) throw new Error(`Renewal notification write failed: ${error.message}`);
+      remindersCreated += fresh.length;
+
+      // External fan-out (email all tiers, WhatsApp Growth+ — lib/notify
+      // applies the per-gym toggles), bounded-parallel.
+      const contactById = new Map((contacts ?? []).map((c) => [c.id, c]));
+      const gymById = new Map(((gyms ?? []) as unknown as NotifyGym[]).map((g) => [g.id, g]));
+      await inSlices(fresh, 10, async (s) => {
+        const c = contactById.get(s.member_id as string);
+        const g = gymById.get(s.gym_id as string);
+        if (!c || !g) return;
+        await deliverRenewalReminder(
+          g,
+          // memberId is what lets the reminder go out over the WhatsApp
+          // Cloud API into the member's existing thread rather than the
+          // plain Termii fallback.
+          { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
+          { days: daysLeft(s), endDate: s.end_date },
+        );
+      });
     }
   }
 

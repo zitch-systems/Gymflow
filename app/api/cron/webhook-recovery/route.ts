@@ -2,6 +2,7 @@ import { cronAuthorized } from '@/lib/cron-auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { claimPaystackEvents, processClaimedPaystackEvent } from '@/lib/webhook-recovery';
 import { markJobFailed, markJobStarted, markJobSucceeded } from '@/lib/operational-jobs';
+import { chunksOf } from '@/lib/paged-query';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -36,8 +37,12 @@ export async function GET(req: Request) {
       .order('completed_at', { ascending: true }).limit(1000);
     if (staleError) throw new Error('could not inspect completed payment recovery retention');
     const staleHashes = (stale ?? []).map((row) => (row as { body_hash: string }).body_hash);
-    if (staleHashes.length) {
-      const { error: deleteError } = await admin.from('payment_webhook_jobs').delete().in('body_hash', staleHashes);
+    // In slices: a thousand 64-character hashes in one `in` list is a ~67KB
+    // request line, which the API rejects — and the throw below then failed
+    // the whole run on the very day retention first had real work to do.
+    for (const slice of chunksOf(staleHashes, 100)) {
+      const { error: deleteError } = await admin.from('payment_webhook_jobs').delete()
+        .eq('status', 'completed').in('body_hash', slice);
       if (deleteError) throw new Error('could not apply payment recovery retention');
     }
 

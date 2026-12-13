@@ -26,12 +26,12 @@ type Props = { initialCheckedIn: boolean; checkedInAt: string | null; history: V
 
 function timeOf(iso: string | null): string | null {
   if (!iso) return null;
-  return new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Africa/Lagos' });
 }
 
 function dayOf(iso: string | null): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(iso).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Africa/Lagos' });
 }
 
 function durationOf(a: string | null, b: string | null): string | null {
