@@ -20,6 +20,9 @@ export type IncomingWhatsAppMessage = {
   actionId: string | null;
   /** Decoded Flow completion payload, for kind 'flow'. */
   flowResponse: Record<string, unknown> | null;
+  /** Meta's message type for kind 'other' (image, audio, document, location…),
+   *  so the reply can say something useful about what was actually sent. */
+  mediaType?: string | null;
   contactName: string | null;
   timestamp: string | null;
 };
@@ -88,7 +91,7 @@ export function extractMessages(payload: Json): IncomingWhatsAppMessage[] {
   return out;
 }
 
-function parseMessage(msg: Json): Pick<IncomingWhatsAppMessage, 'kind' | 'text' | 'actionId' | 'flowResponse'> | null {
+function parseMessage(msg: Json): Pick<IncomingWhatsAppMessage, 'kind' | 'text' | 'actionId' | 'flowResponse' | 'mediaType'> | null {
   const type = str(msg.type);
 
   if (type === 'text') {
@@ -146,9 +149,19 @@ function parseMessage(msg: Json): Pick<IncomingWhatsAppMessage, 'kind' | 'text' 
   // Images, audio, location, stickers, contacts. We do not act on these, but
   // returning them lets the router send a friendly "I can't read that" rather
   // than an unnerving silence.
-  if (type) return { kind: 'other', text: '', actionId: null, flowResponse: null };
+  //
+  // Not everything Meta delivers is the member saying something, though. A
+  // reaction (a thumbs-up on our last message), a "this number changed" system
+  // notice, or a type the Cloud API itself calls unsupported is not a question,
+  // and answering each with "I can only read text here" made a friendly 👍 look
+  // like an error.
+  if (type && SILENT_TYPES.has(type)) return null;
+  if (type) return { kind: 'other', text: '', actionId: null, flowResponse: null, mediaType: type };
   return null;
 }
+
+/** Inbound types that are not a message to answer. */
+const SILENT_TYPES = new Set(['reaction', 'system', 'unsupported', 'ephemeral', 'request_welcome']);
 
 /** Delivery receipts, so the admin tab can show sent → delivered → read. */
 export function extractStatuses(payload: Json): DeliveryStatus[] {

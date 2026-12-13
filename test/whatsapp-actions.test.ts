@@ -562,7 +562,15 @@ function pgrest(client: PoolClient) {
 
       const settle = async () => {
         try {
-          const { rows } = await run();
+          const { rows, fields } = await run();
+          // PostgREST returns a `date` column as 'YYYY-MM-DD'; node-pg parses it
+          // into a Date. The code under test compares those strings, so hand
+          // them back in the shape production does.
+          const dateCols = (fields ?? []).filter((f) => f.dataTypeID === 1082).map((f) => f.name);
+          const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          for (const row of rows as Record<string, unknown>[]) {
+            for (const col of dateCols) if (row[col] instanceof Date) row[col] = iso(row[col] as Date);
+          }
           return { data: rows, error: null };
         } catch (e) {
           return { data: null, error: e as { code?: string; message: string } };
@@ -632,3 +640,113 @@ function pgrest(client: PoolClient) {
     },
   };
 }
+
+describe('conversation upgrades', () => {
+  const expireMembership = (expired: boolean) => asSuperuser((c) => c.query(
+    expired
+      ? `update public.member_subscriptions set start_date = now() - interval '32 days', end_date = now() - interval '2 days' where member_id = $1 and gym_id = $2`
+      : `update public.member_subscriptions set status = 'active', start_date = now(), end_date = now() + interval '30 days' where member_id = $1 and gym_id = $2`,
+    [IDS.memberA, IDS.gymA],
+  ));
+  /** A number that has named its gym but not signed in — someone still deciding. */
+  const seedProspect = () => asSuperuser(async (c) => {
+    await c.query(`delete from public.whatsapp_contacts where id = $1 or wa_id = $2`, [CONTACT_ID, WA_ID]);
+    await c.query(
+      `insert into public.whatsapp_contacts (id, wa_id, active_gym_id) values ($1, $2, $3)`,
+      [CONTACT_ID, WA_ID, IDS.gymA],
+    );
+  });
+
+  beforeEach(async () => {
+    await setMemberPhone(null);
+    await asSuperuser((c) => c.query(`delete from public.check_ins where member_id = $1`, [IDS.memberA]));
+  });
+  afterEach(async () => {
+    await expireMembership(false);
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  });
+
+  it('answers "thanks" with a sign-off, not the whole menu again', async () => {
+    await seedContact(IDS.gymA);
+    await send({ text: 'Thanks', messageId: 'wamid.UP-THANKS' });
+    const body = (await lastOutboundBody()) ?? '';
+    expect(body).toMatch(/welcome/i);
+    expect(body).not.toMatch(/What would you like to do/i);
+  });
+
+  it('tells a lapsed member before they walk to the door, and offers the renewal', async () => {
+    await seedContact(IDS.gymA);
+    await expireMembership(true);
+    await send({ kind: 'list', text: 'Check in', actionId: 'menu:checkin', messageId: 'wamid.UP-LAPSED' });
+    const body = (await lastOutboundBody()) ?? '';
+    expect(body).toMatch(/expired on/i);
+    expect(body).not.toMatch(/scanning the QR/i);
+  });
+
+  it('calls a paused membership paused, not expired', async () => {
+    await seedContact(IDS.gymA);
+    await asSuperuser((c) => c.query(
+      `update public.member_subscriptions set status = 'paused' where member_id = $1 and gym_id = $2`, [IDS.memberA, IDS.gymA],
+    ));
+    await send({ kind: 'list', text: 'Check in', actionId: 'menu:checkin', messageId: 'wamid.UP-PAUSED-1' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/on hold/i);
+    await send({ text: 'status', messageId: 'wamid.UP-PAUSED-2' });
+    const body = (await lastOutboundBody()) ?? '';
+    expect(body).toMatch(/on hold/i);
+    expect(body).not.toMatch(/expired/i);
+  });
+
+  it('still offers the door to a member in good standing', async () => {
+    await seedContact(IDS.gymA);
+    await send({ kind: 'list', text: 'Check in', actionId: 'menu:checkin', messageId: 'wamid.UP-OK' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/scanning the QR/i);
+  });
+
+  it('shows packages and prices to someone who has not signed in yet', async () => {
+    await seedProspect();
+    await send({ text: 'prices', messageId: 'wamid.UP-PRICES' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/Here’s what Gym A offers/);
+
+    // Picking one asks for an account — and never reaches Paystack.
+    await send({ kind: 'list', text: 'Monthly A', actionId: `plan:${IDS.planA}`, messageId: 'wamid.UP-PICK' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/Create your Gym A account/);
+    expect(fetched.filter((u) => u.includes('paystack'))).toEqual([]);
+  });
+
+  it('answers a screenshot with where proof of payment goes, and a voice note with "please type"', async () => {
+    await seedContact(IDS.gymA);
+    await send({ kind: 'other', mediaType: 'image', messageId: 'wamid.UP-IMG' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/proof of a payment/i);
+    await send({ kind: 'other', mediaType: 'audio', messageId: 'wamid.UP-AUDIO' });
+    expect((await lastOutboundBody()) ?? '').toMatch(/voice notes/i);
+  });
+
+  it('retries a send once when Meta answers with a temporary failure, and not on a rejection', async () => {
+    const { sendWhatsAppText } = await import('@/lib/whatsapp/cloud-api');
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-token';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '1245745388626014';
+    const stub = globalThis.fetch;
+    try {
+      const statuses = [503, 200];
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        const status = statuses[calls++] ?? 200;
+        return { ok: status === 200, status, text: async () => 'busy', json: async () => ({ messages: [{ id: 'wamid.OUT' }] }) } as Response;
+      }) as typeof fetch;
+      expect(await sendWhatsAppText({ to: WA_ID, body: 'hello' })).toEqual({ ok: true, messageId: 'wamid.OUT' });
+      expect(calls).toBe(2);
+
+      calls = 0;
+      globalThis.fetch = (async () => {
+        calls++;
+        return { ok: false, status: 400, text: async () => 'bad recipient', json: async () => ({}) } as Response;
+      }) as typeof fetch;
+      const res = await sendWhatsAppText({ to: WA_ID, body: 'hello' });
+      expect(res.ok).toBe(false);
+      expect(calls).toBe(1);
+    } finally {
+      globalThis.fetch = stub;
+    }
+  });
+});

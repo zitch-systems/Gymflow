@@ -116,6 +116,14 @@ describe('extractMessages', () => {
 
   // Media gets a kind so the router can say "I can't read that" rather than
   // leaving the member staring at silence.
+  it('does not treat a reaction or a system notice as a message to answer', () => {
+    expect(extractMessages(envelope({ id: 'wamid.R', from: '2348031234567', type: 'reaction', reaction: { emoji: '👍', message_id: 'wamid.1' } }))).toEqual([]);
+    expect(extractMessages(envelope({ id: 'wamid.S', from: '2348031234567', type: 'system', system: { body: 'changed number' } }))).toEqual([]);
+  });
+  it('keeps the media type so the reply can fit what was sent', () => {
+    const [msg] = extractMessages(envelope({ id: 'wamid.8', from: '2348031234567', type: 'audio', audio: { id: '1' } }));
+    expect(msg.mediaType).toBe('audio');
+  });
   it('reports unsupported media as kind "other"', () => {
     const [msg] = extractMessages(envelope({ id: 'wamid.7', from: '2348031234567', type: 'image', image: { id: '1' } }));
     expect(msg.kind).toBe('other');

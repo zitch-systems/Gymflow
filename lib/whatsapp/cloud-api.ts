@@ -31,6 +31,10 @@ export function whatsappConfigured(): boolean {
   return Boolean(process.env.WHATSAPP_ACCESS_TOKEN && defaultPhoneNumberId());
 }
 
+/** Statuses where Meta did not take the message and a second try is safe. */
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const RETRY_DELAY_MS = 700;
+
 async function send(params: {
   phoneNumberId: string | null | undefined;
   to: string;
@@ -41,24 +45,44 @@ async function send(params: {
   const phoneNumberId = params.phoneNumberId || defaultPhoneNumberId();
   if (!phoneNumberId) return { ok: false, skipped: true, error: 'WhatsApp phone number ID is missing' };
 
-  let res: Response;
-  try {
-    res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: params.to, ...params.message }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout?.(10_000),
-    });
-  } catch (e) {
-    // Network failure or timeout. Surfaced as a normal error so the caller logs
-    // it rather than the whole webhook rejecting and Meta retrying the batch.
-    return { ok: false, error: `WhatsApp request failed: ${(e as Error).message}` };
+  const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`;
+  const body = JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: params.to, ...params.message });
+
+  // One retry, and only when Meta ANSWERED with a status that says the message
+  // was not accepted and trying again is the right thing (rate limit, or a
+  // fault on their side). A member who tapped "Renew" and got silence because
+  // Graph had a bad second is the most common way this channel looks broken.
+  //
+  // A timeout or dropped connection is deliberately NOT retried: the request
+  // may have been accepted before the connection died, and a second attempt
+  // would send the member the same message twice.
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body,
+        cache: 'no-store',
+        signal: AbortSignal.timeout?.(10_000),
+      });
+    } catch (e) {
+      // Network failure or timeout. Surfaced as a normal error so the caller logs
+      // it rather than the whole webhook rejecting and Meta retrying the batch.
+      return { ok: false, error: `WhatsApp request failed: ${(e as Error).message}` };
+    }
+    if (attempt === 0 && RETRYABLE_STATUS.has(res.status)) {
+      await res.text().catch(() => '');
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      continue;
+    }
+    break;
   }
+  if (!res) return { ok: false, error: 'WhatsApp request failed' };
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    return { ok: false, error: `Meta ${res.status}: ${body.slice(0, 500)}` };
+    const text = await res.text().catch(() => '');
+    return { ok: false, error: `Meta ${res.status}: ${text.slice(0, 500)}` };
   }
   const json = (await res.json().catch(() => ({}))) as { messages?: { id?: string }[] };
   return { ok: true, messageId: json.messages?.[0]?.id ?? null };
@@ -239,8 +263,15 @@ export async function sendWhatsAppTemplate(params: {
   });
 }
 
-/** Mark an inbound message read, so the member sees the blue ticks. */
-export async function markRead(params: { phoneNumberId?: string | null; messageId: string }): Promise<void> {
+/**
+ * Mark an inbound message read, so the member sees the blue ticks.
+ *
+ * With `typing`, WhatsApp also shows "typing…" in the chat until our reply
+ * lands (or 25 seconds pass). A payment link or an assistant answer can take a
+ * few seconds, and without it the member is looking at a chat that appears to
+ * have ignored them.
+ */
+export async function markRead(params: { phoneNumberId?: string | null; messageId: string; typing?: boolean }): Promise<void> {
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = params.phoneNumberId || defaultPhoneNumberId();
   if (!token || !phoneNumberId) return;
@@ -248,7 +279,10 @@ export async function markRead(params: { phoneNumberId?: string | null; messageI
     await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: params.messageId }),
+      body: JSON.stringify({
+        messaging_product: 'whatsapp', status: 'read', message_id: params.messageId,
+        ...(params.typing ? { typing_indicator: { type: 'text' } } : {}),
+      }),
       cache: 'no-store',
       signal: AbortSignal.timeout?.(5_000),
     });
