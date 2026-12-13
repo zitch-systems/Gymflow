@@ -55,6 +55,12 @@ const SIGNIN_WORDS = new Set(['signin', 'sign in', 'login', 'log in']);
 const SIGNUP_WORDS = new Set(['signup', 'sign up', 'register', 'join', 'create account']);
 const STOP_WORDS = new Set(['stop', 'unsubscribe', 'opt out', 'optout']);
 const START_WORDS = new Set(['start messages', 'resume', 'opt in', 'optin']);
+// A sign-off, not a request. Answering "thanks" with the whole menu again (or
+// spending an assistant call on it) is the chat equivalent of not listening.
+const THANKS_WORDS = new Set([
+  'thanks', 'thank you', 'thank u', 'thankyou', 'thx', 'ty', 'ok', 'okay', 'k', 'alright',
+  'got it', 'noted', 'no thanks', 'bye', 'goodbye', '👍', '🙏',
+]);
 
 /** Every typed keyword. A gym code that happens to spell one of these (PLAN,
  *  CODE, HELP, …) must not hijack the word, so resolveGym skips the code
@@ -62,6 +68,7 @@ const START_WORDS = new Set(['start messages', 'resume', 'opt in', 'optin']);
 const KEYWORDS = new Set([
   ...HELP_WORDS, ...STATUS_WORDS, ...CHECKIN_WORDS, ...CODE_WORDS, ...RENEW_WORDS, ...SUPPORT_WORDS,
   ...APP_WORDS, ...SITE_WORDS, ...ACCOUNT_WORDS, ...SIGNIN_WORDS, ...SIGNUP_WORDS, ...STOP_WORDS, ...START_WORDS,
+  ...THANKS_WORDS,
 ]);
 
 /** How long a door scan by a not-yet-signed-in member stays redeemable. */
@@ -90,7 +97,10 @@ export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMe
   const contact = await upsertContact(admin, { waId: msg.from, displayName: msg.contactName, inbound: true });
   if (!contact) return;
 
-  if (msg.messageId) void markRead({ phoneNumberId: msg.phoneNumberId, messageId: msg.messageId });
+  // Blue ticks plus "typing…" straight away: the reply can be a few seconds
+  // behind (Paystack, the assistant), and a chat that shows nothing in that
+  // time reads as ignored.
+  if (msg.messageId) void markRead({ phoneNumberId: msg.phoneNumberId, messageId: msg.messageId, typing: true });
 
   const { duplicate } = await logInbound(admin, {
     contactId: contact.id,
@@ -237,9 +247,7 @@ async function route(ctx: Ctx): Promise<void> {
     return ctx.say('Reminders are back on for this number.');
   }
 
-  if (msg.kind === 'other') {
-    return ctx.say('I can only read text here. Send “menu” to see what I can help with.');
-  }
+  if (msg.kind === 'other') return mediaReply(ctx);
 
   // A tap on the "which gym?" picker names the gym by code.
   if (msg.actionId?.startsWith('gymcode:')) {
@@ -345,6 +353,9 @@ async function route(ctx: Ctx): Promise<void> {
     return trainerReply(ctx, gym, memberId, planId);
   }
   if (action === 'menu:menu' || HELP_WORDS.has(typed)) return mainMenu(ctx, gym, settings, memberId);
+  if (THANKS_WORDS.has(typed)) {
+    return ctx.say('You’re welcome. Send “menu” whenever you need me.');
+  }
 
   // Nothing matched. Try the assistant, then fall back to the menu.
   return freeText(ctx, gym, settings, memberId, raw);
@@ -445,8 +456,26 @@ async function unauthenticated(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
   }
   if (action === 'menu:support' || SUPPORT_WORDS.has(word)) return supportReply(ctx, gym, settings);
 
+  // Prices before an account. Someone deciding whether to join asks "how much?"
+  // first, and making them register to find out loses most of them. Looking is
+  // open; paying is what needs the account.
+  if (action === 'menu:renew' || (!action && RENEW_WORDS.has(word))) return prospectPlansReply(ctx, gym);
+  if (action.startsWith('plan:')) {
+    const planId = action.slice('plan:'.length).split(':')[0];
+    const plan = (await planOptions(ctx.admin, gym.id)).find((p) => p.id === planId);
+    return ctx.buttons(
+      plan
+        ? `*${plan.name}* — ${plan.priceLabel} · ${plan.periodLabel}\n\nGood choice. Create your ${gym.name} account to pay for it here — it takes about a minute. Already have one? Sign in.`
+        : `Create your ${gym.name} account to pick a package and pay here. Already have one? Sign in.`,
+      [{ id: 'auth:signup', title: 'Create account' }, { id: 'auth:signin', title: 'Sign in' }],
+    );
+  }
+  if (!action && THANKS_WORDS.has(word)) {
+    return ctx.say('You’re welcome. Send “menu” whenever you need me.');
+  }
+
   await ctx.buttons(
-    `I’m ${gym.name}’s AI-powered WhatsApp assistant on GymFlow — I can check you in, show your membership status, help you renew and more.\n\nSign in if you already train here, or create an account if you’re new. The same email and password work in the GymFlow app.`,
+    `I’m ${gym.name}’s AI-powered WhatsApp assistant on GymFlow — I can check you in, show your membership status, help you renew and more.\n\nSign in if you already train here, or create an account if you’re new. The same email and password work in the GymFlow app.\n\nJust looking? Reply PRICES to see ${gym.name}’s packages.`,
     [
       { id: 'auth:signin', title: 'Sign in' },
       { id: 'auth:signup', title: 'Create account' },
@@ -497,6 +526,12 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
       `You don’t have a membership at ${gym.name} yet. Pick a package to get started.`,
       [{ id: 'menu:renew', title: 'See packages' }, { id: 'menu:support', title: 'Contact gym' }],
     );
+  }
+
+  // A frozen membership is not an expired one, and telling a member who asked
+  // for a pause that they have "expired" sends them to pay for time they own.
+  if (!snap.active && isPaused(snap.status) && snap.endDate >= new Date().toISOString().slice(0, 10)) {
+    return pausedReply(ctx, gym);
   }
 
   if (!snap.active) {
@@ -556,6 +591,23 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
   const state = await visitState(ctx.admin, memberId, gym.id);
   const verb = state.insideNow ? 'Check out' : 'Check in';
+
+  // Say it here, not at the door. Without this a member whose membership had
+  // lapsed was sent to scan the QR (or fetch a code) and only then refused —
+  // standing at reception. Someone already inside is never stopped: they must
+  // always be able to check out (checkin.ts#eligibility).
+  if (!state.insideNow) {
+    const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
+    if (!snap.active && isPaused(snap.status)) return pausedReply(ctx, gym);
+    if (!snap.active) {
+      return ctx.buttons(
+        snap.endDate
+          ? `Your ${gym.name} membership expired on ${fmtDate(snap.endDate)}, so I can’t check you in yet.\n\nRenew now and you can walk straight in — it only takes a minute.`
+          : `You don’t have an active membership at ${gym.name} yet, so I can’t check you in.\n\nPick a package and you can walk straight in.`,
+        [{ id: 'menu:renew', title: snap.endDate ? 'Renew now' : 'See packages' }, { id: 'menu:support', title: 'Contact gym' }],
+      );
+    }
+  }
 
   // A gym that turned QR check-in off has only the front desk. Sending its
   // members to scan a QR it doesn't use would be a dead end.
@@ -618,6 +670,71 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
     })),
     'See packages',
     { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
+  );
+}
+
+const isPaused = (status: string | null) => status === 'paused' || status === 'pause_requested';
+
+async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
+  await ctx.buttons(
+    `Your ${gym.name} membership is on hold (paused), so check-in is off for now. Your remaining days are safe.\n\nSpeak to the front desk when you’re ready to resume.`,
+    [{ id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
+  );
+}
+
+/** The same package list for someone who has not signed in: look, then join. */
+async function prospectPlansReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
+  const plans = await planOptions(ctx.admin, gym.id);
+  if (plans.length === 0) {
+    return ctx.buttons(
+      `${gym.name} hasn’t published its packages here yet. The front desk can tell you the prices.`,
+      [{ id: 'menu:support', title: 'Contact gym' }, { id: 'auth:signup', title: 'Create account' }],
+    );
+  }
+  await ctx.list(
+    `Here’s what ${gym.name} offers. Tap a package to join — you’ll create your account first, then pay securely here.`,
+    plans.map((p) => ({ id: `plan:${p.id}`, title: p.name, description: `${p.priceLabel} · ${p.periodLabel}` })),
+    'See packages',
+    { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
+  );
+}
+
+/**
+ * A message that isn't text. Each gets the answer that fits what people
+ * actually send a gym: a screenshot is nearly always proof of a bank transfer,
+ * a voice note is a question we can't hear, a location is "where are you?".
+ */
+async function mediaReply(ctx: Ctx): Promise<void> {
+  const type = ctx.msg.mediaType ?? '';
+  const gym = ctx.contact.active_gym_id ? await gymById(ctx.admin, ctx.contact.active_gym_id) : null;
+  const settings = gym ? await loadGymWhatsAppSettings(ctx.admin, gym) : null;
+  const desk = gym
+    ? settings?.supportPhone ? `${gym.name} on ${settings.supportPhone}` : `the ${gym.name} front desk`
+    : 'your gym’s front desk';
+
+  if (type === 'image' || type === 'document') {
+    return ctx.buttons(
+      `I can’t open pictures or files here.\n\nIf that’s proof of a payment or transfer, please show it to ${desk} — they confirm those. Paying through “Renew or pay” here updates your membership automatically, with no proof needed.`,
+      [{ id: 'menu:renew', title: 'Renew or pay' }, { id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
+    );
+  }
+  if (type === 'audio' || type === 'video') {
+    return ctx.buttons(
+      'I can’t listen to voice notes or watch videos yet. Please type your question, or open the menu.',
+      [{ id: 'menu:menu', title: 'Menu' }, { id: 'menu:support', title: 'Contact gym' }],
+    );
+  }
+  if (type === 'location') {
+    return ctx.buttons(
+      gym
+        ? `Thanks. For directions and opening hours, see ${gym.name} online:\n${gymHomeUrl(gym)}`
+        : 'Thanks. Send your gym’s code and I’ll point you to its page with directions and opening hours.',
+      [{ id: 'menu:menu', title: 'Menu' }],
+    );
+  }
+  return ctx.buttons(
+    'I can only read text here. Type what you need, or open the menu.',
+    [{ id: 'menu:menu', title: 'Menu' }, { id: 'menu:support', title: 'Contact gym' }],
   );
 }
 
