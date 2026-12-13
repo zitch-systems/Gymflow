@@ -245,6 +245,30 @@ describe('notifications cron correctness controls', () => {
     expect(inserted).toHaveLength(1);
   });
 
+  it('sends an expired notice to every lapsed member, past the first 200', async () => {
+    const lapsed = Array.from({ length: 250 }, (_, i) => ({
+      id: `sub-${i}`, member_id: `member-${i}`, gym_id: 'gym-a', end_date: '2026-10-05', membership_plans: null,
+    }));
+    const recorded: Array<{ user_id: string }> = [];
+    h.expired.mockResolvedValue({ email: true, whatsapp: false });
+    h.responder.mockImplementation((table: string, state: { columns?: string; ops: string[]; inserted?: unknown }) => {
+      if (table === 'member_subscriptions' && state.columns?.includes('membership_plans')) return { data: lapsed, error: null };
+      if (table === 'profiles') return { data: lapsed.map((s) => ({ id: s.member_id, email: null, phone: null, full_name: 'M', notification_email: true })), error: null };
+      if (table === 'gyms' && state.columns === 'id,name') return { data: [{ id: 'gym-a', name: 'Gym A' }], error: null };
+      if (table === 'notifications' && state.ops.includes('insert')) {
+        recorded.push(...(state.inserted as Array<{ user_id: string }>));
+        return { data: null, error: null };
+      }
+      return { data: [], error: null };
+    });
+    const { GET } = await import('../app/api/cron/route');
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ expiredNoticesSent: 250, bestEffortWarnings: 0 });
+    expect(recorded).toHaveLength(250);
+    expect(h.expired).toHaveBeenCalledTimes(250);
+  });
+
   it('does not repeat an expired notice the ledger already holds', async () => {
     h.responder.mockImplementation((table: string, state: { columns?: string }) => {
       if (table === 'member_subscriptions' && state.columns?.includes('membership_plans')) return { data: [

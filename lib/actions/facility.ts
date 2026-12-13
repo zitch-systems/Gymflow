@@ -26,7 +26,7 @@ function cleanDate(v: FormDataEntryValue | null): string | null {
 const EQUIPMENT_STATUS = new Set(['active', 'maintenance', 'retired', 'lost']);
 
 // Create or edit a piece of equipment (owner/manager/staff via the
-// equipment_staff_write RLS policy). Redirects back to the Facility page.
+// equipment_admin_staff_write RLS policy). Redirects back to the Facility page.
 export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState> {
   const id = String(fd.get('id') ?? '') || null;
   const name = String(fd.get('name') ?? '').trim();

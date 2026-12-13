@@ -23,6 +23,7 @@ type Admin = NonNullable<ReturnType<typeof adminOrNull>>;
 const RENEWAL_SCAN_MAX = 20_000;
 const RENEWAL_BATCH = 100;
 const RENEWAL_BUDGET_MS = 30_000;
+const EXPIRED_BUDGET_MS = 12_000;
 
 // Constant-time compare that doesn't leak length (hash both to a fixed width
 // first) — guards the secret comparison against timing side-channels.
@@ -490,13 +491,25 @@ export async function GET(req: Request) {
   if (admin) {
     try {
       const yesterday = watDay(-1);
-      const { data: lapsed, error: lapsedError } = await admin.from('member_subscriptions')
+      // Paged and batched like the reminders above. This used to read one
+      // API page (at most 1,000 rows) and then keep only the first 200; the
+      // query only ever looks at yesterday, so everyone past the cut was
+      // never told. A batch is deduplicated, recorded and delivered before
+      // the next starts; if the time budget runs out the run reports a warning
+      // instead of dropping the rest silently.
+      type LapsedSub = {
+        id: string; member_id: string | null; gym_id: string | null; end_date: string | null;
+        membership_plans: { name: string } | { name: string }[] | null;
+      };
+      const { rows: lapsed, truncated } = await readBoundedPages<LapsedSub>((from, to) => admin.from('member_subscriptions')
         .select('id, member_id, gym_id, end_date, membership_plans(name)')
-        .in('status', ['active', 'past_due', 'expired']).eq('end_date', yesterday);
-      if (lapsedError) throw new Error(lapsedError.message);
+        .in('status', ['active', 'past_due', 'expired']).eq('end_date', yesterday)
+        .order('id', { ascending: true }).range(from, to), RENEWAL_SCAN_MAX);
+      if (truncated) bestEffortWarnings++;
 
-      const ended = (lapsed ?? []).filter((s) => s.member_id && s.gym_id).slice(0, 200);
-      if (ended.length) {
+      const expiredDeadline = Date.now() + EXPIRED_BUDGET_MS;
+      for (const ended of chunksOf(lapsed.filter((s) => s.member_id && s.gym_id), RENEWAL_BATCH)) {
+        if (Date.now() > expiredDeadline) { bestEffortWarnings++; break; }
         const memberIds = [...new Set(ended.map((s) => s.member_id as string))];
         const [{ data: renewed, error: renewedError }, { data: already, error: alreadyError }] = await Promise.all([
           admin.from('member_subscriptions').select('member_id, gym_id')
