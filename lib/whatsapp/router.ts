@@ -5,7 +5,7 @@ import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
   logInbound, logOutbound, markRead,
   sendWhatsAppButtons, sendWhatsAppFlow, sendWhatsAppList, sendWhatsAppText,
-  type WhatsAppSendResult,
+  type ListRow, type ListSection, type WhatsAppSendResult,
 } from '@/lib/whatsapp/cloud-api';
 import {
   clearState, contactByWaId, patchState, setActiveGym, setOptIn, touchContactGym, unlinkContact, upsertContact,
@@ -82,7 +82,7 @@ type Ctx = {
   gymId: string | null;
   say: (body: string, opts?: { kind?: string; authoredBy?: string }) => Promise<void>;
   buttons: (body: string, btns: { id: string; title: string }[], opts?: { header?: string; footer?: string }) => Promise<void>;
-  list: (body: string, rows: { id: string; title: string; description?: string }[], buttonLabel: string, opts?: { header?: string; footer?: string; sectionTitle?: string }) => Promise<void>;
+  list: (body: string, rows: ListRow[], buttonLabel: string, opts?: { header?: string; footer?: string; sectionTitle?: string; sections?: ListSection[] }) => Promise<void>;
   flow: (screen: string, cta: string, body: string, kind: string, data?: Record<string, unknown>) => Promise<void>;
 };
 
@@ -288,7 +288,7 @@ async function route(ctx: Ctx): Promise<void> {
   // button — a loop the member cannot get out of.
   if (msg.actionId === 'auth:nocode') {
     return ctx.buttons(
-      'No problem. Your gym’s code is a short word or number — for example on:\n\n• the invite message or email your gym sent you\n• the GymFlow poster or QR at reception\n• your membership card\n\nAsk anyone at the front desk and they’ll read it out. Send it here and I’ll take it from there.\n\nIf you already have a GymFlow account, you can sign in instead — I’ll find your gym from your account.',
+      'No problem. Your gym code is a short word, like *IRONREP*. You’ll find it:\n\n• in the invite your gym sent you\n• on the GymFlow poster at reception\n• at the front desk — just ask\n\nSend it here when you have it.\n\nAlready have a GymFlow account? Tap *Sign in* and I’ll find your gym for you.',
       [{ id: 'auth:signin', title: 'Sign in' }],
     );
   }
@@ -354,7 +354,7 @@ async function route(ctx: Ctx): Promise<void> {
   }
   if (action === 'menu:menu' || HELP_WORDS.has(typed)) return mainMenu(ctx, gym, settings, memberId);
   if (THANKS_WORDS.has(typed)) {
-    return ctx.say('You’re welcome. Send “menu” whenever you need me.');
+    return ctx.say('You’re welcome 🙂 Send “menu” whenever you need me.');
   }
 
   // Nothing matched. Try the assistant, then fall back to the menu.
@@ -429,7 +429,7 @@ async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   // existing member may well not know their gym's code — signinWithPassword
   // resolves the gym from the account, so they never need it.
   await ctx.buttons(
-    'Welcome to GymFlow — I can check you in, show your membership, and help you renew, right here in WhatsApp.\n\n*What’s your gym’s code?* Reply with it to get started. It’s on your invite, on the poster at reception, or the front desk will tell you.\n\nAlready have a GymFlow account? Tap Sign in — same email and password as the app.',
+    'Welcome to GymFlow 👋\n\nCheck in, see your membership and renew — all from this chat.\n\n*Reply with your gym code to start.* It’s on your invite and on the poster at reception.\n\nAlready have an account? Tap *Sign in*.',
     [
       { id: 'auth:signin', title: 'Sign in' },
       { id: 'auth:nocode', title: 'I don’t have a code' },
@@ -465,57 +465,94 @@ async function unauthenticated(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
     const plan = (await planOptions(ctx.admin, gym.id)).find((p) => p.id === planId);
     return ctx.buttons(
       plan
-        ? `*${plan.name}* — ${plan.priceLabel} · ${plan.periodLabel}\n\nGood choice. Create your ${gym.name} account to pay for it here — it takes about a minute. Already have one? Sign in.`
+        ? `*${plan.name}* · ${plan.priceLabel} ${plan.periodLabel}\n\nGood choice. Create your ${gym.name} account to pay for it here — it takes about a minute.\n\nAlready have an account? Tap *Sign in*.`
         : `Create your ${gym.name} account to pick a package and pay here. Already have one? Sign in.`,
-      [{ id: 'auth:signup', title: 'Create account' }, { id: 'auth:signin', title: 'Sign in' }],
+      [{ id: 'auth:signup', title: 'Create account' }, { id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }],
     );
   }
   if (!action && THANKS_WORDS.has(word)) {
-    return ctx.say('You’re welcome. Send “menu” whenever you need me.');
+    return ctx.say('You’re welcome 🙂 Send “menu” whenever you need me.');
   }
 
   await ctx.buttons(
-    `I’m ${gym.name}’s AI-powered WhatsApp assistant on GymFlow — I can check you in, show your membership status, help you renew and more.\n\nSign in if you already train here, or create an account if you’re new. The same email and password work in the GymFlow app.\n\nJust looking? Reply PRICES to see ${gym.name}’s packages.`,
+    `Welcome to *${gym.name}* on WhatsApp.\n\nCheck in, see your membership and renew — all from this chat.\n\n*Already a member?* Sign in with your GymFlow app email and password.\n*New here?* See our packages, then create your account.`,
     [
       { id: 'auth:signin', title: 'Sign in' },
+      { id: 'menu:renew', title: 'See packages' },
       { id: 'auth:signup', title: 'Create account' },
-      { id: 'menu:support', title: 'Contact gym' },
     ],
     { header: gym.name.slice(0, 60) },
   );
 }
 
 async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
-  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
-  const state = await visitState(ctx.admin, memberId, gym.id);
+  const [snap, state, { data: profile }] = await Promise.all([
+    membershipSnapshot(ctx.admin, memberId, gym.id),
+    visitState(ctx.admin, memberId, gym.id),
+    ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle(),
+  ]);
+  const first = firstName((profile as { full_name: string | null } | null)?.full_name ?? ctx.contact.display_name);
 
-  const summary = snap.active && snap.daysRemaining !== null
-    ? `Your ${snap.planName ?? 'membership'} has ${snap.daysRemaining} day${snap.daysRemaining === 1 ? '' : 's'} left.`
-    : snap.endDate
-      ? 'Your membership has expired.'
-      : 'You don’t have an active membership yet.';
+  // One line that answers the question most people opened the chat with.
+  const summary = state.insideNow
+    ? 'You’re checked in right now.'
+    : snap.active && snap.daysRemaining !== null
+      ? `Your *${snap.planName ?? 'membership'}* has *${snap.daysRemaining} day${snap.daysRemaining === 1 ? '' : 's'}* left.`
+      : isPaused(snap.status)
+        ? 'Your membership is on hold.'
+        : snap.endDate
+          ? `Your membership ended on ${fmtDate(snap.endDate)}.`
+          : 'You don’t have a membership yet.';
+
+  // Grouped the way people think about a gym visit: what to do at the door,
+  // what to do about the membership, and everything else.
+  //
+  // A contact only recognised by phone number can read a membership but cannot
+  // pay or get a door code (both gate on verified_at), so for them the way to
+  // prove who they are comes first, above the actions it unlocks.
+  const signInFirst: ListSection[] = ctx.contact.verified_at ? [] : [{
+    title: 'Your account',
+    rows: [{ id: 'menu:account', title: 'Sign in or sign up', description: 'Unlock payments and door codes' }],
+  }];
+  const sections: ListSection[] = [
+    ...signInFirst,
+    {
+      title: 'At the gym',
+      rows: [
+        { id: 'menu:checkin', title: state.insideNow ? 'Check out' : 'Check in', description: state.insideNow ? 'You’re checked in now' : 'Scan the QR at the door' },
+        { id: 'menu:code', title: 'Front desk code', description: 'A 6-digit code for reception' },
+      ],
+    },
+    {
+      title: 'Membership',
+      rows: [
+        { id: 'menu:status', title: 'My membership', description: 'Days left and end date' },
+        { id: 'menu:renew', title: snap.active ? 'Renew' : 'Join or renew', description: 'Packages and secure payment' },
+      ],
+    },
+    {
+      title: 'More',
+      rows: [
+        ...(ctx.contact.verified_at ? [{ id: 'menu:account', title: 'My account', description: 'See who’s signed in, or sign out' }] : []),
+        { id: 'menu:app', title: 'GymFlow app', description: 'Classes, wallet and more' },
+        { id: 'menu:site', title: 'Gym website', description: 'Hours, classes and directions' },
+        { id: 'menu:support', title: 'Contact the gym', description: settings.supportPhone ?? 'Talk to the front desk' },
+      ],
+    },
+  ];
 
   await ctx.list(
-    `I’m your AI-powered GymFlow assistant — check in, renew and check your membership details right here.\n\n${summary}\n\nWhat would you like to do?`,
-    [
-      // Account first, deliberately. A contact only "recognised" by phone number
-      // can read a membership but cannot pay (checkoutReply gates on
-      // verified_at), so the way to prove who they are belongs at the top of the
-      // menu rather than buried under the actions it unlocks.
-      ctx.contact.verified_at
-        ? { id: 'menu:account', title: 'My account', description: 'Signed in as — or sign out' }
-        : { id: 'menu:account', title: 'Sign in or sign up', description: 'Unlock payments on this number' },
-      { id: 'menu:checkin', title: state.insideNow ? 'Check out' : 'Check in', description: state.insideNow ? 'You’re currently checked in' : 'Scan the QR at the door' },
-      { id: 'menu:code', title: 'Front desk code', description: 'A 6-digit code to read out' },
-      { id: 'menu:status', title: 'My membership', description: 'Days left and expiry date' },
-      { id: 'menu:renew', title: 'Renew or pay', description: 'See packages and pay' },
-      { id: 'menu:app', title: 'Open the app', description: 'Classes, wallet and more' },
-      { id: 'menu:site', title: `${gym.name.slice(0, 16)} online`, description: 'The gym’s own website' },
-      { id: 'menu:support', title: 'Contact the gym', description: settings.supportPhone ?? 'Speak to the front desk' },
-    ],
-    'Open menu',
-    { header: gym.name.slice(0, 60), footer: 'Reply “menu” any time' },
+    `Hi${first ? ` ${first}` : ''} 👋\n\n${summary}\n\nWhat would you like to do?`,
+    [],
+    'Menu',
+    { header: gym.name.slice(0, 60), footer: 'Send “menu” any time', sections },
   );
+}
+
+/** First word of a name, for a greeting. Null for anything that isn't a name. */
+function firstName(full: string | null | undefined): string | null {
+  const word = (full ?? '').trim().split(/\s+/)[0] ?? '';
+  return /^\p{L}[\p{L}'’-]{0,23}$/u.test(word) ? word : null;
 }
 
 async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
@@ -523,7 +560,7 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   if (!snap.endDate) {
     return ctx.buttons(
-      `You don’t have a membership at ${gym.name} yet. Pick a package to get started.`,
+      `You don’t have a membership at *${gym.name}* yet.\n\nPick a package to get started.`,
       [{ id: 'menu:renew', title: 'See packages' }, { id: 'menu:support', title: 'Contact gym' }],
     );
   }
@@ -536,20 +573,21 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   if (!snap.active) {
     return ctx.buttons(
-      `Your ${gym.name} membership expired on ${fmtDate(snap.endDate)}.\n\nRenew to start training again.`,
+      `Your *${gym.name}* membership expired on ${fmtDate(snap.endDate)}.\n\nRenew to start training again.`,
       [{ id: 'menu:renew', title: 'Renew now' }, { id: 'menu:support', title: 'Contact gym' }],
     );
   }
 
   const days = snap.daysRemaining ?? 0;
   const lines = [
-    `${gym.name} — membership active`,
+    `*${gym.name}* · Active ✅`,
+    '',
     snap.planName ? `Package: ${snap.planName}` : null,
-    `Expires: ${fmtDate(snap.endDate)}`,
-    `Days left: ${days}`,
-    snap.inGracePeriod ? '\nYour last payment didn’t clear, but you can still train until the date above.' : null,
-    days <= 7 ? '\nRenewing early adds to your current end date — you don’t lose the days you’ve paid for.' : null,
-  ].filter(Boolean);
+    `Ends: ${fmtDate(snap.endDate)}`,
+    `Days left: *${days}*`,
+    snap.inGracePeriod ? '\nYour last payment didn’t go through, but you can still train until the date above.' : null,
+    days <= 7 ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
+  ].filter((line) => line !== null);
 
   await ctx.buttons(lines.join('\n'), [
     { id: 'menu:checkin', title: 'Check in' },
@@ -602,8 +640,8 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
     if (!snap.active) {
       return ctx.buttons(
         snap.endDate
-          ? `Your ${gym.name} membership expired on ${fmtDate(snap.endDate)}, so I can’t check you in yet.\n\nRenew now and you can walk straight in — it only takes a minute.`
-          : `You don’t have an active membership at ${gym.name} yet, so I can’t check you in.\n\nPick a package and you can walk straight in.`,
+          ? `Your *${gym.name}* membership expired on ${fmtDate(snap.endDate)}, so I can’t check you in yet.\n\nRenew now — it takes a minute — and walk straight in.`
+          : `You don’t have a membership at *${gym.name}* yet, so I can’t check you in.\n\nPick a package and walk straight in.`,
         [{ id: 'menu:renew', title: snap.endDate ? 'Renew now' : 'See packages' }, { id: 'menu:support', title: 'Contact gym' }],
       );
     }
@@ -613,7 +651,7 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   // members to scan a QR it doesn't use would be a dead end.
   if (!settings.qrCheckinEnabled) {
     return ctx.buttons(
-      `${verb} at the ${gym.name} front desk.\n\nTap below for a 6-digit code and read it out to reception — they'll ${state.insideNow ? 'check you out' : 'check you in'}.`,
+      `${verb} at the ${gym.name} front desk.\n\nTap *Front desk code* and read the code out at reception.`,
       [{ id: 'menu:code', title: 'Front desk code' }, { id: 'menu:menu', title: 'Menu' }],
     );
   }
@@ -624,7 +662,7 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   const scanUrl = `${gymHomeUrl(gym)}/checkin`;
 
   await ctx.buttons(
-    `${verb} by scanning the QR at ${gym.name}.\n\nTap to open your camera:\n${scanUrl}\n\nThe camera opens as soon as the page loads — point it at the QR by the door.\n\nNo camera? Get a 6-digit code and read it out at reception instead.`,
+    `*${verb}* by scanning the QR at the door.\n\nOpen your camera:\n${scanUrl}\n\nNo camera? Tap *Front desk code* and read it out at reception.`,
     [
       { id: 'menu:code', title: 'Front desk code' },
       { id: 'menu:menu', title: 'Menu' },
@@ -643,7 +681,7 @@ async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<
   }
   const minutes = Math.max(1, Math.round((new Date(res.expiresAt).getTime() - Date.now()) / 60_000));
   await ctx.say(
-    `Your check-in code is *${res.code}*\n\nRead it out at the front desk. It works once and expires in ${minutes} minutes.\n\nIf you’re already checked in, this code checks you out instead.`,
+    `Your front desk code:\n\n*${res.code}*\n\nRead it out at reception. It works once and expires in ${minutes} minutes. If you’re already inside, it checks you out.`,
   );
 }
 
@@ -658,7 +696,7 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
 
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const intro = snap.active && snap.endDate
-    ? `Your membership runs to ${fmtDate(snap.endDate)}. Renewing adds to that date.\n\nPick a package:`
+    ? `Your membership runs to ${fmtDate(snap.endDate)}. A renewal starts the day after.\n\nPick a package:`
     : 'Pick a package to get started:';
 
   await ctx.list(
@@ -668,7 +706,7 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
       title: p.name,
       description: `${p.priceLabel} · ${p.periodLabel}`,
     })),
-    'See packages',
+    'Packages',
     { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
   );
 }
@@ -677,7 +715,7 @@ const isPaused = (status: string | null) => status === 'paused' || status === 'p
 
 async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
   await ctx.buttons(
-    `Your ${gym.name} membership is on hold (paused), so check-in is off for now. Your remaining days are safe.\n\nSpeak to the front desk when you’re ready to resume.`,
+    `Your *${gym.name}* membership is on hold, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk when you’re ready to come back.`,
     [{ id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
   );
 }
@@ -692,9 +730,9 @@ async function prospectPlansReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
     );
   }
   await ctx.list(
-    `Here’s what ${gym.name} offers. Tap a package to join — you’ll create your account first, then pay securely here.`,
+    `Here’s what ${gym.name} offers.\n\nTap a package to join. You’ll create your account first, then pay securely here.`,
     plans.map((p) => ({ id: `plan:${p.id}`, title: p.name, description: `${p.priceLabel} · ${p.periodLabel}` })),
-    'See packages',
+    'Packages',
     { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
   );
 }
@@ -714,8 +752,8 @@ async function mediaReply(ctx: Ctx): Promise<void> {
 
   if (type === 'image' || type === 'document') {
     return ctx.buttons(
-      `I can’t open pictures or files here.\n\nIf that’s proof of a payment or transfer, please show it to ${desk} — they confirm those. Paying through “Renew or pay” here updates your membership automatically, with no proof needed.`,
-      [{ id: 'menu:renew', title: 'Renew or pay' }, { id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
+      `I can’t open pictures or files here.\n\nIf that’s proof of a payment or transfer, please show it to ${desk} — they confirm those. Paying with *Renew* in the menu updates your membership automatically, with no proof needed.`,
+      [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
     );
   }
   if (type === 'audio' || type === 'video') {
@@ -760,11 +798,11 @@ async function trainerReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planId
   // A bundled-free trainer is a perk, not a surcharge — say so rather than
   // printing "+₦0" at someone.
   const priceLine = extra > 0
-    ? `A private trainer is +${fmtNaira(extra)} on top of the ${plan.priceLabel} package — ${fmtNaira(plan.price + extra)} in total.`
+    ? `A private trainer adds ${fmtNaira(extra)}, so the total is *${fmtNaira(plan.price + extra)}*.`
     : `${gym.name} includes a private trainer with this package at no extra cost.`;
 
   await ctx.buttons(
-    `*${plan.name}* — ${plan.priceLabel} · ${plan.periodLabel}\n\n${priceLine}\n\nWould you like a private trainer with this membership?`,
+    `*${plan.name}* · ${plan.priceLabel} ${plan.periodLabel}\n\n${priceLine}\n\nWould you like a private trainer?`,
     [
       { id: `plan:${planId}:trainer`, title: extra > 0 ? 'Add trainer' : 'Yes, include it' },
       { id: `plan:${planId}:solo`, title: 'Membership only' },
@@ -780,7 +818,7 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
   // has to prove itself here before Paystack gets involved.
   if (!ctx.contact.verified_at) {
     return ctx.buttons(
-      'For your security, please sign in before paying — the same email and password you use in the GymFlow app.',
+      'For your security, please sign in before paying. Use your GymFlow app email and password — you only need to do this once.',
       [{ id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }],
     );
   }
@@ -804,18 +842,18 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
   // starts now, and finds it starts in three weeks, has been misled by silence.
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const stacking = snap.active && snap.endDate
-    ? `\n\nThis is a renewal — your membership runs to ${fmtDate(snap.endDate)}, and these days are added on top of that date. You don’t lose what you’ve already paid for.`
+    ? `\n\nThis is a renewal. The new days start after ${fmtDate(snap.endDate)}, so you don’t lose any.`
     : '';
-  const trainerLine = withTrainer ? '\nIncludes a private trainer.' : '';
+  const trainerLine = withTrainer ? ' · with private trainer' : '';
 
   await ctx.say(
-    `*${res.planName}* — ${fmtNaira(res.amountKobo / 100)}${trainerLine}${stacking}\n\nTap to pay securely with Paystack:\n${res.url}\n\nYour membership updates automatically once payment clears, and I’ll message you here to confirm.`,
+    `*${res.planName}*${trainerLine}\nTotal: *${fmtNaira(res.amountKobo / 100)}*${stacking}\n\nPay securely with Paystack:\n${res.url}\n\nI’ll send your receipt here as soon as the payment clears.`,
   );
 }
 
 async function appReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings): Promise<void> {
   await ctx.say(
-    `Open ${gym.name} on GymFlow:\n${settings.appHomeUrl}\n\nSign in with the same email and password you use here. You can book classes, see your wallet, scan the door QR and manage your membership.`,
+    `Open ${gym.name} on GymFlow:\n${settings.appHomeUrl}\n\nBook classes, top up your wallet and manage your membership. Sign in with the same email and password.`,
   );
 }
 
@@ -828,7 +866,7 @@ async function appReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
  */
 async function siteReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
   await ctx.buttons(
-    `${gym.name} online:\n${gymHomeUrl(gym)}\n\nOpening hours, classes, packages and how to find them.`,
+    `${gym.name} online:\n${gymHomeUrl(gym)}\n\nOpening hours, classes, packages and directions.`,
     [{ id: 'menu:menu', title: 'Menu' }],
   );
 }
@@ -851,12 +889,12 @@ async function accountReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promi
 
   await ctx.buttons(
     [
-      `Signed in as *${who}* at ${gym.name}.`,
-      profile?.email && profile.email !== who ? `Email: ${profile.email}` : null,
+      `Signed in as *${who}*`,
+      profile?.email && profile.email !== who ? profile.email : null,
       '',
       proven
-        ? 'The same email and password work in the GymFlow app and on the web.'
-        : 'This number was matched to your account by phone number. Sign in with your password to unlock payments.',
+        ? `You can pay and get door codes for ${gym.name} from this chat.`
+        : 'We recognised this number from your account. Sign in once with your password to pay and get door codes here.',
     ].filter((line) => line !== null).join('\n'),
     proven
       ? [{ id: 'auth:signout', title: 'Sign out' }, { id: 'menu:menu', title: 'Menu' }]
@@ -870,7 +908,7 @@ async function signOutReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
   ctx.contact.profile_id = null;
   ctx.contact.verified_at = null;
   await ctx.buttons(
-    `Signed out. This number is no longer linked to an account at ${gym.name}.\n\nYour membership itself is untouched — sign back in any time with the same email and password.`,
+    `Signed out. This number is no longer linked to your ${gym.name} account.\n\nYour membership is unchanged — sign back in any time.`,
     [{ id: 'auth:signin', title: 'Sign in' }, { id: 'auth:signup', title: 'Create account' }],
   );
 }
@@ -881,8 +919,8 @@ async function supportReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   const phone = settings.supportPhone;
   await ctx.say(
     phone
-      ? `Speak to ${gym.name} directly:\n\n📞 ${phone}\n\nThey handle memberships, freezes, refunds and anything at the front desk.`
-      : `Please speak to the ${gym.name} front desk — they handle memberships, freezes and refunds. I don’t have a phone number on file for them yet.`,
+      ? `Talk to *${gym.name}*:\n\n📞 ${phone}\n\nThey can help with freezes, refunds and anything else about your membership.`
+      : `Please talk to the *${gym.name}* front desk. They can help with freezes, refunds and anything else about your membership.`,
   );
 }
 
@@ -927,8 +965,8 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
     });
     return ctx.buttons(
       ctx.contact.profile_id
-        ? `Welcome to ${gym.name}. Please sign in once with your password and I’ll check you straight in.`
-        : `Welcome to ${gym.name}. Sign in and I’ll check you straight in.`,
+        ? `Welcome to *${gym.name}*. Sign in once with your password and I’ll check you straight in.`
+        : `Welcome to *${gym.name}*. Sign in and I’ll check you straight in.`,
       ctx.contact.profile_id
         ? [{ id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }]
         : [{ id: 'auth:signin', title: 'Sign in' }, { id: 'auth:signup', title: 'Create account' }],
@@ -944,10 +982,10 @@ async function doQrCheckin(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promis
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   if (res.action === 'checked_out') {
-    return ctx.say(`Checked out of ${gym.name}. See you next time.`);
+    return ctx.say(`✅ Checked out of *${gym.name}*. See you next time.`);
   }
-  const tail = res.daysRemaining !== null ? `\n\n${res.daysRemaining} day${res.daysRemaining === 1 ? '' : 's'} left.` : '';
-  await ctx.say(`Checked in at ${gym.name}. Enjoy your session.${tail}`);
+  const tail = res.daysRemaining !== null ? `\n\n${res.daysRemaining} day${res.daysRemaining === 1 ? '' : 's'} left on your membership.` : '';
+  await ctx.say(`✅ Checked in at *${gym.name}*. Enjoy your session.${tail}`);
 }
 
 /**
@@ -971,7 +1009,7 @@ async function redeemPendingQr(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
 /** The one reply for any action that needs a password-proven contact. */
 async function signInToContinue(ctx: Ctx, what: string): Promise<void> {
   await ctx.buttons(
-    `For your security, please sign in before ${what} — the same email and password you use in the GymFlow app. You only need to do this once on this number.`,
+    `For your security, please sign in before ${what}. Use your GymFlow app email and password — you only need to do this once.`,
     [{ id: 'auth:signin', title: 'Sign in' }, { id: 'menu:support', title: 'Contact gym' }],
   );
 }

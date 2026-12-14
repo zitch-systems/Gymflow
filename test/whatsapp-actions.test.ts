@@ -167,7 +167,7 @@ describe('a redelivered inbound message', () => {
     const rows = await visits();
     expect(rows).toHaveLength(1);
     expect(rows[0].checked_out_at).toBeNull();
-    expect(await lastOutboundBody()).toContain('Checked in at Gym A');
+    expect(await lastOutboundBody()).toContain('Checked in at *Gym A*');
   });
 
   it('is recognised by message id, not by the action looking idempotent', async () => {
@@ -180,7 +180,7 @@ describe('a redelivered inbound message', () => {
     const rows = await visits();
     expect(rows).toHaveLength(1);
     expect(rows[0].checked_out_at).not.toBeNull();
-    expect(await lastOutboundBody()).toContain('Checked out of Gym A');
+    expect(await lastOutboundBody()).toContain('Checked out of *Gym A*');
   });
 
   it('logs the duplicate exactly once, and only for the inbound direction', async () => {
@@ -720,6 +720,28 @@ describe('conversation upgrades', () => {
     expect((await lastOutboundBody()) ?? '').toMatch(/proof of a payment/i);
     await send({ kind: 'other', mediaType: 'audio', messageId: 'wamid.UP-AUDIO' });
     expect((await lastOutboundBody()) ?? '').toMatch(/voice notes/i);
+  });
+
+  it('sends the menu as grouped sections within WhatsApp’s 10-row limit', async () => {
+    await seedContact(IDS.gymA);
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-token';
+    process.env.WHATSAPP_PHONE_NUMBER_ID = '1245745388626014';
+    const stub = globalThis.fetch;
+    const bodies: string[] = [];
+    try {
+      globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(typeof init?.body === 'string' ? init.body : '');
+        return { ok: true, status: 200, text: async () => '', json: async () => ({ messages: [{ id: 'wamid.M' }] }) } as Response;
+      }) as typeof fetch;
+      await send({ text: 'menu', messageId: 'wamid.UP-MENU' });
+    } finally {
+      globalThis.fetch = stub;
+    }
+    const list = bodies.map((b) => JSON.parse(b)).find((b) => b.interactive?.type === 'list');
+    const sections = list.interactive.action.sections as { title: string; rows: unknown[] }[];
+    expect(sections.map((sec) => sec.title)).toEqual(['At the gym', 'Membership', 'More']);
+    expect(sections.flatMap((sec) => sec.rows).length).toBeLessThanOrEqual(10);
+    expect(list.interactive.body.text).toMatch(/^Hi\b/);
   });
 
   it('retries a send once when Meta answers with a temporary failure, and not on a rejection', async () => {
