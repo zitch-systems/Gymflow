@@ -752,8 +752,8 @@ async function mediaReply(ctx: Ctx): Promise<void> {
 
   if (type === 'image' || type === 'document') {
     return ctx.buttons(
-      `I can’t open pictures or files here.\n\nIf that’s proof of a payment or transfer, please show it to ${desk} — they confirm those. Paying through “Renew or pay” here updates your membership automatically, with no proof needed.`,
-      [{ id: 'menu:renew', title: 'Renew or pay' }, { id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
+      `I can’t open pictures or files here.\n\nIf that’s proof of a payment or transfer, please show it to ${desk} — they confirm those. Paying with *Renew* in the menu updates your membership automatically, with no proof needed.`,
+      [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
     );
   }
   if (type === 'audio' || type === 'video') {
