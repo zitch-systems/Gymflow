@@ -12,6 +12,10 @@ export const metadata = { title: 'Class details' };
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+// A malformed id can't name a class slot: 404 it up front rather than letting
+// Postgres reject the uuid cast and surface the "couldn't load" error screen.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Stable per-class hero photo (gym.hero_image_url wins; else one of the bundled
@@ -39,6 +43,7 @@ function fmtTime(t: string | null): string {
 export default async function ClassDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { user, gym } = await requireMember();
+  if (!UUID_RE.test(id)) notFound();
   const supabase = await createClient();
 
   // Resolve the schedule (a specific time slot) scoped to the member's gym, with

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { headers } from 'next/headers';
 import { PwaRegister } from '@/components/pwa-register';
+import { ThemeSync } from '@/components/theme-sync';
 import { SITE_URL } from '@/lib/site-url';
 import { NONCE_HEADER } from '@/lib/csp';
 import './globals.css';
@@ -112,6 +113,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <a href="#main-content" className="skip-link">Skip to content</a>
         {children}
         <PwaRegister />
+        <ThemeSync />
       </body>
     </html>
   );

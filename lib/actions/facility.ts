@@ -7,7 +7,7 @@ import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
-import { storagePathFromPublicUrl } from '@/lib/format';
+import { storagePathFromPublicUrl, watDateISO } from '@/lib/format';
 import { EXPENSE_CATEGORIES } from '@/lib/facility';
 import { checkImage } from '@/lib/upload-image';
 
@@ -132,7 +132,7 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
       category,
       amount,
       description: String(fd.get('description') ?? '').trim() || null,
-      expense_date: cleanDate(fd.get('expense_date')) ?? new Date().toISOString().slice(0, 10),
+      expense_date: cleanDate(fd.get('expense_date')) ?? watDateISO(),
       created_by: user.id,
     });
     if (error) return { ok: false, error: error.message };

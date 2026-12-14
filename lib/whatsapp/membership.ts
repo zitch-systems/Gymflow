@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { daysLeft, fmtNaira, watDateISO, watDayStartUtc } from '@/lib/format';
+import { daysLeft, fmtNaira, watDateISO, watDayStartUtc, watNow } from '@/lib/format';
 import { planPeriodLabel } from '@/lib/plan-duration';
 import { openStateFor, todayHoursLabel, type HoursRow } from '@/lib/opening-hours';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
@@ -154,7 +154,11 @@ export async function gymFacts(admin: Admin, gym: WhatsAppGym): Promise<GymFacts
   ]);
 
   const rows = (hours as HoursRow[] | null) ?? [];
-  const state = rows.length ? openStateFor(rows, new Date()) : null;
+  // openStateFor reads wall-clock fields, so give it the gym's clock (WAT),
+  // not the server's UTC one — otherwise "open now" runs an hour behind and,
+  // between midnight and 01:00 in Lagos, reads yesterday's hours.
+  const now = watNow();
+  const state = rows.length ? openStateFor(rows, now) : null;
   const extra = gymRow as { address: string | null; city: string | null; email: string | null } | null;
 
   return {
@@ -164,7 +168,7 @@ export async function gymFacts(admin: Admin, gym: WhatsAppGym): Promise<GymFacts
     phone: gym.phone,
     email: extra?.email ?? null,
     openNow: state ? state.open : null,
-    todayHours: rows.length ? todayHoursLabel(rows, new Date()) : null,
+    todayHours: rows.length ? todayHoursLabel(rows, now) : null,
   };
 }
 
