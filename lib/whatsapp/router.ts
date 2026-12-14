@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fmtDate, fmtNaira } from '@/lib/format';
+import { fmtDate, fmtNaira, watDateISO } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
   logInbound, logOutbound, markRead,
@@ -530,7 +530,7 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   // A frozen membership is not an expired one, and telling a member who asked
   // for a pause that they have "expired" sends them to pay for time they own.
-  if (!snap.active && isPaused(snap.status) && snap.endDate >= new Date().toISOString().slice(0, 10)) {
+  if (!snap.active && isPaused(snap.status) && snap.endDate >= watDateISO()) {
     return pausedReply(ctx, gym);
   }
 

@@ -33,7 +33,7 @@ export default async function ProfilePage() {
 
   const name = profile?.full_name || [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.email || 'Member';
   const initial = name.charAt(0).toUpperCase();
-  const joined = link.joined_at ? new Date(link.joined_at).toLocaleDateString('en-NG', { month: 'short', year: 'numeric' }) : null;
+  const joined = link.joined_at ? new Date(link.joined_at).toLocaleDateString('en-NG', { month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' }) : null;
 
   return (
     <section className="view on" data-v="profile">

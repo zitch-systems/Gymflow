@@ -483,7 +483,7 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
           <label className="gf-form-label" htmlFor="wa-monthly-token-cap">Monthly token cap</label>
           <input id="wa-monthly-token-cap" className="gf-input" type="number" name="monthly_token_cap" step="1" min="0" defaultValue={initial.monthlyTokenCap} />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
-            {initial.tokensUsedThisMonth.toLocaleString()} / {initial.monthlyTokenCap.toLocaleString()} tokens used this month ({usagePct}%). The assistant falls back to the numbered menu once the cap is reached.
+            {initial.tokensUsedThisMonth.toLocaleString('en-NG')} / {initial.monthlyTokenCap.toLocaleString('en-NG')} tokens used this month ({usagePct}%). The assistant falls back to the numbered menu once the cap is reached.
           </small>
         </div>
 

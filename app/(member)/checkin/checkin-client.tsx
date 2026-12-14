@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition, type RefObject } from 'react';
 import { useRouter } from 'next/navigation';
 import { ScanLine, Check, Camera, Hash, Clock, LogOut, AlertCircle, X } from 'lucide-react';
 import { selfCheckIn, selfCheckOut, generateCheckinCode, checkinState } from '@/lib/actions/checkin';
@@ -78,19 +78,44 @@ function VisitHistory({ history }: { history: VisitRow[] }) {
 // Modal popup for check-in / check-out errors. Server messages read like
 // full sentences ("Your membership isn't active. Renew to check in."), so the
 // body is the message verbatim — the header just frames it as an action block.
-function ErrorPopup({ message, onClose }: { message: string; onClose: () => void }) {
+function ErrorPopup({ message, onClose, returnFocusTo }: {
+  message: string;
+  onClose: () => void;
+  /** The button that started the failed action. It was disabled while the
+   *  request ran, so it isn't document.activeElement when this mounts. */
+  returnFocusTo?: RefObject<HTMLElement | null>;
+}) {
   // alertdialog + programmatic focus: without them a screen-reader user never
   // hears why the check-in failed — the dialog swaps in silently (WCAG 4.1.3).
   const okRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { okRef.current?.focus(); }, []);
+  const modalRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    okRef.current?.focus();
+    // On close, put keyboard focus back on the button that was pressed, not
+    // wherever the page happens to leave it.
+    const back = returnFocusTo?.current;
+    return () => { if (back?.isConnected) back.focus(); };
+  }, [returnFocusTo]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key !== 'Tab') return;
+      // aria-modal promises the page behind is out of reach: keep Tab on the
+      // dialog's own buttons instead of walking into the nav underneath.
+      const root = modalRef.current;
+      const items = root ? Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), [href]')) : [];
+      if (items.length === 0) return;
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !root?.contains(active))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || !root?.contains(active))) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
     <div className="gfui-bg open" role="alertdialog" aria-modal="true" aria-labelledby="ci-err-title" aria-describedby="ci-err-body" onClick={onClose}>
-      <div className="gfui-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="gfui-modal" ref={modalRef} onClick={(e) => e.stopPropagation()}>
         <div className="gfui-h">
           <div className="gfui-ic danger"><AlertCircle strokeWidth={2} /></div>
           <div className="gfui-tt">
@@ -123,6 +148,8 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
   const [pending, start] = useTransition();
   const router = useRouter();
   const autoRan = useRef(false);
+  // Which button started the last action, so an error popup can hand focus back.
+  const triggerRef = useRef<HTMLElement | null>(null);
 
   const doCheckIn = useCallback(() => {
     start(async () => {
@@ -262,13 +289,13 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
               : <small className="ci-code-exp" style={{ color: 'var(--gf-danger)' }}>This code has expired.</small>}
           </div>
           {secondsLeft === 0 && (
-            <button className="gf-btn gf-btn-primary gf-btn-lg ci-btn" onClick={getCode} disabled={pending}>
+            <button className="gf-btn gf-btn-primary gf-btn-lg ci-btn" onClick={(e) => { triggerRef.current = e.currentTarget; getCode(); }} disabled={pending}>
               <Hash strokeWidth={1.9} style={{ width: 18, height: 18 }} /> {pending ? 'One sec…' : 'Get a new code'}
             </button>
           )}
           <button className="ci-self" onClick={() => setCode(null)}>Back</button>
         </div>
-        {err && <ErrorPopup message={err} onClose={() => setErr(null)} />}
+        {err && <ErrorPopup message={err} onClose={() => setErr(null)} returnFocusTo={triggerRef} />}
       </section>
     );
   }
@@ -292,10 +319,10 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
         <button className="gf-btn gf-btn-primary gf-btn-lg ci-btn" onClick={() => { setErr(null); setScanning(true); }} disabled={pending}>
           <Camera strokeWidth={1.9} style={{ width: 18, height: 18 }} /> Scan to check {checkedIn ? 'out' : 'in'}
         </button>
-        <button className="gf-btn gf-btn-secondary gf-btn-lg ci-btn" onClick={getCode} disabled={pending}>
+        <button className="gf-btn gf-btn-secondary gf-btn-lg ci-btn" onClick={(e) => { triggerRef.current = e.currentTarget; getCode(); }} disabled={pending}>
           <Hash strokeWidth={1.9} style={{ width: 18, height: 18 }} /> {pending ? 'One sec…' : `Get front-desk check-${checkedIn ? 'out' : 'in'} code`}
         </button>
-        <button className="ci-self" onClick={checkedIn ? doCheckOut : doCheckIn} disabled={pending}>
+        <button className="ci-self" onClick={(e) => { triggerRef.current = e.currentTarget; (checkedIn ? doCheckOut : doCheckIn)(); }} disabled={pending}>
           {checkedIn ? <LogOut strokeWidth={1.9} style={{ width: 16, height: 16 }} /> : <ScanLine strokeWidth={1.9} style={{ width: 16, height: 16 }} />}
           {pending ? (checkedIn ? 'Checking out…' : 'Checking in…') : `Or tap to self check-${checkedIn ? 'out' : 'in'}`}
         </button>
@@ -303,7 +330,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
       </div>
 
       {scanning && <QrScanner onDetected={onScanned} onClose={() => setScanning(false)} />}
-      {err && <ErrorPopup message={err} onClose={() => setErr(null)} />}
+      {err && <ErrorPopup message={err} onClose={() => setErr(null)} returnFocusTo={triggerRef} />}
     </section>
   );
 }

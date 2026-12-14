@@ -20,7 +20,7 @@ type FreezeState = {
 // date is still yesterday, which pre-filled and min-bounded the pickers a day early.
 const iso = (d: Date) => watDateISO(d);
 const fmtDate = (s: string | null) =>
-  s ? new Date(s + (s.length === 10 ? 'T00:00:00Z' : '')).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  s ? new Date(s + (s.length === 10 ? 'T00:00:00Z' : '')).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null;
 
 // From/to date pickers shared by the "freeze" and "approve" forms. `from`
 // defaults to today, `to` to 30 days out. When approving a pending request the

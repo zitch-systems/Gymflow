@@ -11,9 +11,14 @@ import { paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Receipt' };
 
+// A malformed id can't name a payment: 404 it up front rather than letting
+// Postgres reject the cast and surface the "couldn't load" error screen.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { user, gym } = await requireMember();
+  if (!UUID_RE.test(id)) notFound();
   const supabase = await createClient();
 
   const { data: p, error: paymentError } = await supabase
