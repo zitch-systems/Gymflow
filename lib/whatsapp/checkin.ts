@@ -100,7 +100,7 @@ async function eligibility(
 
   const snap = await membershipSnapshot(admin, memberId, gym.id);
   if (!snap.active) {
-    return { ok: false, error: 'Your membership isn’t active. Reply RENEW to sort it out.' };
+    return { ok: false, error: 'Your membership isn’t active, so I can’t check you in. Renew and walk straight in.' };
   }
   return { ok: true, daysRemaining: snap.daysRemaining };
 }
