@@ -151,7 +151,7 @@ describe('a first-time contact', () => {
     // membership, price a package or open a door.
     const welcome = src.slice(src.indexOf('FIRST CONTACT ASKS FOR THE GYM CODE'));
     const body = welcome.slice(0, welcome.indexOf('return null'));
-    expect(body).toContain('What’s your gym’s code?');
+    expect(body).toContain('Reply with your gym code to start.');
     // Sign in stays reachable — an existing member may not know the code.
     expect(body).toContain("id: 'auth:signin'");
   });
@@ -190,7 +190,7 @@ describe('subscribing from WhatsApp', () => {
     const fn = src.slice(src.indexOf('async function checkoutReply'));
     expect(fn).toContain('This is a renewal');
     // And it says so BEFORE the payment link, not after.
-    expect(fn.indexOf('This is a renewal')).toBeLessThan(fn.indexOf('Tap to pay securely'));
+    expect(fn.indexOf('This is a renewal')).toBeLessThan(fn.indexOf('Pay securely with Paystack'));
   });
 });
 
@@ -218,7 +218,7 @@ describe('payment confirmations', () => {
       gymName: 'Iron Republic', amount: '₦25,000', reference: 'ref_abc123',
       planName: 'Monthly', startDate: '2026-09-01', endDate: '2026-09-30',
     });
-    expect(body).toContain('Payment received — ₦25,000 to Iron Republic. Thank you.');
+    expect(body).toContain('✅ Payment received — *₦25,000* to Iron Republic. Thank you!');
     expect(body).toContain('Plan: Monthly');
     expect(body).toContain('Covers: 1 Sept 2026 to 30 Sept 2026');
     expect(body).toContain('Reference: ref_abc123');
@@ -243,7 +243,7 @@ describe('payment confirmations', () => {
     const bare = paymentConfirmationBody({
       gymName: 'Iron Republic', amount: '₦25,000', planName: null, startDate: null, endDate: null,
     });
-    expect(bare).toBe('Payment received — ₦25,000 to Iron Republic. Thank you.');
+    expect(bare).toBe('✅ Payment received — *₦25,000* to Iron Republic. Thank you!');
   });
 
   it('are built once and used by both entry points', () => {

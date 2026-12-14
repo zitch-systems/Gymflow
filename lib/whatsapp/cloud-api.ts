@@ -147,6 +147,7 @@ export async function sendWhatsAppButtons(params: {
 }
 
 export type ListRow = { id: string; title: string; description?: string };
+export type ListSection = { title: string; rows: ListRow[] };
 
 /** A tappable list — used for the main menu and the membership-package picker. */
 export async function sendWhatsAppList(params: {
@@ -158,7 +159,19 @@ export async function sendWhatsAppList(params: {
   header?: string;
   footer?: string;
   sectionTitle?: string;
+  /** Grouped rows. When given, `rows` and `sectionTitle` are ignored. */
+  sections?: ListSection[];
 }): Promise<WhatsAppSendResult> {
+  // Meta allows 10 rows in the whole list, across every section, and rejects
+  // the message above that — so the cap is applied across sections, in order.
+  let budget = 10;
+  const groups = (params.sections ?? [{ title: params.sectionTitle ?? 'Options', rows: params.rows }])
+    .map((sec) => {
+      const rows = sec.rows.slice(0, Math.max(0, budget));
+      budget -= rows.length;
+      return { title: sec.title, rows };
+    })
+    .filter((sec) => sec.rows.length > 0);
   return send({
     phoneNumberId: params.phoneNumberId,
     to: params.to,
@@ -171,15 +184,14 @@ export async function sendWhatsAppList(params: {
         ...(params.footer ? { footer: { text: params.footer.slice(0, 60) } } : {}),
         action: {
           button: params.buttonLabel.slice(0, 20),
-          sections: [{
-            title: (params.sectionTitle ?? 'Options').slice(0, 24),
-            // Meta allows 10 rows per section.
-            rows: params.rows.slice(0, 10).map((r) => ({
+          sections: groups.map((sec) => ({
+            title: sec.title.slice(0, 24),
+            rows: sec.rows.map((r) => ({
               id: r.id.slice(0, 200),
               title: r.title.slice(0, 24),
               ...(r.description ? { description: r.description.slice(0, 72) } : {}),
             })),
-          }],
+          })),
         },
       },
     },

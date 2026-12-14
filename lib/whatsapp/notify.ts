@@ -77,7 +77,7 @@ async function subscriptionFacts(admin: Admin, memberId: string, gymId: string):
 export function paymentConfirmationBody(
   params: { gymName: string; amount: string; reference?: string | null } & SubscriptionFacts,
 ): string {
-  const head = `Payment received — ${params.amount} to ${params.gymName}. Thank you.`;
+  const head = `✅ Payment received — *${params.amount}* to ${params.gymName}. Thank you!`;
 
   const details: string[] = [];
   if (params.planName) details.push(`Plan: ${params.planName}`);
@@ -297,8 +297,8 @@ export async function notifyDoorEvent(
 
     if (insideWindow(contact.last_inbound_at)) {
       const body = checkedIn
-        ? `Checked in at ${gym.name} at ${at}.\n\n${detail}`
-        : `Checked out of ${gym.name} at ${at}.\n\n${detail}`;
+        ? `✅ Checked in at *${gym.name}* at ${at}.\n\n${detail}`
+        : `✅ Checked out of *${gym.name}* at ${at}.\n\n${detail}`;
       const res = await sendWhatsAppButtons({
         to: contact.wa_id,
         body,
@@ -379,7 +379,7 @@ export async function sendRenewalReminder(
     if (insideWindow(contact.last_inbound_at)) {
       const res = await sendWhatsAppButtons({
         to: contact.wa_id,
-        body: `Hi ${name} — your ${gym.name} membership expires ${dayWord} (${endDate}).\n\nRenew now to keep training without a break.`,
+        body: `Hi ${name} 👋\n\nYour *${gym.name}* membership ends ${dayWord} (${endDate}).\n\nRenew now to keep training without a break.`,
         buttons: [
           { id: 'menu:renew', title: 'Renew now' },
           { id: 'menu:status', title: 'My membership' },
@@ -454,7 +454,7 @@ export async function sendMembershipExpired(
     if (insideWindow(contact.last_inbound_at)) {
       const res = await sendWhatsAppButtons({
         to: contact.wa_id,
-        body: `Hi ${name} — your ${gym.name} membership ended on ${endDate}.\n\nRenew any time to pick up where you left off.`,
+        body: `Hi ${name} 👋\n\nYour *${gym.name}* membership ended on ${endDate}.\n\nRenew any time to pick up where you left off.`,
         buttons: [
           { id: 'menu:renew', title: 'Renew now' },
           { id: 'menu:support', title: 'Contact gym' },
