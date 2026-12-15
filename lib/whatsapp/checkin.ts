@@ -34,11 +34,14 @@ type Admin = SupabaseClient<Database>;
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 
+/** A frozen membership, or one the member has asked to freeze. */
+export const isPausedStatus = (status: string | null) => status === 'paused' || status === 'pause_requested';
+
 export type CheckinOutcome =
   | { ok: true; action: 'checked_in' | 'checked_out' | 'already_in'; daysRemaining: number | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; paused?: true };
 
-export type CodeOutcome = { ok: true; code: string; expiresAt: string } | { ok: false; error: string };
+export type CodeOutcome = { ok: true; code: string; expiresAt: string } | { ok: false; error: string; paused?: true };
 
 /** The member's open visit today, in gym-local (WAT) terms. */
 async function openVisit(admin: Admin, gymId: string, memberId: string) {
@@ -65,7 +68,7 @@ async function eligibility(
   gym: WhatsAppGym,
   memberId: string,
   opts: { allowWhenInside?: boolean } = {},
-): Promise<{ ok: true; daysRemaining: number | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; daysRemaining: number | null } | { ok: false; error: string; paused?: true }> {
   if (isOfflineGym(gym)) {
     return { ok: false, error: `${gym.name} is not open on GymFlow right now. Please see the front desk.` };
   }
@@ -99,6 +102,16 @@ async function eligibility(
   }
 
   const snap = await membershipSnapshot(admin, memberId, gym.id);
+  // A membership on hold is not a lapsed one: its days are still owed, so
+  // "Renew" would send the member to pay for time they already have. Flag it
+  // so the chat can answer the way Check in and My membership already do.
+  if (!snap.active && isPausedStatus(snap.status)) {
+    return {
+      ok: false,
+      paused: true,
+      error: `Your *${gym.name}* membership is on hold, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk when you’re ready to come back.`,
+    };
+  }
   if (!snap.active) {
     return { ok: false, error: 'Your membership isn’t active, so I can’t check you in. Renew and walk straight in.' };
   }

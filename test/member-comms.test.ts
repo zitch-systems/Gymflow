@@ -306,3 +306,33 @@ describe('one account across WhatsApp, the app and the web', () => {
     expect(signin).not.toContain('provisionMember(');
   });
 });
+
+describe('a membership on hold is never told to renew', () => {
+  // A paused member still owns their remaining days. Check in and My membership
+  // already said so; the front-desk code and the door QR went through the
+  // shared check-in gate and came back with "isn’t active … Renew", sending the
+  // member to pay for time they have. Every refusal path now answers alike.
+  const router = read('lib/whatsapp/router.ts');
+  const checkin = read('lib/whatsapp/checkin.ts');
+
+  it('the shared gate flags a paused membership before the lapsed one', () => {
+    const gate = checkin.slice(checkin.indexOf('async function eligibility'), checkin.indexOf('export async function whatsappCheckToggle'));
+    const paused = gate.indexOf('isPausedStatus(snap.status)');
+    const lapsed = gate.indexOf('Renew and walk straight in');
+    expect(paused).toBeGreaterThan(-1);
+    expect(lapsed).toBeGreaterThan(paused);
+    expect(gate).toContain('paused: true');
+  });
+
+  it('the front-desk code and the door QR answer a paused member with the on-hold reply', () => {
+    const code = router.slice(router.indexOf('async function codeReply'), router.indexOf('async function plansReply'));
+    expect(code).toMatch(/if \(res\.paused\) return pausedReply\(ctx, gym\);[\s\S]*Renew/);
+    const qr = router.slice(router.indexOf('async function doQrCheckin'));
+    expect(qr.slice(0, qr.indexOf('\n}\n'))).toContain('if (res.paused) return pausedReply(ctx, gym);');
+  });
+
+  it('there is one definition of “paused”', () => {
+    expect(router).toContain('const isPaused = isPausedStatus;');
+    expect(router).not.toMatch(/status === 'paused'/);
+  });
+});

@@ -16,7 +16,7 @@ import { SCREEN } from '@/lib/whatsapp/flow-json';
 import { rateLimit } from '@/lib/rate-limit';
 import { gymById, gymByMemberCode, gymBySlug, gymHomeUrl, loadGymWhatsAppSettings, type WhatsAppGym, type WhatsAppGymSettings } from '@/lib/whatsapp/settings';
 import { membershipSnapshot, planOptions, visitState } from '@/lib/whatsapp/membership';
-import { parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
+import { isPausedStatus, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { askAssistant } from '@/lib/ai/assistant';
 import { isOfflineGym } from '@/lib/gym-status';
@@ -677,6 +677,7 @@ async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<
   if (!ctx.contact.verified_at) return signInToContinue(ctx, 'getting a check-in code');
   const res = await whatsappCheckinCode(ctx.admin, { gym, memberId });
   if (!res.ok) {
+    if (res.paused) return pausedReply(ctx, gym);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   const minutes = Math.max(1, Math.round((new Date(res.expiresAt).getTime() - Date.now()) / 60_000));
@@ -711,7 +712,7 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
   );
 }
 
-const isPaused = (status: string | null) => status === 'paused' || status === 'pause_requested';
+const isPaused = isPausedStatus;
 
 async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
   await ctx.buttons(
@@ -979,6 +980,7 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
 async function doQrCheckin(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
   const res = await whatsappCheckToggle(ctx.admin, { gym, memberId, method: 'whatsapp_qr' });
   if (!res.ok) {
+    if (res.paused) return pausedReply(ctx, gym);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   if (res.action === 'checked_out') {
