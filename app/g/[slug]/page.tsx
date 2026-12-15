@@ -288,6 +288,44 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     ['#visit', 'Visit'],
   ].filter(Boolean) as [string, string][];
 
+  // Section backgrounds alternate in the order the sections ACTUALLY render.
+  // They were hard-coded per section, so a gym without zones got coaches, app
+  // and visit as three identical grey bands in a row with doubled borders.
+  // Coaches fold into the classes section when there is a timetable to sit
+  // under, so they only count as a section of their own without one.
+  const hasVisit = Boolean(gym.address || gym.phone || openDays.length > 0);
+  const order = [
+    plans.length > 0 && 'plans',
+    slots.length > 0 && 'classes',
+    zones.length > 0 && 'gym',
+    coaches.length > 0 && slots.length === 0 && 'coaches',
+    'app',
+    hasVisit && 'visit',
+  ].filter(Boolean) as string[];
+  const sec = (key: string) => (order.indexOf(key) % 2 === 1 ? 'sec alt' : 'sec');
+  // The timetable's coach column is only worth its width when a class names one.
+  const coachCol = slots.some((s) => s.coach);
+
+  const coachCards = coaches.length > 0 && (
+    <div className="coaches">
+      {coaches.map((c) => {
+        const photo = c.photo_url || c.avatar_url;
+        return (
+          <div className="coach" key={c.id}>
+            <span className="av">
+              {photo ? <Image src={photo} alt="" width={52} height={52} /> : initial(c.full_name ?? '')}
+            </span>
+            <div>
+              <strong>{c.full_name}</strong>
+              {c.specialisation && <small>{c.specialisation}</small>}
+              {c.bio && <p>{c.bio}</p>}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="gym-public" style={style}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: gymLd }} />
@@ -354,7 +392,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
             {gym.day_pass_price != null && (
               <div className="fact"><dt>Day pass</dt><dd>{fmtNaira(Number(gym.day_pass_price))}</dd></div>
             )}
-            {todayHours && <div className="fact"><dt>Today</dt><dd>{todayHours}</dd></div>}
+            {/* No-break spaces keep "10:00 PM" whole when the card wraps. */}
+            {todayHours && <div className="fact"><dt>Today</dt><dd>{todayHours.replace(/ (AM|PM)/g, '\u00a0$1')}</dd></div>}
             {gym.joining_fee != null && (
               <div className="fact"><dt>Joining fee</dt><dd>{Number(gym.joining_fee) === 0 ? 'None' : fmtNaira(Number(gym.joining_fee))}</dd></div>
             )}
@@ -425,7 +464,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
 
       {/* ── PLANS ── */}
       {plans.length > 0 && (
-        <section className="sec" id="plans">
+        <section className={sec('plans')} id="plans">
           <div className="wrap">
             <div className="sh">
               <div>
@@ -433,7 +472,6 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                 <h2>Pick a plan. Train today.</h2>
                 <p>Pay with card or transfer and your access is live in minutes — no queue at the front desk.</p>
               </div>
-              <span className="open"><span className="dot" />Instant activation</span>
             </div>
             <div className="plans">
               {plans.map((p) => {
@@ -448,7 +486,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                     {pm != null && (p.duration_months ?? 0) > 1
                       ? <div className="save">{fmtNaira(Math.round(pm))}/mo</div>
                       : <div className="save plain">Rolling · cancel anytime</div>}
-                    {p.description && <p className="secp" style={{ margin: '10px 0 0', fontSize: '.88rem' }}>{p.description}</p>}
+                    {p.description && <p className="pd">{p.description}</p>}
                     {feats.length > 0 && (
                       <ul>{feats.map((f, i) => <li key={i}><Check strokeWidth={1.75} /> {f}</li>)}</ul>
                     )}
@@ -465,25 +503,27 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                       </div>
                     )}
                     {/* Carries the choice into the join + Paystack flow. */}
-                    <Link href={`${joinHref}?plan=${p.id}` as Route} className={`b ${best ? 'b-acc' : 'b-out'}`} style={{ marginTop: 'auto' }}>
+                    <Link href={`${joinHref}?plan=${p.id}` as Route} className={`b ${best ? 'b-acc' : 'b-out'}`}>
                       Choose {p.name}
                     </Link>
                   </div>
                 );
               })}
             </div>
-            <div className="paynote">
-              <ShieldCheck strokeWidth={1.75} /> Secured by Paystack — card or bank transfer, in Naira.
-              {gym.joining_fee != null && Number(gym.joining_fee) === 0 && <><span style={{ color: 'var(--gf-border-light)' }}>·</span> No joining fee</>}
-              <span style={{ color: 'var(--gf-border-light)' }}>·</span> Cancel anytime from your phone
-            </div>
+            {/* "Instant activation" and "cancel from your phone" are already in the
+                hero, and each rolling plan says it can be cancelled, so this
+                line only adds what the cards don't: how payment works. */}
+            <p className="paynote">
+              <ShieldCheck strokeWidth={1.75} /> Payments secured by Paystack, in Naira
+              {gym.joining_fee != null && Number(gym.joining_fee) === 0 && <><span aria-hidden="true">·</span> No joining fee</>}
+            </p>
           </div>
         </section>
       )}
 
       {/* ── TODAY'S CLASSES ── */}
       {slots.length > 0 && (
-        <section className="sec alt" id="classes">
+        <section className={sec('classes')} id="classes">
           <div className="wrap">
             <div className="sh">
               <div>
@@ -493,7 +533,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
               </div>
               <Link href="/classes" className="b b-out b-sm"><CalendarDays strokeWidth={1.75} /> See full week</Link>
             </div>
-            <div className="tt">
+            <div className={coachCol ? 'tt' : 'tt no-co'}>
               {slots.map((s) => {
                 const left = spotsFor(s);
                 const full = left === 0;
@@ -505,9 +545,11 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                       {s.name}
                       <small>{[s.duration ? `${s.duration} min` : null, s.room || s.category].filter(Boolean).join(' · ')}</small>
                     </span>
-                    <span className="co">
-                      {s.coach ? <><span className="av">{initial(s.coach)}</span>{s.coach}</> : null}
-                    </span>
+                    {coachCol && (
+                      <span className="co">
+                        {s.coach ? <><span className="av">{initial(s.coach)}</span>{s.coach}</> : null}
+                      </span>
+                    )}
                     {left != null && <span className={`spots ${cls}`}>{full ? 'Full' : `${left} spots left`}</span>}
                     {/* Anonymous visitors sign up first, with the class preserved
                         so they land back on it. Capacity is enforced server-side
@@ -519,13 +561,19 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                 );
               })}
             </div>
+            {coachCards && (
+              <div className="crew">
+                <h3>The coaches</h3>
+                {coachCards}
+              </div>
+            )}
           </div>
         </section>
       )}
 
       {/* ── THE GYM — the gym's own zones, never stock photography ── */}
       {zones.length > 0 && (
-        <section className="sec" id="gym">
+        <section className={sec('gym')} id="gym">
           <div className="wrap">
             <div className="sh">
               <div>
@@ -552,9 +600,9 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
         </section>
       )}
 
-      {/* ── COACHES ── */}
-      {coaches.length > 0 && (
-        <section className="sec alt">
+      {/* ── COACHES — on their own only when there's no timetable to sit under ── */}
+      {coachCards && slots.length === 0 && (
+        <section className={sec('coaches')}>
           <div className="wrap">
             <div className="sh">
               <div>
@@ -562,62 +610,46 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                 <h2>Coaches who know your name.</h2>
               </div>
             </div>
-            <div className="coaches">
-              {coaches.map((c) => {
-                const photo = c.photo_url || c.avatar_url;
-                return (
-                  <div className="coach" key={c.id}>
-                    <span className="av">
-                      {photo ? <Image src={photo} alt="" width={60} height={60} /> : initial(c.full_name ?? '')}
-                    </span>
-                    <div>
-                      <strong>{c.full_name}</strong>
-                      {c.specialisation && <small>{c.specialisation}</small>}
-                      {c.bio && <p>{c.bio}</p>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            {coachCards}
           </div>
         </section>
       )}
 
-      {/* ── MEMBER APP (install instructions, not store badges — §5) ── */}
-      <section className="sec alt" id="app">
+      {/* ── MEMBER APP (install instructions, not store badges — §5) ──
+          The 132px icon used to fill a whole column on its own. It is now a
+          small mark beside the eyebrow, and the instructions get the room. */}
+      <section className={sec('app')} id="app">
         <div className="wrap app-in">
-          <div className="app-vis">
-            <span className={gym.logo_url ? 'app-ic has-logo' : 'app-ic'}>
-              {gym.logo_url ? <Image src={gym.logo_url} alt="" width={132} height={132} /> : initial(gym.name)}
-            </span>
-            <span className="nmx">
-              <strong>{gym.name}</strong>
-              <small>Your membership, on your home screen</small>
-            </span>
-          </div>
-          <div>
-            <span className="eb">Member app</span>
+          <div className="app-copy">
+            <div className="app-id">
+              <span className={gym.logo_url ? 'app-ic has-logo' : 'app-ic'}>
+                {gym.logo_url ? <Image src={gym.logo_url} alt="" width={52} height={52} /> : initial(gym.name)}
+              </span>
+              <span className="eb">Member app</span>
+            </div>
             <h2 className="sech2">Install it on iPhone or Android.</h2>
-            <p className="secp">Works on both, straight from your browser — nothing to download from a store, and it updates itself.</p>
+            <p className="secp">Your {gym.name} membership on your home screen. It installs straight from the browser — nothing to download from a store, and it updates itself.</p>
+          </div>
+          <div className="app-how">
             <InstallCards gymName={gym.name} />
           </div>
         </div>
       </section>
 
-
-      {/* ── VISIT ── */}
-      {(gym.address || gym.phone || openDays.length > 0) && (
-        <section className="sec alt" id="visit">
-          <div className="wrap">
-            <div className="sh">
-              <div>
-                <span className="eb">Visit</span>
-                <h2>Come and look around.</h2>
-                <p>Walk in for a tour any time we&apos;re open — no appointment, no sales pitch.</p>
-              </div>
+      {/* ── VISIT ──
+          Contact details beside the week's hours. The right-hand column used to
+          be the hero photo again with a pin dropped on it, which read as a map
+          and wasn't one; "Get directions" opens the real map. */}
+      {hasVisit && (
+        <section className={sec('visit')} id="visit">
+          <div className={openDays.length > 0 ? 'wrap visit' : 'wrap visit one'}>
+            <div className="vhead">
+              <span className="eb">Visit</span>
+              <h2 className="sech2">Come and look around.</h2>
+              <p className="secp">Walk in for a tour any time we&apos;re open — no appointment, no sales pitch.</p>
             </div>
-            <div className="visit">
-              <div>
+            <div className="vcontact">
+              <div className="vlist">
                 {(gym.address || gym.city) && (
                   <div className="addr">
                     <span className="ic"><MapPin strokeWidth={1.75} /></span>
@@ -636,50 +668,58 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                     </div>
                   </div>
                 )}
-                {openDays.length > 0 && (() => {
-                  const byDay = new Map<number, Hours[]>();
-                  for (const h of hours) byDay.set(h.day_of_week, [...(byDay.get(h.day_of_week) ?? []), h]);
-                  return (
-                    <div className="hours">
-                      {WEEK.map((d) => {
-                        const rows = (byDay.get(d) ?? []).filter((r) => !r.is_closed && r.open_time);
-                        return (
-                          <div className={d === now.getUTCDay() ? 'now' : undefined} key={d}>
-                            <span>{DAYS[d]}{d === now.getUTCDay() ? ' · today' : ''}</span>
-                            <span>
-                              {rows.length === 0 ? 'Closed'
-                                : rows.map((r) => `${fmt12Hr(String(r.open_time).slice(0, 5))} – ${fmt12Hr(String(r.close_time ?? '').slice(0, 5))}`).join(' · ')}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-                <div style={{ display: 'flex', gap: 12, marginTop: 20, flexWrap: 'wrap' }}>
+              </div>
+              {(waHref || directionsHref) && (
+                <div className="vbtns">
                   {waHref && <a href={waHref} className="b b-wa" target="_blank" rel="noreferrer"><MessageCircle strokeWidth={1.75} /> Chat on WhatsApp</a>}
                   {directionsHref && <a href={directionsHref} className="b b-out" target="_blank" rel="noreferrer"><Navigation strokeWidth={1.75} /> Get directions</a>}
                 </div>
-              </div>
-              {directionsHref && (
-                <a className="map" href={directionsHref} target="_blank" rel="noreferrer" aria-label={`Directions to ${gym.name}`}>
-                  <Image src={gym.hero_image_url || '/images/gym-hero.jpg'} alt="" width={800} height={600} sizes="(max-width: 860px) 100vw, 480px" loading="lazy" />
-                  <span className="pin"><MapPin strokeWidth={1.75} /></span>
-                </a>
               )}
             </div>
+            {openDays.length > 0 && (() => {
+              const byDay = new Map<number, Hours[]>();
+              for (const h of hours) byDay.set(h.day_of_week, [...(byDay.get(h.day_of_week) ?? []), h]);
+              return (
+                <div className="hours">
+                  <div className="hours-hd">
+                    <strong>Opening hours</strong>
+                    {status && (
+                      <span className={`open${status.open ? '' : ' shut'}`}>
+                        <span className="dot" />{status.label}{status.detail ? ` · ${status.detail}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  {WEEK.map((d) => {
+                    const rows = (byDay.get(d) ?? []).filter((r) => !r.is_closed && r.open_time);
+                    return (
+                      <div className={d === now.getUTCDay() ? 'now' : undefined} key={d}>
+                        <span>{DAYS[d]}{d === now.getUTCDay() ? ' · today' : ''}</span>
+                        <span>
+                          {rows.length === 0 ? 'Closed'
+                            : rows.map((r) => `${fmt12Hr(String(r.open_time).slice(0, 5))} – ${fmt12Hr(String(r.close_time ?? '').slice(0, 5))}`).join(' · ')}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </section>
       )}
 
       {/* ── CTA ── */}
       <section className="cta">
-        <div className="wrap cta-in">
-          <h2>Your first session can be today.</h2>
-          <p>Join online in under two minutes, or walk in and we&apos;ll set you up at the desk.</p>
-          <div className="row">
-            <Link href={joinHref} className="b b-dark"><ArrowRight strokeWidth={1.75} /> Join {gym.name}</Link>
-            {waHref && <a href={waHref} className="b b-line" target="_blank" rel="noreferrer"><MessageCircle strokeWidth={1.75} /> Ask us a question</a>}
+        <div className="wrap">
+          <div className="cta-in">
+            <div>
+              <h2>Your first session can be today.</h2>
+              <p>Join online in under two minutes, or walk in and we&apos;ll set you up at the desk.</p>
+            </div>
+            <div className="row">
+              <Link href={joinHref} className="b b-dark"><ArrowRight strokeWidth={1.75} /> Join {gym.name}</Link>
+              {waHref && <a href={waHref} className="b b-line" target="_blank" rel="noreferrer"><MessageCircle strokeWidth={1.75} /> Ask us a question</a>}
+            </div>
           </div>
         </div>
       </section>
