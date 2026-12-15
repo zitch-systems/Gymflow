@@ -1,11 +1,13 @@
-/* Tenant gym landing page — ported from revamp/gym-landing.html's <style> block
+/* Tenant gym landing page — originally ported from revamp/gym-landing.html
    (GYM-LANDING-BUILD.md §2). This page is the only consumer, so it lives here
    rather than in globals.css.
 
    EVERYTHING is scoped under `.gym-public`. The prototype's class names are
-   deliberately short (.b, .sec, .plan, .zone, .hours, .map) and two of them —
-   .nav and .hero — already exist in globals.css for GymFlow's own marketing
-   site. Unscoped, this stylesheet would restyle the marketing pages.
+   deliberately short (.b, .sec, .plan, .zone, .hours) and several of them
+   also exist, UNSCOPED, in globals.css for GymFlow's own marketing site and
+   portals. Unscoped, this stylesheet would restyle those pages; and anything
+   those rules set that this file doesn't leaks the other way, onto this page.
+   The resets block below exists for that second direction.
 
    The accent is set inline on the wrapper from gym settings; nothing here
    hardcodes a brand colour. The gf-* surface tokens carry the dark/light theme
@@ -17,14 +19,38 @@
    current theme. Bright accents (lime, amber) are ~2:1 as text on white. */
 .gym-public { --accent-text: var(--accent-text-dark, var(--accent)); }
 [data-theme="light"] .gym-public { --accent-text: var(--accent-text-light, #0a7d52); }
-.gym-public { background: var(--gf-bg); color: var(--gf-text); overflow-x: hidden; }
+/* clip, not hidden: overflow-x:hidden turns the wrapper into a scroll
+   container, and a sticky nav inside one stops sticking to the viewport. */
+.gym-public { background: var(--gf-bg); color: var(--gf-text); overflow-x: clip; }
 .gym-public a { color: var(--accent-text); text-decoration: none; }
 .gym-public a:hover { color: var(--accent-l); }
 .gym-public .wrap { max-width: 1200px; margin: 0 auto; padding: 0 clamp(16px,4vw,40px); }
 .gym-public h1, .gym-public h2, .gym-public h3 { font-family: var(--gf-font-display); letter-spacing: -.03em; margin: 0; }
 
-/* buttons — accent-driven */
-.gym-public .b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--gf-font-display); font-weight: 700; font-size: .94rem; padding: 14px 24px; border-radius: var(--gf-radius-pill); border: 1px solid transparent; cursor: pointer; transition: transform var(--gf-t), box-shadow var(--gf-t), background var(--gf-t), border-color var(--gf-t), color var(--gf-t); white-space: nowrap; }
+/* ── Resets for site-wide rules ──
+   globals.css styles .nav, .hero, .hero-bg, .hero-in, .hero-cta, .cta and .top
+   for GymFlow's own site and portals, without a scope. Every property they set
+   that this page didn't was landing here:
+     .nav      display:flex + 16px padding — squeezed the nav row into a
+               centred block and made the bar 105px tall instead of 72px
+     .hero     80px/90px block padding on top of the hero's own
+     .hero-bg  opacity .38, so the gym's own photo was barely visible
+     .hero-in  text-align:center — headline and buttons centred over a
+               left-aligned facts grid
+     .hero-cta justify-content:center
+     .cta      border, radius, glow, 52px padding and 64px/100px margins — the
+               accent band became a floating card in a grey gutter
+     .top      a sticky, padded, blurred toolbar — on the occupancy readout */
+.gym-public .nav { display: block; padding: 0; gap: 0; }
+.gym-public .hero { padding: 0; }
+.gym-public .hero-bg { opacity: 1; }
+.gym-public .hero-in { text-align: left; }
+.gym-public .hero-cta { justify-content: flex-start; }
+.gym-public .cta { border: 0; border-radius: 0; box-shadow: none; margin: 0; text-align: left; background: none; }
+.gym-public .occ .top { position: static; z-index: auto; padding: 0; background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* ── Buttons — accent-driven ── */
+.gym-public .b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--gf-font-display); font-weight: 700; font-size: .94rem; padding: 13px 22px; border-radius: var(--gf-radius-pill); border: 1px solid transparent; cursor: pointer; transition: transform var(--gf-t), box-shadow var(--gf-t), background var(--gf-t), border-color var(--gf-t), color var(--gf-t); white-space: nowrap; }
 .gym-public .b svg { width: 17px; height: 17px; }
 .gym-public .b-acc { background: var(--accent); color: var(--accent-ink); box-shadow: 0 6px 20px -6px var(--accent-glow); }
 .gym-public .b-acc:hover { background: var(--accent-l); transform: translateY(-2px); color: var(--accent-ink); }
@@ -33,18 +59,20 @@
 .gym-public .b-wa { background: #25d366; color: #05230f; }
 .gym-public .b-wa:hover { background: #4ae285; transform: translateY(-2px); color: #05230f; }
 .gym-public .b-sm { font-size: .84rem; padding: 10px 18px; }
+/* Touch screens get a full 44px target whatever the width (tablets included). */
+@media (pointer: coarse) { .gym-public .b-sm { min-height: 44px; } }
 
-/* status pill */
-.gym-public .open { display: inline-flex; align-items: center; gap: 7px; font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; color: var(--gf-success); background: var(--gf-success-soft); border: 1px solid var(--gf-success-soft); padding: 6px 12px; border-radius: var(--gf-radius-pill); }
+/* ── Status pill ── */
+.gym-public .open { display: inline-flex; align-items: center; gap: 7px; font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; color: var(--gf-success); background: var(--gf-success-soft); border: 1px solid var(--gf-success-soft); padding: 6px 12px; border-radius: var(--gf-radius-pill); white-space: nowrap; }
 .gym-public .open .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gf-success); box-shadow: 0 0 0 3px rgba(0,200,150,.22); }
 .gym-public .open.shut { color: var(--gf-text-muted); background: var(--gf-elevated); border-color: var(--gf-border); }
 .gym-public .open.shut .dot { background: var(--gf-text-muted); box-shadow: none; }
 
 /* ── NAV ── */
 .gym-public .nav { position: sticky; top: 0; z-index: 60; background: color-mix(in srgb, var(--gf-bg) 86%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--gf-border); }
-.gym-public .nav-in { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 72px; }
+.gym-public .nav-in { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 68px; }
 .gym-public .gym { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.gym-public .gym .sq { width: 42px; height: 42px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.15rem; flex: none; overflow: hidden; }
+.gym-public .gym .sq { width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.12rem; flex: none; overflow: hidden; }
 .gym-public .gym .sq img { width: 100%; height: 100%; object-fit: cover; }
 
 /* The accent tile is the FALLBACK treatment, for the gym's initial letter.
@@ -54,7 +82,7 @@
    A FIXED dark neutral, not a theme token: the common case is a white or light
    mark on transparency, and it has to stay visible in both themes —
    --gf-surface is near-white in light mode, which would erase it. #16181c is
-   the same dark this page already uses for .cta .b-dark.
+   the same dark this page uses for .cta .b-dark.
    Padding + contain because object-fit:cover crops a wordmark to a square. */
 .gym-public .sq.has-logo,
 .gym-public .app-ic.has-logo {
@@ -65,152 +93,181 @@
 .gym-public .sq.has-logo img,
 .gym-public .app-ic.has-logo img { object-fit: contain; }
 .gym-public .sq.has-logo { padding: 5px; }
-.gym-public .app-ic.has-logo { padding: 18px; }
+.gym-public .app-ic.has-logo { padding: 7px; }
 .gym-public .gym .nm { min-width: 0; }
-.gym-public .gym .nm strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.06rem; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--gf-text); }
+.gym-public .gym .nm strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.04rem; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--gf-text); }
 .gym-public .gym .nm small { color: var(--gf-text-muted); font-size: .74rem; }
 .gym-public .nav-r { display: flex; align-items: center; gap: 10px; }
-.gym-public .nav-links { display: flex; align-items: center; gap: 26px; margin-right: 8px; }
+.gym-public .nav-links { display: flex; align-items: center; gap: 24px; margin-right: 8px; }
 .gym-public .nav-links a { color: var(--gf-text-secondary); font-size: .9rem; font-weight: 500; }
 .gym-public .nav-links a:hover { color: var(--gf-text); }
 /* Nav sign-in. A quiet text link beside the accent Join button so the two
    paths read as different weights of action, not two competing buttons. Keeps
    a 44px target and stays visible at every width — the status pill, WhatsApp
-   and the theme toggle all drop below 560px, but the way back into your own
+   and the theme toggle all drop on a phone, but the way back into your own
    account should not. */
 .gym-public .nav-signin { display: inline-flex; align-items: center; min-height: 44px; flex: none; padding-inline: 2px; color: var(--gf-text-secondary); font-size: .9rem; font-weight: 600; white-space: nowrap; transition: color var(--gf-t); }
 .gym-public .nav-signin:hover { color: var(--accent-text); }
-@media (max-width: 1000px) { .gym-public .nav-links { display: none; } }
+@media (max-width: 1080px) { .gym-public .nav-links { display: none; } }
 @media (max-width: 560px) { .gym-public .nav .open, .gym-public .nav .b-out { display: none; } }
-@media (max-width: 400px) { .gym-public .nav-signin { font-size: .84rem; } }
 
-/* ── HERO ── */
-.gym-public .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--gf-border); }
-.gym-public .hero-bg { position: absolute; inset: 0; filter: grayscale(.2) contrast(1.05); }
+/* ── HERO — always dark: it sells the gym's own photograph ── */
+.gym-public .hero { position: relative; overflow: hidden; color: #fff; background: #06110d; border-bottom: 1px solid rgba(255,255,255,.1); }
+.gym-public .hero-bg { position: absolute; inset: 0; filter: saturate(.82) contrast(1.1) brightness(.66); transform: scale(1.015); }
 .gym-public .hero-bg img { width: 100%; height: 100%; object-fit: cover; }
-.gym-public .hero-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, var(--gf-bg) 26%, color-mix(in srgb, var(--gf-bg) 86%, transparent) 52%, color-mix(in srgb, var(--gf-bg) 50%, transparent) 100%); }
-/* padding-block, not the `padding: <top> 0 <bottom>` shorthand that was here:
-   the 0 in the middle also zeroed left/right, which overrode the horizontal
-   padding .gym-public .wrap sets. Below 1200px the wrap's auto margin is 0, so
-   the hero's text was sitting flush against the edge of the screen. */
-.gym-public .hero-in { position: relative; padding-block: clamp(44px,7vw,92px) clamp(34px,4vw,54px); }
-.gym-public .hero h1 { font-size: clamp(2.4rem,7vw,4.6rem); font-weight: 800; line-height: .98; margin: 18px 0 0; max-width: 15ch; }
+.gym-public .hero-bg::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(100deg, rgba(3,10,8,.96) 8%, rgba(3,10,8,.86) 42%, rgba(3,10,8,.42) 74%, rgba(3,10,8,.24) 100%),
+    linear-gradient(180deg, transparent 58%, rgba(3,10,8,.7));
+}
+/* padding-block, not a `padding: <top> 0 <bottom>` shorthand: the 0 would
+   also zero the horizontal padding .wrap sets, and below 1200px the hero copy
+   would sit flush against the edge of the screen. */
+.gym-public .hero-in { position: relative; padding-block: clamp(44px,6vw,78px) clamp(36px,4.5vw,56px); }
+.gym-public .hero h1 { color: #fff; font-size: clamp(2.5rem,5.6vw,4.6rem); font-weight: 800; line-height: .95; max-width: 13ch; text-wrap: balance; }
 .gym-public .hero h1 em { font-style: normal; color: var(--accent); }
-.gym-public .hero .pitch { margin-top: 18px; color: var(--gf-text-secondary); font-size: clamp(1rem,1.6vw,1.16rem); line-height: 1.6; max-width: 44ch; }
-.gym-public .hero-cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
-.gym-public .hero-facts { display: flex; gap: clamp(20px,4vw,48px); margin-top: 36px; flex-wrap: wrap; }
-.gym-public .fact dt { font-family: var(--gf-font-display); font-size: .7rem; letter-spacing: .09em; text-transform: uppercase; color: var(--gf-text-muted); }
-.gym-public .fact dd { font-family: var(--gf-font-display); font-weight: 800; font-size: 1.3rem; margin: 5px 0 0; letter-spacing: -.02em; }
+.gym-public .hero .pitch { margin: 16px 0 0; max-width: 50ch; color: rgba(255,255,255,.74); font-size: clamp(1rem,1.5vw,1.12rem); line-height: 1.55; }
+.gym-public .hero-cta { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+.gym-public .hero .b-out { color: #fff; border-color: rgba(255,255,255,.3); background: rgba(4,12,9,.24); backdrop-filter: blur(8px); }
+.gym-public .hero .b-out:hover { color: #fff; border-color: var(--accent); }
+/* One row on desktop however many facts the gym has filled in (2–4). Flex,
+   not equal columns: "6:00 AM – 10:00 PM" needs more room than "₦5,000". */
+.gym-public .hero-facts { display: flex; flex-wrap: wrap; gap: 10px; max-width: 760px; margin: 28px 0 0; }
+.gym-public .hero .fact { flex: 1 1 auto; min-width: 140px; padding: 12px 15px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: rgba(4,12,9,.45); backdrop-filter: blur(10px); }
+.gym-public .fact dt { font-family: var(--gf-font-display); font-size: .68rem; letter-spacing: .09em; text-transform: uppercase; color: rgba(255,255,255,.55); }
+.gym-public .fact dd { font-family: var(--gf-font-display); font-weight: 800; font-size: 1.12rem; margin: 4px 0 0; letter-spacing: -.02em; color: #fff; overflow-wrap: anywhere; }
 .gym-public .fact dd span { color: var(--accent); }
-.gym-public .fact dd small { font-family: var(--gf-font-body); font-weight: 500; font-size: .78rem; color: var(--gf-text-muted); }
+.gym-public .fact dd small { font-family: var(--gf-font-body); font-weight: 500; font-size: .78rem; color: rgba(255,255,255,.58); }
+.gym-public .hero-trust { display: flex; flex-wrap: wrap; gap: 8px 18px; list-style: none; margin: 18px 0 0; padding: 0; }
+.gym-public .hero-trust li { display: inline-flex; align-items: center; gap: 6px; color: rgba(255,255,255,.7); font-size: .78rem; font-weight: 650; }
+.gym-public .hero-trust svg { width: 14px; height: 14px; color: var(--accent); }
 
-/* Sign-up QR, in the hero beside the copy.
-   Hidden by default and only switched on at desktop widths. The
-   background-image lives INSIDE the media query on purpose: a phone then never
-   requests the PNG at all, where an <img> would download it even under
-   display:none. Scanning a code on the screen you're already holding does
-   nothing, and the Join button plus the sticky bar already cover that case. */
+/* Sign-up QR, beside the copy. Hidden by default and only switched on at
+   desktop widths. The background-image lives INSIDE the media query on
+   purpose: a phone then never requests the PNG at all, where an <img> would
+   download it even under display:none. Scanning a code on the screen you're
+   already holding does nothing, and the Join button plus the sticky bar
+   already cover that case. */
 .gym-public .hero-qr { display: none; }
 @media (min-width: 900px) {
-  /* Hero becomes two columns so the code sits in the empty space the hero
-     image occupies, rather than pushing the fold down. */
-  .gym-public .hero-in { display: flex; align-items: center; gap: clamp(32px, 5vw, 76px); }
+  .gym-public .hero-in { display: flex; align-items: center; gap: clamp(32px,5vw,72px); }
   .gym-public .hero-copy { flex: 1; min-width: 0; }
-  .gym-public .hero-qr { display: flex; flex-direction: column; align-items: center; gap: 12px; flex: none; }
+  .gym-public .hero-qr { display: flex; flex-direction: column; align-items: center; gap: 10px; flex: none; }
   /* White tile, always — the code must stay black-on-white to scan whatever
      accent the gym picked, and the hero background is a photo. */
   .gym-public .hero-qr i {
-    width: 168px; height: 168px; border-radius: 18px; background-color: #fff;
+    width: 148px; height: 148px; border-radius: 16px; background-color: #fff;
     background-image: var(--qr); background-size: 100% 100%; background-repeat: no-repeat;
-    box-shadow: 0 14px 38px -10px rgba(0,0,0,0.34); border: 1px solid rgba(0,0,0,0.06);
+    box-shadow: 0 18px 50px -15px rgba(0,0,0,.65); border: 1px solid rgba(0,0,0,.06);
   }
   .gym-public .hero-qr span {
-    /* flex-start, not center: the label wraps to two lines at this width, and a
-       centred icon floats between them. */
-    display: inline-flex; align-items: flex-start; gap: 7px; max-width: 168px;
-    color: var(--gf-text-secondary);
-    font-weight: 600; font-size: 0.82rem; line-height: 1.35; text-align: left;
+    /* flex-start, not center: the label wraps to two lines at this width, and
+       a centred icon floats between them. */
+    display: inline-flex; align-items: flex-start; gap: 7px; max-width: 148px;
+    color: rgba(255,255,255,.7); font-weight: 600; font-size: .8rem; line-height: 1.35;
   }
-  .gym-public .hero-qr span svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+  .gym-public .hero-qr span svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
 }
 
 /* ── LIVE STRIP — only possible because GymFlow owns the check-in data ── */
 .gym-public .live { background: var(--gf-surface); border-bottom: 1px solid var(--gf-border); }
-.gym-public .live-in { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: clamp(18px,3vw,40px); padding: 22px 0; align-items: center; }
+.gym-public .live-in { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: clamp(18px,3vw,40px); padding: 20px 0; align-items: center; }
 .gym-public .live .lab { font-family: var(--gf-font-display); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: var(--gf-text-muted); display: flex; align-items: center; gap: 7px; }
 .gym-public .live .lab .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--gf-success); animation: gp-pulse 2s ease-in-out infinite; }
 @keyframes gp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .gym-public .live .lab .pulse { animation: none; } }
-.gym-public .occ { margin-top: 10px; }
+.gym-public .occ { margin-top: 8px; }
 .gym-public .occ .top { display: flex; align-items: baseline; gap: 9px; }
-.gym-public .occ .n { font-family: var(--gf-font-display); font-weight: 800; font-size: 1.5rem; letter-spacing: -.02em; }
+.gym-public .occ .n { font-family: var(--gf-font-display); font-weight: 800; font-size: 1.45rem; letter-spacing: -.02em; }
 .gym-public .occ .st { font-family: var(--gf-font-display); font-weight: 700; font-size: .78rem; color: var(--gf-success); }
 .gym-public .occ .st.busy { color: var(--gf-warning); }
 .gym-public .occ .st.packed { color: var(--gf-danger); }
-.gym-public .occ .bar { margin-top: 9px; height: 8px; border-radius: 99px; background: var(--gf-elevated); overflow: hidden; position: relative; }
+.gym-public .occ .bar { margin-top: 8px; height: 8px; border-radius: 99px; background: var(--gf-elevated); overflow: hidden; position: relative; }
 .gym-public .occ .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: linear-gradient(90deg, var(--gf-success), var(--accent)); }
-.gym-public .occ .hint { margin-top: 9px; font-size: .76rem; color: var(--gf-text-muted); }
-.gym-public .live .nx { margin-top: 10px; }
-.gym-public .live .nx strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.06rem; letter-spacing: -.02em; }
+.gym-public .occ .hint { margin-top: 8px; font-size: .76rem; color: var(--gf-text-muted); }
+.gym-public .live .nx { margin-top: 8px; }
+.gym-public .live .nx strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.05rem; letter-spacing: -.02em; }
 .gym-public .live .nx small { display: block; color: var(--gf-text-muted); font-size: .79rem; margin-top: 3px; }
 @media (max-width: 820px) { .gym-public .live-in { grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; align-items: start; } }
 
-/* ── SECTION ── */
-.gym-public .sec { padding: clamp(52px,7vw,96px) 0; }
-.gym-public .sec.alt { background: var(--gf-surface); border-top: 1px solid var(--gf-border); border-bottom: 1px solid var(--gf-border); }
-.gym-public .sh { margin-bottom: clamp(28px,4vw,44px); display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+/* ── SECTIONS ── tones alternate by render order (page.tsx `sec()`), so two
+   grey bands never sit back to back. */
+.gym-public .sec { padding: clamp(48px,5.5vw,76px) 0; }
+.gym-public .sec.alt { background: var(--gf-surface); border-block: 1px solid var(--gf-border); }
+.gym-public .sh { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: clamp(22px,3vw,34px); }
 .gym-public .eb { font-family: var(--gf-font-display); font-weight: 700; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--accent-text); }
-.gym-public .sh h2, .gym-public .sech2 { font-size: clamp(1.7rem,3.6vw,2.7rem); font-weight: 800; line-height: 1.04; margin: 11px 0 0; }
-.gym-public .sh p, .gym-public .secp { color: var(--gf-text-secondary); font-size: .98rem; line-height: 1.6; margin: 12px 0 0; max-width: 52ch; }
+.gym-public .sh h2, .gym-public .sech2 { font-size: clamp(1.65rem,3vw,2.35rem); font-weight: 800; line-height: 1.06; margin: 8px 0 0; text-wrap: balance; }
+.gym-public .sh p, .gym-public .secp { color: var(--gf-text-secondary); font-size: .96rem; line-height: 1.6; margin: 10px 0 0; max-width: 54ch; }
+/* Cards sit on the page colour in a plain section and lift to elevated in a
+   grey one, so they always read as a separate surface. */
+.gym-public :is(.plan, .tt, .coach, .ins, .hours) { background: var(--gf-bg); }
+.gym-public .sec.alt :is(.plan, .tt, .coach, .ins, .hours) { background: var(--gf-elevated); }
 
 /* ── PLANS ── */
-.gym-public .plans { display: grid; grid-template-columns: repeat(3,1fr); gap: 16px; align-items: start; }
-.gym-public .plan { background: var(--gf-bg); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 28px 26px; display: flex; flex-direction: column; position: relative; }
-.gym-public .sec.alt .plan { background: var(--gf-elevated); }
+.gym-public .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px,1fr)); gap: 16px; }
+.gym-public .plans:has(> .plan:only-child) { grid-template-columns: minmax(0,420px); }
+.gym-public .plans:has(> .plan:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0,400px)); }
+.gym-public .plan { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 24px 22px 22px; display: flex; flex-direction: column; position: relative; box-shadow: 0 18px 44px -34px rgba(0,0,0,.65); }
 .gym-public .plan.pop { border-color: var(--accent); box-shadow: 0 20px 50px -24px var(--accent-glow); }
-.gym-public .plan .tag { position: absolute; top: -11px; left: 24px; background: var(--accent); color: var(--accent-ink); font-family: var(--gf-font-display); font-weight: 800; font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; padding: 5px 11px; border-radius: var(--gf-radius-pill); }
+.gym-public .plan .tag { position: absolute; top: -11px; left: 22px; background: var(--accent); color: var(--accent-ink); font-family: var(--gf-font-display); font-weight: 800; font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; padding: 5px 11px; border-radius: var(--gf-radius-pill); }
 .gym-public .plan .pn { font-family: var(--gf-font-display); font-weight: 700; font-size: .86rem; color: var(--gf-text-secondary); }
-.gym-public .plan .amt { font-family: var(--gf-font-display); font-weight: 800; font-size: 2.3rem; letter-spacing: -.035em; line-height: 1.1; margin-top: 8px; }
-.gym-public .plan .amt small { font-family: var(--gf-font-body); font-weight: 500; font-size: .88rem; color: var(--gf-text-muted); letter-spacing: 0; white-space: nowrap; }
-.gym-public .plan .save { margin-top: 8px; font-family: var(--gf-font-display); font-weight: 700; font-size: .78rem; color: var(--gf-success); }
+.gym-public .plan .amt { font-family: var(--gf-font-display); font-weight: 800; font-size: 2.1rem; letter-spacing: -.035em; line-height: 1.1; margin-top: 6px; }
+.gym-public .plan .amt small { font-family: var(--gf-font-body); font-weight: 500; font-size: .86rem; color: var(--gf-text-muted); letter-spacing: 0; white-space: nowrap; }
+.gym-public .plan .save { margin-top: 6px; font-family: var(--gf-font-display); font-weight: 700; font-size: .78rem; color: var(--gf-success); }
 .gym-public .plan .save.plain { color: var(--gf-text-muted); }
-.gym-public .plan ul { list-style: none; padding: 0; margin: 20px 0 24px; display: flex; flex-direction: column; gap: 11px; flex: 1; }
-.gym-public .plan li { display: flex; gap: 10px; font-size: .9rem; color: var(--gf-text-secondary); line-height: 1.45; }
+.gym-public .plan .pd { margin: 10px 0 0; color: var(--gf-text-secondary); font-size: .88rem; line-height: 1.5; }
+.gym-public .plan ul { list-style: none; padding: 0; margin: 16px 0 20px; display: flex; flex-direction: column; gap: 9px; flex: 1; }
+.gym-public .plan li { display: flex; gap: 10px; font-size: .89rem; color: var(--gf-text-secondary); line-height: 1.45; }
 .gym-public .plan li svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; margin-top: 2px; }
+.gym-public .plan .b { min-height: 46px; margin-top: auto; }
 /* Optional extra on a plan (private trainer). Sits below the feature list and
    above the CTA, tinted so it reads as an add-on rather than another included
    feature — the price above it is still what joining costs. */
-.gym-public .plan-extra { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--gf-text-secondary); font-size: .84rem; line-height: 1.4; }
+.gym-public .plan-extra { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--gf-text-secondary); font-size: .84rem; line-height: 1.4; }
 .gym-public .plan-extra svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; }
 .gym-public .plan-extra b { color: var(--gf-text); font-family: var(--gf-font-display); }
-.gym-public .paynote { display: flex; align-items: center; gap: 9px; margin-top: 22px; color: var(--gf-text-muted); font-size: .82rem; flex-wrap: wrap; }
+.gym-public .paynote { display: flex; align-items: center; gap: 6px 9px; margin: 18px 0 0; color: var(--gf-text-muted); font-size: .82rem; line-height: 1.55; flex-wrap: wrap; }
 .gym-public .paynote svg { width: 15px; height: 15px; color: var(--gf-success); }
-@media (max-width: 900px) { .gym-public .plans { grid-template-columns: 1fr; } }
+.gym-public .paynote span { color: var(--gf-border-light); }
 
 /* ── TIMETABLE ── */
-.gym-public .tt { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); overflow: hidden; background: var(--gf-bg); }
-.gym-public .sec.alt .tt { background: var(--gf-elevated); }
-.gym-public .tt-row { display: grid; grid-template-columns: 88px 1.6fr 1fr auto auto; gap: 16px; align-items: center; padding: 17px 22px; border-bottom: 1px solid var(--gf-border); }
+.gym-public .tt { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); overflow: hidden; }
+.gym-public .tt-row { display: grid; grid-template-columns: 88px minmax(0,1.6fr) minmax(0,1fr) auto auto; gap: 16px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--gf-border); }
+/* No class names a coach: drop the column rather than leave a blank one. */
+.gym-public .tt.no-co .tt-row { grid-template-columns: 88px minmax(0,1fr) auto auto; }
 .gym-public .tt-row:last-child { border-bottom: none; }
-.gym-public .tt-row .t { font-family: var(--gf-font-mono); font-weight: 500; font-size: .94rem; color: var(--gf-text); }
-.gym-public .tt-row .cn { font-family: var(--gf-font-display); font-weight: 700; font-size: 1rem; letter-spacing: -.01em; }
+.gym-public .tt-row .t { font-family: var(--gf-font-mono); font-weight: 500; font-size: .92rem; color: var(--gf-text); }
+.gym-public .tt-row .cn { font-family: var(--gf-font-display); font-weight: 700; font-size: 1rem; letter-spacing: -.01em; min-width: 0; }
 .gym-public .tt-row .cn small { display: block; font-family: var(--gf-font-body); font-weight: 400; color: var(--gf-text-muted); font-size: .79rem; margin-top: 2px; letter-spacing: 0; }
-.gym-public .tt-row .co { display: flex; align-items: center; gap: 9px; color: var(--gf-text-secondary); font-size: .87rem; }
+.gym-public .tt-row .co { display: flex; align-items: center; gap: 9px; color: var(--gf-text-secondary); font-size: .87rem; min-width: 0; }
 .gym-public .tt-row .co .av { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; flex: none; }
 .gym-public .spots { font-family: var(--gf-font-display); font-weight: 700; font-size: .76rem; padding: 5px 11px; border-radius: var(--gf-radius-pill); white-space: nowrap; }
 .gym-public .spots.ok { color: var(--gf-success); background: var(--gf-success-soft); }
 .gym-public .spots.low { color: var(--gf-warning); background: var(--gf-warning-soft); }
 .gym-public .spots.full { color: var(--gf-danger); background: var(--gf-danger-soft); }
 .gym-public .tt-empty { padding: 26px 22px; color: var(--gf-text-secondary); font-size: .92rem; }
+/* Tablet: the coach column goes, the Book button stays. It used to be hidden
+   from 761 to 860px, so a tablet could see a class and not book it. */
 @media (max-width: 860px) {
-  .gym-public .tt-row { grid-template-columns: 70px 1fr auto; gap: 12px; padding: 15px 16px; }
+  .gym-public .tt-row, .gym-public .tt.no-co .tt-row { grid-template-columns: 72px minmax(0,1fr) auto auto; gap: 12px; padding: 14px 16px; }
   .gym-public .tt-row .co { display: none; }
-  .gym-public .tt-row .b { display: none; }
 }
 
-/* ── ZONES ── */
+/* ── COACHES — under the timetable, or a section of their own without one ── */
+.gym-public .crew { margin-top: clamp(26px,3vw,36px); }
+.gym-public .crew h3 { font-size: .98rem; font-weight: 700; letter-spacing: -.01em; margin: 0 0 12px; }
+.gym-public .coaches { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap: 12px; }
+.gym-public .coach { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 16px 18px; display: flex; gap: 14px; align-items: center; }
+.gym-public .coach .av { width: 52px; height: 52px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.2rem; flex: none; overflow: hidden; }
+.gym-public .coach .av img { width: 100%; height: 100%; object-fit: cover; }
+.gym-public .coach strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: 1rem; letter-spacing: -.02em; }
+.gym-public .coach small { display: block; color: var(--accent-text); font-size: .78rem; font-weight: 600; margin-top: 2px; }
+.gym-public .coach p { margin: 6px 0 0; color: var(--gf-text-secondary); font-size: .85rem; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+
+/* ── ZONES — the gym's own photos ── */
 .gym-public .zones { display: grid; grid-template-columns: repeat(4,1fr); gap: 14px; }
-.gym-public .zone { position: relative; border-radius: var(--gf-radius-lg); overflow: hidden; aspect-ratio: 3/4; display: block; background: var(--gf-elevated); }
+.gym-public .zone { position: relative; border-radius: var(--gf-radius-lg); overflow: hidden; aspect-ratio: 4/5; display: block; background: var(--gf-elevated); }
 .gym-public .zone img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(.28); transition: filter .4s, transform .6s; }
 .gym-public .zone::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 42%, rgba(10,10,18,.9)); }
 .gym-public .zone:hover img { filter: grayscale(0); transform: scale(1.06); }
@@ -221,91 +278,94 @@
 @media (max-width: 860px) { .gym-public .zones { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .gym-public .zone:hover img { transform: none; } }
 
-/* ── COACHES ── */
-.gym-public .coaches { display: grid; grid-template-columns: repeat(3,1fr); gap: 16px; }
-.gym-public .coach { background: var(--gf-bg); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 24px; display: flex; gap: 16px; align-items: center; }
-.gym-public .sec.alt .coach { background: var(--gf-elevated); }
-.gym-public .coach .av { width: 60px; height: 60px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.35rem; flex: none; overflow: hidden; }
-.gym-public .coach .av img { width: 100%; height: 100%; object-fit: cover; }
-.gym-public .coach strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: 1.04rem; letter-spacing: -.02em; }
-.gym-public .coach small { display: block; color: var(--accent-text); font-size: .79rem; font-weight: 600; margin-top: 3px; }
-.gym-public .coach p { margin: 8px 0 0; color: var(--gf-text-secondary); font-size: .86rem; line-height: 1.5; }
-@media (max-width: 860px) { .gym-public .coaches { grid-template-columns: 1fr; } }
-
-/* ── VISIT ── */
-.gym-public .visit { display: grid; grid-template-columns: 1.1fr .9fr; gap: clamp(24px,4vw,52px); align-items: start; }
-.gym-public .hours { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); overflow: hidden; background: var(--gf-bg); margin-top: 8px; }
-.gym-public .sec.alt .hours { background: var(--gf-elevated); }
-.gym-public .hours > div { display: flex; justify-content: space-between; gap: 16px; padding: 13px 20px; border-bottom: 1px solid var(--gf-border); font-size: .89rem; }
-.gym-public .hours > div:last-child { border-bottom: none; }
-.gym-public .hours > div.now { background: var(--accent-soft); }
-.gym-public .hours span:first-child { color: var(--gf-text-secondary); }
-.gym-public .hours span:last-child { font-family: var(--gf-font-mono); font-size: .85rem; }
-.gym-public .addr { display: flex; gap: 13px; margin-bottom: 20px; }
-.gym-public .addr .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
-.gym-public .addr .ic svg { width: 19px; height: 19px; }
-.gym-public .addr strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: .98rem; color: var(--gf-text); }
-.gym-public .addr small { display: block; color: var(--gf-text-secondary); font-size: .87rem; margin-top: 3px; line-height: 1.5; }
-.gym-public .map { border-radius: var(--gf-radius-lg); overflow: hidden; border: 1px solid var(--gf-border); aspect-ratio: 4/3; position: relative; background: var(--gf-elevated); display: block; }
-.gym-public .map img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(.5) brightness(.72); }
-.gym-public .map .pin { position: absolute; left: 50%; top: 47%; transform: translate(-50%,-50%); width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; box-shadow: 0 8px 26px -6px var(--accent-glow); }
-.gym-public .map .pin svg { width: 21px; height: 21px; }
-@media (max-width: 860px) { .gym-public .visit { grid-template-columns: 1fr; } }
-
 /* ── APP INSTALL ── */
-.gym-public .app-in { display: grid; grid-template-columns: .85fr 1.15fr; gap: clamp(28px,5vw,64px); align-items: center; }
-.gym-public .app-vis { display: flex; flex-direction: column; align-items: center; gap: 16px; }
-.gym-public .app-ic { width: 132px; height: 132px; border-radius: 30px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 3.6rem; letter-spacing: -.04em; box-shadow: 0 24px 54px -18px var(--accent-glow); overflow: hidden; }
+.gym-public .app-in { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: clamp(28px,5vw,64px); align-items: center; }
+.gym-public .app-id { display: flex; align-items: center; gap: 12px; }
+.gym-public .app-ic { width: 48px; height: 48px; border-radius: 14px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.35rem; letter-spacing: -.04em; box-shadow: 0 12px 28px -14px var(--accent-glow); overflow: hidden; flex: none; }
 .gym-public .app-ic img { width: 100%; height: 100%; object-fit: cover; }
-.gym-public .app-vis .nmx { text-align: center; }
-.gym-public .app-vis .nmx strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: .98rem; letter-spacing: -.02em; }
-.gym-public .app-vis .nmx small { color: var(--gf-text-muted); font-size: .78rem; }
-.gym-public .app-feats { list-style: none; padding: 0; margin: 20px 0 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 11px 20px; }
-.gym-public .app-feats li { display: flex; gap: 9px; align-items: flex-start; font-size: .9rem; color: var(--gf-text-secondary); line-height: 1.45; }
+.gym-public .app-id + .sech2 { margin-top: 14px; }
+.gym-public .app-feats { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 9px 20px; }
+.gym-public .app-feats li { display: flex; gap: 9px; align-items: flex-start; font-size: .89rem; color: var(--gf-text-secondary); line-height: 1.45; }
 .gym-public .app-feats li svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; margin-top: 2px; }
-.gym-public .inst { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.gym-public .ins { background: var(--gf-bg); border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 20px; }
-.gym-public .sec.alt .ins { background: var(--gf-elevated); }
-.gym-public .ins .hd { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
+.gym-public .inst { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gym-public .ins { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); padding: 18px; }
+.gym-public .ins .hd { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .gym-public .ins .hd .ic { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .gym-public .ins .hd .ic svg { width: 17px; height: 17px; }
 .gym-public .ins .hd strong { font-family: var(--gf-font-display); font-weight: 700; font-size: .94rem; letter-spacing: -.01em; }
-.gym-public .ins ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.gym-public .ins ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
 .gym-public .ins li { font-size: .86rem; color: var(--gf-text-secondary); line-height: 1.5; }
 .gym-public .ins li b { color: var(--gf-text); font-weight: 600; }
-.gym-public .app-note { display: flex; align-items: center; gap: 9px; margin-top: 18px; color: var(--gf-text-muted); font-size: .82rem; }
+.gym-public .app-note { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--gf-text-muted); font-size: .82rem; }
 .gym-public .app-note svg { width: 15px; height: 15px; color: var(--gf-success); flex: none; }
-@media (max-width: 900px) { .gym-public .app-in { grid-template-columns: 1fr; } .gym-public .inst, .gym-public .app-feats { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .gym-public .app-in { grid-template-columns: 1fr; gap: 24px; } }
 
-/* ── CTA ── */
-.gym-public .cta { position: relative; overflow: hidden; background: var(--accent); }
-.gym-public .cta-in { position: relative; padding: clamp(52px,7vw,92px) 0; text-align: center; display: flex; flex-direction: column; align-items: center; }
-.gym-public .cta h2 { color: var(--accent-ink); font-size: clamp(1.9rem,4.6vw,3.4rem); font-weight: 800; line-height: 1.02; max-width: 20ch; }
-.gym-public .cta p { color: color-mix(in srgb, var(--accent-ink) 76%, transparent); font-weight: 500; margin: 16px 0 0; font-size: clamp(.95rem,1.6vw,1.1rem); max-width: 44ch; }
-.gym-public .cta .row { display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; justify-content: center; }
-.gym-public .cta .b-dark { background: var(--gf-bg); color: var(--gf-text); }
+/* ── VISIT — contact details beside the week's hours ── */
+/* Heading and contact stack on the left with the hours beside them; a gym
+   that hasn't entered hours gets heading and contact side by side instead of
+   one column with an empty half beside it. */
+.gym-public .visit { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-areas: "head hours" "contact hours"; gap: 24px clamp(28px,5vw,64px); align-items: start; }
+.gym-public .visit.one { grid-template-areas: "head contact"; align-items: center; }
+.gym-public .vhead { grid-area: head; }
+.gym-public .vcontact { grid-area: contact; }
+.gym-public .visit > .hours { grid-area: hours; }
+.gym-public .vlist { display: grid; gap: 16px; }
+.gym-public .addr { display: flex; gap: 13px; align-items: center; }
+.gym-public .addr .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
+.gym-public .addr .ic svg { width: 19px; height: 19px; }
+.gym-public .addr strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: .98rem; color: var(--gf-text); }
+.gym-public .addr small { display: block; color: var(--gf-text-secondary); font-size: .86rem; margin-top: 2px; line-height: 1.45; }
+.gym-public .vbtns { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+.gym-public .hours { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); overflow: hidden; }
+.gym-public .hours > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--gf-border); font-size: .89rem; }
+.gym-public .hours > div:last-child { border-bottom: none; }
+.gym-public .hours > div.now { background: var(--accent-soft); }
+.gym-public .hours > div.now span:first-child { color: var(--gf-text); font-weight: 600; }
+.gym-public .hours span:first-child { color: var(--gf-text-secondary); }
+.gym-public .hours span:last-child { font-family: var(--gf-font-mono); font-size: .84rem; text-align: right; }
+.gym-public .hours > .hours-hd { padding-block: 13px; }
+.gym-public .hours-hd strong { font-family: var(--gf-font-display); font-weight: 700; font-size: .94rem; letter-spacing: -.01em; }
+.gym-public .hours > .hours-hd .open { font-family: var(--gf-font-display); font-size: .72rem; padding: 4px 10px; }
+@media (max-width: 860px) {
+  .gym-public .visit, .gym-public .visit.one { grid-template-columns: 1fr; grid-template-areas: "head" "contact" "hours"; row-gap: 22px; }
+}
+
+/* ── CTA — a contained accent card, not a full-bleed band ── */
+.gym-public .cta { padding: clamp(40px,5vw,64px) 0; }
+/* Straight after a plain section the card would sit under two lots of
+   padding; the section above already gives it room. */
+.gym-public .sec:not(.alt) + .cta { padding-top: 0; }
+.gym-public .cta-in { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 22px 40px; padding: clamp(28px,4vw,46px) clamp(24px,4vw,52px); border-radius: 24px; background: var(--accent); }
+.gym-public .cta-in::before { content: ""; position: absolute; inset: auto -10% -60% auto; width: 46%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.22), transparent 68%); pointer-events: none; }
+.gym-public .cta h2 { position: relative; margin: 0; color: var(--accent-ink); font-size: clamp(1.7rem,3.4vw,2.6rem); font-weight: 800; line-height: 1.04; max-width: 20ch; text-wrap: balance; }
+.gym-public .cta p { position: relative; margin: 10px 0 0; color: color-mix(in srgb, var(--accent-ink) 76%, transparent); font-weight: 500; font-size: clamp(.95rem,1.4vw,1.06rem); max-width: 46ch; }
+.gym-public .cta .row { position: relative; display: flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+/* Fixed dark, not --gf-bg: on the accent it has to stay dark in both themes. */
+.gym-public .cta .b-dark { background: #16181c; color: #fff; }
 .gym-public .cta .b-dark:hover { background: #000; transform: translateY(-2px); color: #fff; }
 .gym-public .cta .b-line { background: transparent; color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent-ink) 30%, transparent); }
 .gym-public .cta .b-line:hover { border-color: var(--accent-ink); color: var(--accent-ink); }
+@media (max-width: 860px) { .gym-public .cta-in { grid-template-columns: 1fr; } .gym-public .cta .row { justify-content: flex-start; } }
 
 /* ── FOOTER ── */
-.gym-public footer { border-top: 1px solid var(--gf-border); padding: 44px 0 40px; }
-.gym-public .f-top { display: flex; justify-content: space-between; gap: 28px; flex-wrap: wrap; }
-.gym-public .f-links { display: flex; gap: 30px; flex-wrap: wrap; }
-.gym-public .f-links a { color: var(--gf-text-secondary); font-size: .89rem; }
+.gym-public footer { border-top: 1px solid var(--gf-border); padding: 30px 0 26px; }
+.gym-public .f-top { display: flex; justify-content: space-between; align-items: center; gap: 20px 28px; flex-wrap: wrap; }
+.gym-public .f-links { display: flex; gap: 10px 26px; flex-wrap: wrap; }
+.gym-public .f-links a { color: var(--gf-text-secondary); font-size: .88rem; }
 .gym-public .f-links a:hover { color: var(--accent-text); }
-.gym-public .f-base { border-top: 1px solid var(--gf-border); margin-top: 30px; padding-top: 22px; display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--gf-text-muted); font-size: .79rem; }
+.gym-public .f-base { border-top: 1px solid var(--gf-border); margin-top: 22px; padding-top: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; color: var(--gf-text-muted); font-size: .79rem; }
 /* The one and only place GymFlow appears on a tenant page. */
 .gym-public .pw { display: inline-flex; align-items: center; gap: 8px; color: var(--gf-text-muted); }
 .gym-public .pw svg { width: 19px; height: 19px; color: var(--gf-brand); opacity: .85; }
 .gym-public .pw b { color: var(--gf-text-secondary); font-weight: 600; }
 
-/* ── STICKY JOIN BAR (mobile) ── */
-.gym-public .joinbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; display: none; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; background: color-mix(in srgb, var(--gf-bg) 94%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--gf-border); }
+/* ── STICKY JOIN BAR (phones) ── */
+.gym-public .joinbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; display: none; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom,0px)); background: color-mix(in srgb, var(--gf-bg) 94%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--gf-border); }
 .gym-public .joinbar .pr { min-width: 0; }
 .gym-public .joinbar .pr strong { display: block; font-family: var(--gf-font-display); font-weight: 800; font-size: 1.02rem; letter-spacing: -.02em; }
 .gym-public .joinbar .pr small { display: block; color: var(--gf-text-muted); font-size: .74rem; }
-@media (max-width: 760px) { .gym-public .joinbar { display: flex; } .gym-public { padding-bottom: 78px; } }
+.gym-public .joinbar .b { min-height: 44px; }
+@media (max-width: 760px) { .gym-public .joinbar { display: flex; } .gym-public { padding-bottom: calc(76px + env(safe-area-inset-bottom,0px)); } }
 
 /* theme toggle in nav */
 .gym-public .th { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--gf-border); background: var(--gf-elevated); color: var(--gf-text-secondary); display: grid; place-items: center; cursor: pointer; flex: none; transition: color var(--gf-t), border-color var(--gf-t); }
@@ -314,182 +374,123 @@
 
 /* anchors clear the sticky nav */
 .gym-public { scroll-behavior: smooth; }
-.gym-public [id] { scroll-margin-top: 86px; }
+.gym-public [id] { scroll-margin-top: 80px; }
 @media (prefers-reduced-motion: reduce) { .gym-public { scroll-behavior: auto; } }
-
-/* ── LIGHT THEME — the prototype's dark overlays are hardcoded; these undo them.
-   The colour-mix() surfaces above already follow the theme, so only the photo
-   treatments need overriding. ── */
-[data-theme="light"] .gym-public .hero-bg { filter: grayscale(.15) contrast(1.02) brightness(1.04); }
-[data-theme="light"] .gym-public .map img { filter: grayscale(.3) brightness(.95); }
-[data-theme="light"] .gym-public .cta .b-dark { background: #16181c; color: #fff; }
-[data-theme="light"] .gym-public .cta .b-dark:hover { background: #000; color: #fff; }
 
 /* focus visibility — the page is public and keyboard-navigable */
 .gym-public a:focus-visible, .gym-public button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--gf-radius-sm); }
 
-/* ═════════════ 2026 conversion + mobile redesign ═════════════
-   The visitor's first decision is membership, not app installation. The JSX
-   now places plans directly after the live strip and moves installation below
-   the gym/class proof. These rules give the hero enough contrast to sell the
-   gym's own photography and keep every core action usable on a phone. */
-
-.gym-public .hero {
-  color: #fff;
-  background: #06110d;
-  border-bottom-color: rgba(255,255,255,.1);
-}
-.gym-public .hero-bg {
-  filter: saturate(.82) contrast(1.12) brightness(.62);
-  transform: scale(1.015);
-}
-.gym-public .hero-bg::after,
-[data-theme="light"] .gym-public .hero-bg::after {
-  background:
-    linear-gradient(100deg, rgba(3,10,8,.98) 7%, rgba(3,10,8,.9) 44%, rgba(3,10,8,.43) 76%, rgba(3,10,8,.28) 100%),
-    linear-gradient(180deg, transparent 56%, rgba(3,10,8,.72));
-}
-[data-theme="light"] .gym-public .hero-bg { filter: saturate(.82) contrast(1.12) brightness(.62); }
-.gym-public .hero-in { padding-block: clamp(62px,7vw,92px) clamp(44px,5vw,68px); }
-.gym-public .hero h1 { max-width: 12ch; color: #fff; font-size: clamp(2.8rem,6.4vw,5.4rem); line-height: .93; text-wrap: balance; }
-.gym-public .hero .pitch { max-width: 52ch; color: rgba(255,255,255,.72); }
-.gym-public .hero .b-out { color: #fff; border-color: rgba(255,255,255,.3); background: rgba(4,12,9,.24); backdrop-filter: blur(8px); }
-.gym-public .hero .b-out:hover { color: #fff; border-color: var(--accent); }
-.gym-public .hero-facts { display: grid; grid-template-columns: repeat(2,minmax(140px,1fr)); gap: 10px; max-width: 610px; margin-top: 32px; }
-@media (min-width: 761px) { .gym-public .hero-facts:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3,minmax(0,1fr)); } }
-.gym-public .hero .fact { min-width: 0; padding: 13px 15px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: rgba(4,12,9,.43); backdrop-filter: blur(10px); }
-.gym-public .hero .fact dt { color: rgba(255,255,255,.5); }
-.gym-public .hero .fact dd { color: #fff; font-size: 1.12rem; overflow-wrap: anywhere; }
-.gym-public .hero .fact dd small { color: rgba(255,255,255,.55); }
-.gym-public .hero-trust { display: flex; flex-wrap: wrap; gap: 9px 18px; list-style: none; margin: 20px 0 0; padding: 0; }
-.gym-public .hero-trust li { display: inline-flex; align-items: center; gap: 6px; color: rgba(255,255,255,.68); font-size: .76rem; font-weight: 650; }
-.gym-public .hero-trust svg { width: 14px; height: 14px; color: var(--accent); }
-.gym-public .hero-qr i { box-shadow: 0 18px 50px -15px rgba(0,0,0,.65); }
-.gym-public .hero-qr span { color: rgba(255,255,255,.68); }
-
-.gym-public .sec { padding: clamp(56px,6.5vw,86px) 0; }
-.gym-public .sh { margin-bottom: clamp(26px,3.5vw,40px); }
-.gym-public .plans:has(.plan:only-child) { grid-template-columns: minmax(0,420px); }
-.gym-public .plan { min-height: 100%; box-shadow: 0 18px 44px -34px rgba(0,0,0,.65); }
-.gym-public .plan .b { min-height: 48px; }
-.gym-public .paynote { line-height: 1.55; }
-
 /* Below-fold rendering work is skipped until the visitor approaches it. */
-.gym-public .sec:nth-of-type(n+3) { content-visibility: auto; contain-intrinsic-size: auto 720px; }
+.gym-public .sec:nth-of-type(n+3) { content-visibility: auto; contain-intrinsic-size: auto 540px; }
 
+/* ═════════════ Phones ═════════════ */
 @media (max-width: 640px) {
+  /* The live strip scrolls sideways as cards rather than stacking three rows. */
   .gym-public .live { overflow: hidden; }
   .gym-public .live-in {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(260px, 84vw);
-    grid-template-columns: none;
-    gap: 10px;
-    overflow-x: auto;
-    padding-block: 14px;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
+    grid-auto-flow: column; grid-auto-columns: minmax(250px, 82vw); grid-template-columns: none;
+    gap: 10px; overflow-x: auto; padding-block: 12px;
+    scroll-snap-type: x mandatory; scrollbar-width: none;
   }
   .gym-public .live-in::-webkit-scrollbar { display: none; }
-  .gym-public .live-in > div { scroll-snap-align: start; padding: 14px; border: 1px solid var(--gf-border); border-radius: 14px; background: var(--gf-bg); }
+  .gym-public .live-in > div { scroll-snap-align: start; padding: 13px 14px; border: 1px solid var(--gf-border); border-radius: 14px; background: var(--gf-bg); }
 }
 
 @media (max-width: 760px) {
-  .gym-public .nav-in { height: 64px; }
-  .gym-public .gym { gap: 9px; min-height: 44px; }
-  .gym-public .gym .sq { width: 38px; height: 38px; border-radius: 11px; }
-  .gym-public .gym .nm strong { max-width: 32vw; font-size: .94rem; }
-  .gym-public .gym .nm small { display: none; }
+  .gym-public .nav-in { height: 62px; }
+  /* Nav only: the footer reuses .gym and has the whole width to itself. */
+  .gym-public .nav .gym { gap: 9px; min-height: 44px; }
+  .gym-public .nav .gym .sq { width: 36px; height: 36px; border-radius: 10px; }
+  .gym-public .nav .gym .nm strong { max-width: 32vw; font-size: .94rem; }
+  .gym-public .nav .gym .nm small { display: none; }
   .gym-public .nav-r { gap: 6px; }
   .gym-public .nav-r .th { display: none; }
-  .gym-public .nav-r .icon-btn { width: 44px; height: 44px; }
   .gym-public .nav-r .b-acc { min-height: 44px; padding: 10px 15px; }
 
-  .gym-public .hero-in { padding-block: 44px 34px; }
-  .gym-public .hero h1 { margin-top: 0; font-size: clamp(2.55rem,12.5vw,4rem); max-width: 10.5ch; }
-  .gym-public .hero .pitch { margin-top: 14px; font-size: .96rem; line-height: 1.55; }
-  .gym-public .hero-cta { display: grid; grid-template-columns: 1fr; margin-top: 24px; }
+  .gym-public .hero-in { padding-block: 38px 30px; }
+  .gym-public .hero h1 { font-size: clamp(2.4rem,11.5vw,3.6rem); max-width: 11ch; }
+  .gym-public .hero .pitch { margin-top: 12px; font-size: .96rem; }
+  .gym-public .hero-cta { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 22px; }
   .gym-public .hero-cta .b { width: 100%; min-height: 50px; }
-  .gym-public .hero-facts { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: 22px; }
-  .gym-public .hero .fact { padding: 12px; }
-  .gym-public .hero .fact dd { font-size: 1rem; }
-  .gym-public .hero-trust { gap: 8px 13px; }
+  .gym-public .hero-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 20px; }
+  .gym-public .hero .fact { min-width: 0; }
+  /* An odd one out takes the full row instead of leaving a hole. */
+  .gym-public .hero .fact:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .gym-public .hero .fact { padding: 10px 12px; }
+  .gym-public .fact dd { font-size: 1rem; }
+  .gym-public .hero-trust { gap: 7px 13px; margin-top: 16px; }
 
-  .gym-public .sec { padding: 48px 0; }
-  .gym-public .sh { align-items: flex-start; margin-bottom: 26px; }
-  .gym-public .sh h2, .gym-public .sech2 { font-size: clamp(1.72rem,8vw,2.2rem); }
+  .gym-public .sec { padding: 42px 0; }
+  .gym-public .sh { align-items: flex-start; margin-bottom: 20px; }
+  .gym-public .sh h2, .gym-public .sech2 { font-size: clamp(1.6rem,7.4vw,2.05rem); }
   .gym-public .sh p, .gym-public .secp { font-size: .92rem; }
 
-  .gym-public .plans, .gym-public .plans:has(.plan:only-child) { grid-template-columns: 1fr; gap: 14px; }
-  .gym-public .plan { padding: 24px 20px 20px; border-radius: 18px; }
-  .gym-public .plan .amt { font-size: 2rem; }
-  .gym-public .plan ul { margin-block: 17px 20px; }
+  .gym-public .plans, .gym-public .plans:has(> .plan:only-child), .gym-public .plans:has(> .plan:nth-child(2):last-child) { grid-template-columns: 1fr; gap: 14px; }
+  .gym-public .plan { padding: 20px 18px 18px; border-radius: 18px; }
+  .gym-public .plan .amt { font-size: 1.85rem; }
+  .gym-public .plan ul { margin-block: 14px 16px; gap: 7px; }
+  .gym-public .plan li { font-size: .87rem; }
   .gym-public .plan .b { width: 100%; }
 
-  /* Booking was previously hidden at phone widths. Keep the action beside its
-     class so the public page fulfils its "book in two taps" promise. */
-  .gym-public .tt { overflow: visible; border: 0; background: transparent; }
-  .gym-public .sec.alt .tt { background: transparent; }
-  .gym-public .tt-row {
-    grid-template-columns: 64px minmax(0,1fr) auto;
-    gap: 10px;
-    padding: 15px;
-    margin-bottom: 10px;
+  /* Each class is a card: time on the left, name and spots stacked in the
+     middle, the Book button on the same row — not a second full-width row. */
+  .gym-public .tt { overflow: visible; border: 0; }
+  .gym-public .tt, .gym-public .sec.alt .tt { background: transparent; }
+  .gym-public .tt-row, .gym-public .tt.no-co .tt-row {
+    grid-template-columns: 54px minmax(0,1fr) auto;
+    grid-template-areas: "t cn b" "t sp b";
+    gap: 4px 10px;
+    padding: 13px 14px;
+    margin-bottom: 8px;
     border: 1px solid var(--gf-border);
     border-radius: 15px;
     background: var(--gf-bg);
   }
+  .gym-public .tt-row:last-child { border-bottom: 1px solid var(--gf-border); margin-bottom: 0; }
   .gym-public .sec.alt .tt-row { background: var(--gf-elevated); }
-  .gym-public .tt-row .t { font-size: .82rem; }
-  .gym-public .tt-row .cn { font-size: .94rem; }
-  .gym-public .tt-row .co { display: none; }
-  .gym-public .tt-row .spots { justify-self: end; font-size: .68rem; padding: 5px 8px; }
-  .gym-public .tt-row .b { display: inline-flex; grid-column: 2 / -1; width: 100%; min-height: 44px; }
+  .gym-public .tt-row .t { grid-area: t; align-self: start; padding-top: 2px; font-size: .8rem; }
+  .gym-public .tt-row .cn { grid-area: cn; font-size: .94rem; }
+  .gym-public .tt-row .spots { grid-area: sp; justify-self: start; font-size: .68rem; padding: 4px 8px; }
+  .gym-public .tt-row .b { grid-area: b; min-height: 44px; padding-inline: 16px; }
+
+  .gym-public .coaches { grid-template-columns: 1fr; gap: 10px; }
+  .gym-public .coach { padding: 14px 16px; }
 
   .gym-public .zones {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(230px,78vw);
-    grid-template-columns: none;
-    gap: 12px;
-    overflow-x: auto;
-    margin-inline: -16px;
-    padding-inline: 16px;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
+    grid-auto-flow: column; grid-auto-columns: minmax(220px,74vw); grid-template-columns: none;
+    gap: 12px; overflow-x: auto; margin-inline: -16px; padding-inline: 16px;
+    scroll-snap-type: x mandatory; scrollbar-width: none;
   }
   .gym-public .zones::-webkit-scrollbar { display: none; }
-  .gym-public .zone { scroll-snap-align: start; aspect-ratio: 4/5; }
+  .gym-public .zone { scroll-snap-align: start; }
 
-  .gym-public .app-in { gap: 28px; }
-  .gym-public .app-vis { flex-direction: row; justify-content: flex-start; }
-  .gym-public .app-ic { width: 72px; height: 72px; border-radius: 20px; font-size: 2rem; }
-  .gym-public .app-ic.has-logo { padding: 10px; }
-  .gym-public .app-vis .nmx { text-align: left; }
-  .gym-public .inst { grid-template-columns: 1fr; }
-  .gym-public .ins { padding: 17px; }
+  .gym-public .inst { grid-template-columns: 1fr; gap: 10px; }
+  .gym-public .ins { padding: 15px 16px; }
+  .gym-public .ins .hd { margin-bottom: 8px; }
 
-  .gym-public .visit { gap: 28px; }
-  .gym-public .hours > div { padding: 12px 14px; font-size: .82rem; }
-  .gym-public .hours span:last-child { font-size: .76rem; text-align: right; }
+  .gym-public .vlist { gap: 14px; }
+  .gym-public .vbtns { display: grid; grid-template-columns: 1fr; }
+  .gym-public .vbtns .b { min-height: 48px; }
+  .gym-public .hours > div { padding: 11px 14px; font-size: .84rem; }
+  .gym-public .hours span:last-child { font-size: .76rem; }
 
-  .gym-public .cta-in { padding-block: 52px; }
-  .gym-public .cta .row { display: grid; width: 100%; }
+  .gym-public .cta { padding-block: 32px; }
+  .gym-public .cta-in { padding: 26px 20px; border-radius: 20px; }
+  .gym-public .cta .row { display: grid; grid-template-columns: 1fr; width: 100%; }
   .gym-public .cta .row .b { width: 100%; }
-  .gym-public .f-links { gap: 10px 20px; }
-  .gym-public .joinbar { padding: 10px 14px calc(10px + env(safe-area-inset-bottom,0px)); }
-  .gym-public .joinbar .b { min-height: 44px; }
-  .gym-public { padding-bottom: calc(76px + env(safe-area-inset-bottom,0px)); }
+  .gym-public footer { padding-top: 26px; }
+  .gym-public .f-links { gap: 8px 20px; }
 }
+
+/* Two columns only where each feature fits on one line. */
+@media (max-width: 560px) { .gym-public .app-feats { grid-template-columns: 1fr; gap: 8px; } }
 
 @media (max-width: 400px) {
   .gym-public .wrap { padding-inline: 14px; }
-  .gym-public .gym .nm strong { max-width: 29vw; }
+  .gym-public .nav .gym .nm strong { max-width: 29vw; }
+  .gym-public .nav-signin { font-size: .84rem; }
   .gym-public .nav-r .b-acc { padding-inline: 12px; font-size: .78rem; }
-  .gym-public .hero h1 { font-size: 2.55rem; }
-  .gym-public .hero-facts { gap: 8px; }
-  .gym-public .hero .fact { min-height: 68px; }
-  .gym-public .hero-trust li { font-size: .7rem; }
+  .gym-public .hero-trust li { font-size: .72rem; }
   .gym-public .joinbar .pr strong { font-size: .9rem; }
   .gym-public .joinbar .b { padding-inline: 14px; }
 }
