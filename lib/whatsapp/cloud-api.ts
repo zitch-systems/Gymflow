@@ -123,8 +123,13 @@ export async function sendWhatsAppButtons(params: {
   body: string;
   buttons: ReplyButton[];
   header?: string;
+  /** A media id from uploadWhatsAppMedia, shown as an image above the body. Wins over `header`. */
+  headerImageId?: string;
   footer?: string;
 }): Promise<WhatsAppSendResult> {
+  const header = params.headerImageId
+    ? { header: { type: 'image', image: { id: params.headerImageId } } }
+    : params.header ? { header: { type: 'text', text: params.header.slice(0, 60) } } : {};
   return send({
     phoneNumberId: params.phoneNumberId,
     to: params.to,
@@ -132,7 +137,7 @@ export async function sendWhatsAppButtons(params: {
       type: 'interactive',
       interactive: {
         type: 'button',
-        ...(params.header ? { header: { type: 'text', text: params.header.slice(0, 60) } } : {}),
+        ...header,
         body: { text: params.body.slice(0, 1024) },
         ...(params.footer ? { footer: { text: params.footer.slice(0, 60) } } : {}),
         action: {
@@ -144,6 +149,54 @@ export async function sendWhatsAppButtons(params: {
       },
     },
   });
+}
+
+export type WhatsAppUploadResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string; skipped?: boolean };
+
+/**
+ * Upload a file to Meta and get back a media id to send it by.
+ *
+ * Uploading, rather than sending a link, means the file never has to sit at a
+ * public URL: a receipt carries a member's name and payment, and Meta would
+ * otherwise fetch it from anywhere it was told to. Meta keeps uploaded media
+ * for 30 days, which is longer than any send that uses it.
+ *
+ * Same fail-open as send(): no token is a skipped result, not a throw.
+ */
+export async function uploadWhatsAppMedia(params: {
+  phoneNumberId?: string | null;
+  bytes: Uint8Array;
+  mimeType: 'image/png' | 'image/jpeg';
+  filename: string;
+}): Promise<WhatsAppUploadResult> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  if (!token) return { ok: false, skipped: true, error: 'WHATSAPP_ACCESS_TOKEN is not set' };
+  const phoneNumberId = params.phoneNumberId || defaultPhoneNumberId();
+  if (!phoneNumberId) return { ok: false, skipped: true, error: 'WhatsApp phone number ID is missing' };
+
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', params.mimeType);
+  form.append('file', new Blob([params.bytes as BlobPart], { type: params.mimeType }), params.filename);
+  try {
+    const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+      cache: 'no-store',
+      signal: AbortSignal.timeout?.(10_000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return { ok: false, error: `Meta ${res.status}: ${text.slice(0, 500)}` };
+    }
+    const json = (await res.json().catch(() => ({}))) as { id?: string };
+    return json.id ? { ok: true, id: json.id } : { ok: false, error: 'Meta returned no media id' };
+  } catch (e) {
+    return { ok: false, error: `WhatsApp upload failed: ${(e as Error).message}` };
+  }
 }
 
 export type ListRow = { id: string; title: string; description?: string };

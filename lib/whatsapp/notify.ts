@@ -1,7 +1,8 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fmtDate, fmtNaira } from '@/lib/format';
-import { logOutbound, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText } from '@/lib/whatsapp/cloud-api';
+import { logOutbound, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText, uploadWhatsAppMedia } from '@/lib/whatsapp/cloud-api';
+import { renderReceiptPng } from '@/lib/whatsapp/receipt-image';
 import { contactForProfile } from '@/lib/whatsapp/contacts';
 import { gymById, loadGymWhatsAppSettings } from '@/lib/whatsapp/settings';
 import { intentByReference, markIntent } from '@/lib/whatsapp/payments';
@@ -102,7 +103,7 @@ export function paymentConfirmationBody(
  */
 export async function confirmWhatsAppPayment(
   admin: Admin,
-  params: { reference: string; amountKobo: number; memberId?: string | null; gymId?: string | null },
+  params: { reference: string; amountKobo: number; memberId?: string | null; gymId?: string | null; channel?: string | null },
 ): Promise<void> {
   try {
     const intent = await intentByReference(admin, params.reference);
@@ -116,7 +117,7 @@ export async function confirmWhatsAppPayment(
       if (!params.memberId || !params.gymId) return;
       return confirmForMember(admin, {
         memberId: params.memberId, gymId: params.gymId, amountKobo: params.amountKobo,
-        reference: params.reference,
+        reference: params.reference, channel: params.channel,
       });
     }
 
@@ -136,22 +137,17 @@ export async function confirmWhatsAppPayment(
     if (!contact || contact.blocked) return;
 
     const gym = await gymById(admin, intent.gym_id);
-    if (gym && !(await loadGymWhatsAppSettings(admin, gym)).enabled) return;
+    const settings = gym ? await loadGymWhatsAppSettings(admin, gym) : null;
+    if (settings && !settings.enabled) return;
     const gymName = gym?.name ?? 'your gym';
     const amount = fmtNaira(params.amountKobo / 100);
 
     if (insideWindow(contact.last_inbound_at)) {
-      const res = await sendWhatsAppButtons({
-        to: contact.wa_id,
+      await sendInWindowConfirmation(admin, {
+        contact, gymId: intent.gym_id, memberId: intent.member_id, gymName,
+        gymPhone: settings?.supportPhone ?? null, amountKobo: params.amountKobo,
         body: paymentConfirmationBody({ gymName, amount, reference: params.reference, ...facts }),
-        buttons: [
-          { id: 'menu:checkin', title: 'Check in' },
-          { id: 'menu:status', title: 'My membership' },
-        ],
-      });
-      await logOutbound(admin, {
-        contactId: contact.id, gymId: intent.gym_id, kind: 'buttons',
-        body: `Payment received — ${amount}`, authoredBy: 'system', result: res,
+        reference: params.reference, channel: params.channel ?? null, facts,
       });
       return;
     }
@@ -184,7 +180,7 @@ export async function confirmWhatsAppPayment(
  */
 async function confirmForMember(
   admin: Admin,
-  params: { memberId: string; gymId: string; amountKobo: number; reference?: string | null },
+  params: { memberId: string; gymId: string; amountKobo: number; reference?: string | null; channel?: string | null },
 ): Promise<void> {
   const { data: profile } = await admin
     .from('profiles').select('phone').eq('id', params.memberId).maybeSingle();
@@ -201,18 +197,11 @@ async function confirmForMember(
   const amount = fmtNaira(params.amountKobo / 100);
 
   if (insideWindow(contact.last_inbound_at)) {
-    const body = paymentConfirmationBody({ gymName: gym.name, amount, reference: params.reference, ...facts });
-    const res = await sendWhatsAppButtons({
-      to: contact.wa_id,
-      body,
-      buttons: [
-        { id: 'menu:checkin', title: 'Check in' },
-        { id: 'menu:status', title: 'My membership' },
-      ],
-    });
-    await logOutbound(admin, {
-      contactId: contact.id, gymId: params.gymId, kind: 'buttons',
-      body, authoredBy: 'system', result: res,
+    await sendInWindowConfirmation(admin, {
+      contact, gymId: params.gymId, memberId: params.memberId, gymName: gym.name,
+      gymPhone: settings.supportPhone, amountKobo: params.amountKobo,
+      body: paymentConfirmationBody({ gymName: gym.name, amount, reference: params.reference, ...facts }),
+      reference: params.reference ?? null, channel: params.channel ?? null, facts,
     });
     return;
   }
@@ -230,6 +219,111 @@ async function confirmForMember(
   await logOutbound(admin, {
     contactId: contact.id, gymId: params.gymId, kind: 'template',
     body: `${TEMPLATES.paymentReceipt.name}: ${amount}`, authoredBy: 'system', result: res,
+  });
+}
+
+// ── The receipt image ──────────────────────────────────────────────────────
+
+const CONFIRM_BUTTONS = [
+  { id: 'menu:checkin', title: 'Check in' },
+  { id: 'menu:status', title: 'My membership' },
+];
+
+/** Drawing + uploading may take this long before the member just gets text. */
+const RECEIPT_IMAGE_BUDGET_MS = 8_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+/**
+ * Draw the member's receipt and upload it to Meta. Null on ANY failure: the
+ * image is a courtesy on top of the text confirmation, never a reason to send
+ * nothing. The details on it are the same ones the text carries, plus the
+ * member's name and the gym's town and brand colour, read here.
+ */
+async function receiptImageId(
+  admin: Admin,
+  p: {
+    memberId: string; gymId: string; gymName: string; gymPhone: string | null;
+    amountKobo: number; reference: string; channel: string | null; facts: SubscriptionFacts;
+  },
+): Promise<string | null> {
+  try {
+    return await withTimeout((async () => {
+      const [{ data: prof }, { data: gymRow }] = await Promise.all([
+        admin.from('profiles').select('full_name').eq('id', p.memberId).maybeSingle(),
+        admin.from('gyms').select('city, brand_color').eq('id', p.gymId).maybeSingle(),
+      ]);
+      const g = gymRow as { city: string | null; brand_color: string | null } | null;
+      const png = await renderReceiptPng({
+        gymName: p.gymName,
+        gymPlace: g?.city ?? null,
+        gymPhone: p.gymPhone,
+        brandColor: g?.brand_color ?? null,
+        memberName: (prof as { full_name: string | null } | null)?.full_name ?? null,
+        amountNaira: p.amountKobo / 100,
+        planName: p.facts.planName,
+        startDate: p.facts.startDate,
+        endDate: p.facts.endDate,
+        paidAt: new Date(),
+        channel: p.channel,
+        reference: p.reference,
+      });
+      const up = await uploadWhatsAppMedia({
+        bytes: png, mimeType: 'image/png', filename: `receipt-${p.reference.replace(/[^\w-]/g, '')}.png`,
+      });
+      if (!up.ok) {
+        if (!up.skipped) console.error('[whatsapp/notify] receipt upload failed:', up.error);
+        return null;
+      }
+      return up.id;
+    })(), RECEIPT_IMAGE_BUDGET_MS);
+  } catch (e) {
+    console.error('[whatsapp/notify] receipt image failed:', (e as Error).message);
+    return null;
+  }
+}
+
+/**
+ * The in-window payment confirmation, shared by both entry points: the receipt
+ * image on top (when it could be made), the text confirmation as the body, and
+ * the Check in / My membership buttons.
+ *
+ * If Meta REJECTS the message with the image (an answered 4xx/5xx, so nothing
+ * was delivered), it is sent again as text alone. A timeout is not retried:
+ * the first one may have landed, and a member must not get two receipts.
+ */
+async function sendInWindowConfirmation(
+  admin: Admin,
+  p: {
+    contact: { id: string; wa_id: string };
+    gymId: string; memberId: string; gymName: string; gymPhone: string | null;
+    amountKobo: number; body: string; reference: string | null; channel: string | null;
+    facts: SubscriptionFacts;
+  },
+): Promise<void> {
+  const imageId = p.reference
+    ? await receiptImageId(admin, { ...p, reference: p.reference })
+    : null;
+
+  let res = await sendWhatsAppButtons({
+    to: p.contact.wa_id, body: p.body, buttons: CONFIRM_BUTTONS,
+    ...(imageId ? { headerImageId: imageId } : {}),
+  });
+  let withImage = Boolean(imageId);
+  if (!res.ok && withImage && res.error.startsWith('Meta ')) {
+    console.error('[whatsapp/notify] receipt with image rejected, sending text only:', res.error);
+    res = await sendWhatsAppButtons({ to: p.contact.wa_id, body: p.body, buttons: CONFIRM_BUTTONS });
+    withImage = false;
+  }
+  await logOutbound(admin, {
+    contactId: p.contact.id, gymId: p.gymId, kind: 'buttons',
+    body: p.body, authoredBy: 'system', result: res,
+    payload: { receipt_image: withImage ? imageId : null },
   });
 }
 
