@@ -112,6 +112,17 @@ export default function MarketingHome() {
                   <Check strokeWidth={2.4} /> Works on any phone
                 </li>
               </ul>
+              {/* Members land here looking for a login. Ours is for gym
+                  owners and staff (a member who uses it is sent on to their
+                  gym's page — lib/web-signin.ts), so say where theirs is
+                  before they try. */}
+              <p className="home-hero-member">
+                <Users strokeWidth={1.8} aria-hidden="true" />
+                <span>
+                  <strong>Gym member?</strong> Log in on your gym&rsquo;s own
+                  website or in its app. This site is for gym owners and staff.
+                </span>
+              </p>
             </div>
 
             <ProductPreview />

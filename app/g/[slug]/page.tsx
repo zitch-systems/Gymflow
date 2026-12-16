@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import {
   ArrowRight, CalendarDays, CalendarCheck, MessageCircle, MapPin, Phone, Navigation,
-  Check, ShieldCheck, Zap, QrCode, UserRoundCheck,
+  Check, ShieldCheck, Zap, QrCode, UserRoundCheck, LogIn,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -333,7 +333,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
       {/* ── NAV ── */}
       <nav className="nav">
         <div className="wrap nav-in">
-          <a className="gym" href="#top">
+          <a className="gym" href="#top" aria-label={gym.name}>
             <span className={gym.logo_url ? 'sq has-logo' : 'sq'}>
               {gym.logo_url ? <Image src={gym.logo_url} alt="" width={42} height={42} /> : initial(gym.name)}
             </span>
@@ -357,14 +357,19 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                 <MessageCircle strokeWidth={1.75} /> WhatsApp
               </a>
             )}
-            {/* Two doors, one each way: someone who already trains here signs
+            {/* Two doors, one each way: someone who already trains here logs
                 in, someone who doesn't joins. On a gym subdomain — which is
                 where this page always is in production, since the apex path
                 308s here — /login renders THIS gym's branded member sign-in,
-                so the bare path is right. Deliberately not .b-out: that class
-                is display:none below 560px, and sign-in has to survive on a
-                phone. */}
-            <Link href="/login" className="nav-signin">Sign in</Link>
+                so the bare path is right. An outlined button, not a grey text
+                link: members kept missing the text link. Not .b-out either:
+                that class is display:none below 560px, and the way in has to
+                survive on a phone, where it shortens to "Log in". */}
+            <Link href="/login" className="b b-sm nav-login">
+              <LogIn strokeWidth={2} aria-hidden="true" />
+              <span className="nl-long">Member login</span>
+              <span className="nl-short">Log in</span>
+            </Link>
             <a href={joinCta} className="b b-acc b-sm">Join now</a>
           </div>
         </div>
@@ -385,6 +390,13 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
             <a href={joinCta} className="b b-acc"><ArrowRight strokeWidth={1.75} /> Join {gym.name}</a>
             {slots.length > 0 && <a href="#classes" className="b b-out"><CalendarDays strokeWidth={1.75} /> See today&apos;s classes</a>}
           </div>
+          {/* The member's way in, said again where a phone visitor actually
+              looks: the hero is the first full screen, and on a phone the
+              nav button is reduced to two words in the corner. */}
+          <p className="hero-member">
+            Already a member?{' '}
+            <Link href="/login">Log in to your membership <ArrowRight strokeWidth={2} aria-hidden="true" /></Link>
+          </p>
           <dl className="hero-facts">
             {fromPrice != null && (
               <div className="fact"><dt>Membership from</dt><dd><span>{fmtNaira(Math.round(fromPrice))}</span><small> /mo</small></dd></div>
@@ -740,7 +752,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
             </div>
             <div className="f-links">
               {NAV.map(([href, label]) => <a key={href} href={href}>{label}</a>)}
-              <Link href="/login">Member sign-in</Link>
+              <Link href="/login">Member login</Link>
               <Link href={joinHref}>Create an account</Link>
             </div>
           </div>

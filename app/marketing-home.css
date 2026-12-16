@@ -175,6 +175,31 @@
   height: 15px;
   color: var(--gf-brand);
 }
+/* Where gym members log in. Set apart from the proof ticks by a hairline so
+   it reads as a signpost for a different visitor, not another selling point. */
+.marketing-home .home-hero-member {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: 46ch;
+  margin: 22px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.marketing-home .home-hero-member strong {
+  color: #fff;
+  font-weight: 700;
+}
+.marketing-home .home-hero-member svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin-top: 2px;
+  color: #6ff0bd;
+}
 
 /* Product proof — a lightweight HTML dashboard, not a heavy screenshot. */
 .marketing-home .product-stage {
