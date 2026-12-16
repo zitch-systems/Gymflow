@@ -310,6 +310,14 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
               <>New to GymFlow? <button type="button" className="linkish" onClick={() => setMode('up')}>Launch your gym free</button></>
             )}
           </p>
+          {/* Said before a member tries, not only after: the "member_site"
+              panel above catches a member who signs in here anyway. */}
+          {!memberMode && !up && (
+            <p className="foot-note" style={{ marginTop: 10 }}>
+              <Users size={14} strokeWidth={2} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 5 }} />
+              Gym member? Log in on your gym&rsquo;s own website.
+            </p>
+          )}
         </div>
       </main>
     </>
