@@ -69,7 +69,7 @@ describe('Paystack webhook dispatch', () => {
     }));
     expect(calls.confirm).toHaveBeenCalledWith(
       { kind: 'admin' },
-      { reference: 'ref_fixture', amountKobo: 250_000, memberId: 'member_fixture', gymId: 'gym_fixture' },
+      { reference: 'ref_fixture', amountKobo: 250_000, memberId: 'member_fixture', gymId: 'gym_fixture', channel: 'card' },
     );
   });
 

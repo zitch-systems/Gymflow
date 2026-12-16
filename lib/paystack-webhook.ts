@@ -110,6 +110,7 @@ export async function processPaystackEvent(
         amountKobo: Number(d.amount ?? 0),
         memberId: typeof meta.member_id === 'string' ? meta.member_id : null,
         gymId: typeof meta.gym_id === 'string' ? meta.gym_id : null,
+        channel: typeof d.channel === 'string' ? d.channel : null,
       });
     } catch {
       // Courtesy delivery is outside the payment transaction.
