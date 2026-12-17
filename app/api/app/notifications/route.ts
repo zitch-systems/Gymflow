@@ -70,9 +70,10 @@ export async function POST(req: Request) {
     }
 
     const { error } = await q;
-    if (error) return json({ ok: false, error: error.message }, 422);
+    if (error) return json({ ok: false, error: 'Could not update your notifications. Please try again.' }, 422);
     return json({ ok: true });
   } catch (e) {
-    return json({ error: (e as Error).message }, 500);
+    console.error(`[app/notifications] ${(e as Error).message}`);
+    return dataUnavailable();
   }
 }

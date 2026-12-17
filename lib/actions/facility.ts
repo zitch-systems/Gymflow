@@ -25,11 +25,14 @@ function cleanDate(v: FormDataEntryValue | null): string | null {
 // the Facility page maps them to OK/Service/Down labels.
 const EQUIPMENT_STATUS = new Set(['active', 'maintenance', 'retired', 'lost']);
 
+// Upper bound for any single naira figure typed into this page.
+const MAX_NAIRA = 1_000_000_000;
+
 // Create or edit a piece of equipment (owner/manager/staff via the
 // equipment_admin_staff_write RLS policy). Redirects back to the Facility page.
 export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState> {
   const id = String(fd.get('id') ?? '') || null;
-  const name = String(fd.get('name') ?? '').trim();
+  const name = String(fd.get('name') ?? '').trim().slice(0, 120);
   if (!name) return { ok: false, error: 'Equipment name is required.' };
   let status = String(fd.get('status') ?? 'active');
   if (!EQUIPMENT_STATUS.has(status)) status = 'active';
@@ -44,16 +47,16 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
   }
   const row = {
     name,
-    category: String(fd.get('category') ?? '').trim() || null,
-    location: String(fd.get('location') ?? '').trim() || null,
+    category: String(fd.get('category') ?? '').trim().slice(0, 60) || null,
+    location: String(fd.get('location') ?? '').trim().slice(0, 120) || null,
     status,
-    serial_number: String(fd.get('serial_number') ?? '').trim() || null,
-    vendor: String(fd.get('vendor') ?? '').trim() || null,
+    serial_number: String(fd.get('serial_number') ?? '').trim().slice(0, 80) || null,
+    vendor: String(fd.get('vendor') ?? '').trim().slice(0, 120) || null,
     purchase_date: cleanDate(fd.get('purchase_date')),
-    purchase_price: priceRaw && Number.isFinite(Number(priceRaw)) && Number(priceRaw) > 0 ? Number(priceRaw) : null,
+    purchase_price: priceRaw && Number.isFinite(Number(priceRaw)) && Number(priceRaw) > 0 && Number(priceRaw) <= MAX_NAIRA ? Number(priceRaw) : null,
     last_maintenance_date: cleanDate(fd.get('last_maintenance_date')),
     next_maintenance_date: cleanDate(fd.get('next_maintenance_date')),
-    maintenance_notes: String(fd.get('maintenance_notes') ?? '').trim() || null,
+    maintenance_notes: String(fd.get('maintenance_notes') ?? '').trim().slice(0, 2000) || null,
   };
   try {
     const { user, gym } = await requireStaff(ADMIN_ROLES);
@@ -123,7 +126,9 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
   const category = String(fd.get('category') ?? 'other');
   const amount = Number(fd.get('amount') ?? 0);
   if (!(EXPENSE_CATEGORIES as readonly string[]).includes(category)) return { ok: false, error: 'Choose a valid category.' };
-  if (!amount || amount <= 0) return { ok: false, error: 'Enter a valid amount.' };
+  // Number('Infinity') is > 0 and Postgres numeric stores it, which would turn
+  // every expense total on the dashboard into ∞.
+  if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_NAIRA) return { ok: false, error: 'Enter a valid amount.' };
   try {
     const { user, gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();
@@ -131,7 +136,7 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
       gym_id: gym.id,
       category,
       amount,
-      description: String(fd.get('description') ?? '').trim() || null,
+      description: String(fd.get('description') ?? '').trim().slice(0, 500) || null,
       expense_date: cleanDate(fd.get('expense_date')) ?? watDateISO(),
       created_by: user.id,
     });

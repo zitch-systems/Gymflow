@@ -1,6 +1,6 @@
 import { resolveGymByCode } from '@/lib/gym-signup';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
-import { json, corsPreflight } from '@/lib/api-app';
+import { dataUnavailable, json, corsPreflight } from '@/lib/api-app';
 import { gymCanUse } from '@/lib/entitlements';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +46,7 @@ export async function GET(req: Request) {
       gym: { id: gym.id, name: gym.name, slug: gym.slug, brand_color: gym.brand_color, logo_url: gym.logo_url, member_code: gym.member_code },
     });
   } catch (e) {
-    return json({ error: (e as Error).message }, 500);
+    console.error(`[app/gym] ${(e as Error).message}`);
+    return dataUnavailable();
   }
 }

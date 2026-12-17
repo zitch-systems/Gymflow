@@ -32,13 +32,16 @@ export function RenewPicker({
   currentEnd = null,
   currentStart = null,
   scheduled = false,
+  currentPlanId = null,
 }: {
   plans: Plan[];
   currentEnd?: string | null;
   currentStart?: string | null;
   scheduled?: boolean;
+  /** The plan the member is on now — preselected so a renewal doesn't silently switch plans. */
+  currentPlanId?: string | null;
 }) {
-  const [picked, setPicked] = useState(plans[0]?.id ?? '');
+  const [picked, setPicked] = useState((plans.find((p) => p.id === currentPlanId) ?? plans[0])?.id ?? '');
   const [autoRenew, setAutoRenew] = useState(false);
   // Opting into the gym's private-trainer add-on. Kept per-picker rather than
   // per-plan: switching to a plan that doesn't offer one must not carry a stale

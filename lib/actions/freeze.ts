@@ -128,11 +128,16 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'active') return { ok: false, error: 'Only an active membership can be frozen.' };
 
-    const { error } = await supabase
+    // Guarded on the status just checked: the read and this write are two
+    // statements, and a second staff member (or the member cancelling) can
+    // land between them. Zero rows back means the membership moved on.
+    const { data: changed, error } = await supabase
       .from('member_subscriptions')
       .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end, pause_reason: reason || null })
-      .eq('id', sub.id);
+      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'active')
+      .select('id');
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
       action: 'membership_frozen',
@@ -178,11 +183,16 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'pause_requested') return { ok: false, error: 'No pending freeze request on this membership.' };
 
-    const { error } = await supabase
+    // Guarded on the status just checked: the read and this write are two
+    // statements, and a second staff member (or the member cancelling) can
+    // land between them. Zero rows back means the membership moved on.
+    const { data: changed, error } = await supabase
       .from('member_subscriptions')
       .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end })
-      .eq('id', sub.id);
+      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
+      .select('id');
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
       action: 'membership_freeze_approved',
@@ -221,11 +231,16 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'pause_requested') return { ok: false, error: 'No pending freeze request on this membership.' };
 
-    const { error } = await supabase
+    // Guarded on the status just checked: the read and this write are two
+    // statements, and a second staff member (or the member cancelling) can
+    // land between them. Zero rows back means the membership moved on.
+    const { data: changed, error } = await supabase
       .from('member_subscriptions')
       .update({ status: 'active', pause_reason: null })
-      .eq('id', sub.id);
+      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
+      .select('id');
     if (error) return { ok: false, error: error.message };
+    if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
       action: 'membership_freeze_denied',

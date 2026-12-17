@@ -19,6 +19,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!auth.ok) return auth.res;
   const { supabase, user, gym } = auth.ctx;
   const { id } = await params;
+  // A malformed id would otherwise reach Postgres as an invalid uuid and come
+  // back as a 503; it is simply a receipt that does not exist.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return json({ error: 'Receipt not found.' }, 404);
 
   try {
     const { data: p, error } = await supabase

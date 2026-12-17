@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
-import { watDateISO } from '@/lib/format';
+import { watDateISO, daysUntilDate, endsInPhrase } from '@/lib/format';
+import { chunksOf } from '@/lib/paged-query';
 
 export type RemindResult = { ok: boolean; sent: number; error: string | null };
 
@@ -30,9 +31,12 @@ function asNotifyGym(gym: { id: string; name?: string | null }): NotifyGym {
   };
 }
 
-function daysUntil(endDate: string): number {
-  return Math.max(0, Math.ceil((new Date(endDate).getTime() - Date.now()) / 86_400_000));
-}
+const daysUntil = (endDate: string): number => daysUntilDate(endDate);
+
+// One bulk run reminds at most this many members; the rest go on the next click.
+const BULK_BATCH = 100;
+// How many expiring subscriptions one run looks at (the PostgREST page cap).
+const BULK_SCAN = 1000;
 
 // Which delivery channels this run attempted — feeds the reminder_logs panel
 // so staff can see reminders now leave the app (email always tried when the
@@ -62,7 +66,7 @@ async function remind(supabase: Sb, gym: NotifyGym, sub: { id: string; member_id
   const { error } = await supabase.from('notifications').insert({
     gym_id: gym.id, user_id: sub.member_id, type: 'warning', channel: 'in_app',
     title: 'Membership expiring soon',
-    body: `Your membership ends in ${days} day${days === 1 ? '' : 's'}. Renew to keep training.`,
+    body: `Your membership ends ${endsInPhrase(days)}. Renew to keep training.`,
     metadata: { kind: 'renewal_reminder', subscription_id: sub.id },
   });
   if (error) return { sent: false, outcome: none };
@@ -124,10 +128,15 @@ export async function remindAllDue(): Promise<RemindResult> {
     // "today" drops memberships expiring today once it is past 23:00 WAT.
     const today = watDateISO();
     const weekAhead = watDateISO(new Date(Date.now() + 7 * 86_400_000));
-    const { data: subs } = await supabase
+    const { data: subs, error: subsError } = await supabase
       .from('member_subscriptions').select('id, member_id, end_date')
       .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lt('end_date', weekAhead)
-      .limit(100);
+      // Soonest first, and a stable order: an unordered LIMIT 100 could hand
+      // back the same already-reminded 100 on every click and never reach the
+      // rest of a large gym's expiring members.
+      .order('end_date', { ascending: true }).order('id', { ascending: true })
+      .limit(BULK_SCAN);
+    if (subsError) throw new Error('Could not load expiring memberships. Please try again.');
 
     // Batch instead of a dedup SELECT + INSERT per subscription (the old loop was
     // an N+1): one windowed dedup query keyed by (user_id, subscription_id) + one
@@ -139,20 +148,24 @@ export async function remindAllDue(): Promise<RemindResult> {
     let sent = 0;
     const outcomes: { email: boolean; whatsapp: boolean }[] = [];
     if (due.length) {
-      const { data: dupes } = await supabase
-        .from('notifications').select('user_id, metadata->>subscription_id')
-        .eq('type', 'warning').gte('created_at', cutoff)
-        .in('user_id', due.map((s) => s.member_id as string));
-      const seen = new Set(
-        (dupes ?? []).map((d: { user_id: string | null; subscription_id?: string | null }) => `${d.user_id}:${d.subscription_id}`),
-      );
-      const fresh = due.filter((s) => !seen.has(`${s.member_id}:${s.id}`));
+      // Dedup lookup in chunks: several hundred UUIDs in one .in() overflow the
+      // request URL, and a failed lookup must not read as "nobody was reminded".
+      const seen = new Set<string>();
+      for (const ids of chunksOf([...new Set(due.map((s) => s.member_id as string))], 150)) {
+        const { data: dupes, error: dupesError } = await supabase
+          .from('notifications').select('user_id, metadata->>subscription_id')
+          .eq('gym_id', gym.id).eq('type', 'warning').gte('created_at', cutoff)
+          .in('user_id', ids);
+        if (dupesError) throw new Error('Could not check which members were already reminded. Please try again.');
+        for (const d of (dupes ?? []) as { user_id: string | null; subscription_id?: string | null }[]) seen.add(`${d.user_id}:${d.subscription_id}`);
+      }
+      const fresh = due.filter((s) => !seen.has(`${s.member_id}:${s.id}`)).slice(0, BULK_BATCH);
       const rows = fresh.map((s) => {
         const days = daysUntil(s.end_date as string);
         return {
           gym_id: gym.id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
           title: 'Membership expiring soon',
-          body: `Your membership ends in ${days} day${days === 1 ? '' : 's'}. Renew to keep training.`,
+          body: `Your membership ends ${endsInPhrase(days)}. Renew to keep training.`,
           metadata: { kind: 'renewal_reminder', subscription_id: s.id },
         };
       });

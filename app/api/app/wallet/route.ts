@@ -1,5 +1,5 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight } from '@/lib/api-app';
-import { daysLeft, watDateISO } from '@/lib/format';
+import { daysLeft, watDateISO, watNow } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 
@@ -47,20 +47,23 @@ export async function GET(req: Request) {
     const successful = txns.filter((p) => p.payment_status === 'successful');
     const totalSpent = successful.reduce((s, p) => s + paymentAmounts(p).net, 0);
 
-    // Last 6 months of successful spend (UTC buckets), oldest first.
-    const now = new Date();
+    // Last 6 months of successful spend, oldest first. Bucketed on the Lagos
+    // calendar: a payment at 00:30 WAT on the 1st belongs to the new month,
+    // not to the UTC month that was still running.
+    const now = watNow();
     const months = Array.from({ length: 6 }, (_, i) => {
       const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - i), 1));
       return {
-        key: `${d.getUTCFullYear()}-${d.getUTCMonth()}`,
+        key: d.toISOString().slice(0, 7),
         label: d.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }),
         amount: 0,
       };
     });
     for (const p of successful) {
       const e = eff(p); if (!e) continue;
-      const d = new Date(e);
-      const m = months.find((mo) => mo.key === `${d.getUTCFullYear()}-${d.getUTCMonth()}`);
+      const t = new Date(e);
+      if (Number.isNaN(t.getTime())) continue;
+      const m = months.find((mo) => mo.key === watDateISO(t).slice(0, 7));
       if (m) m.amount += paymentAmounts(p).net;
     }
 

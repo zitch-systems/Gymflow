@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Bell, Wallet, Repeat, CreditCard, ChevronRight, ArrowDownLeft, Receipt } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDateISO, watNow } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 import { paymentMethodLabel } from '@/lib/method-labels';
@@ -50,16 +50,18 @@ export default async function WalletPage() {
           ? 'Freeze pending'
           : 'No active membership';
 
-  // Last 6 months of successful spend (UTC buckets).
-  const now = new Date();
+  // Last 6 months of successful spend, bucketed on the Lagos calendar so a
+  // payment just after midnight WAT on the 1st counts toward the new month.
+  const now = watNow();
   const months = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - i), 1));
-    return { key: `${d.getUTCFullYear()}-${d.getUTCMonth()}`, label: d.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }), amount: 0 };
+    return { key: d.toISOString().slice(0, 7), label: d.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }), amount: 0 };
   });
   for (const p of successful) {
     const e = eff(p); if (!e) continue;
-    const d = new Date(e); const k = `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
-    const m = months.find((mo) => mo.key === k); if (m) m.amount += paymentAmounts(p).net;
+    const t = new Date(e);
+    if (Number.isNaN(t.getTime())) continue;
+    const m = months.find((mo) => mo.key === watDateISO(t).slice(0, 7)); if (m) m.amount += paymentAmounts(p).net;
   }
   const max = Math.max(1, ...months.map((m) => m.amount));
   const thisMonth = months[months.length - 1].amount;
@@ -99,7 +101,7 @@ export default async function WalletPage() {
       <div className="group" style={{ marginBottom: 14 }}>
         <Link href="/dashboard/renew" className="row">
           <span className="ic"><CreditCard strokeWidth={1.9} /></span>
-          <div className="m"><strong>Renew or change plan</strong><small>{planName ? `${planName} · ` : ''}{membershipSummary.toLowerCase()}</small></div>
+          <div className="m"><strong>Renew or change plan</strong><small>{planName ? `${planName} · ` : ''}{planName ? membershipSummary.charAt(0).toLowerCase() + membershipSummary.slice(1) : membershipSummary}</small></div>
           <ChevronRight className="chev" strokeWidth={1.9} />
         </Link>
       </div>

@@ -38,9 +38,9 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
   const enabled = formData.get('enabled') === 'on';
   const qr_checkin_enabled = formData.get('qr_checkin_enabled') === 'on';
   const qr_rotating = formData.get('qr_rotating') === 'on';
-  const support_phone = String(formData.get('support_phone') ?? '').trim() || null;
+  const support_phone = String(formData.get('support_phone') ?? '').trim().slice(0, 32) || null;
   const app_home_url = String(formData.get('app_home_url') ?? '').trim() || null;
-  const welcome_message = String(formData.get('welcome_message') ?? '').trim() || null;
+  const welcome_message = String(formData.get('welcome_message') ?? '').trim().slice(0, 1000) || null;
   if (app_home_url && !/^https?:\/\//i.test(app_home_url)) {
     return { ok: false, error: 'Home link must start with http:// or https://.' };
   }
@@ -141,6 +141,9 @@ export async function loadContactMessages(contactId: string): Promise<{ ok: bool
       .from('whatsapp_messages')
       .select('id, direction, kind, body, authored_by, status, error, created_at')
       .eq('contact_id', id)
+      // A WhatsApp contact is shared across gyms. Someone who manages two of
+      // them must only see this gym's side of the thread here.
+      .eq('gym_id', gym.id)
       .order('created_at', { ascending: false })
       .limit(50);
     if (error) return { ok: false, error: error.message, messages: [] };
@@ -161,10 +164,10 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
   const providerSlug = String(formData.get('provider_slug') ?? '').trim() || null;
   // The model field is a <select> of the provider's known ids plus a free-text
   // override for anything newer than our catalogue — the override wins when set.
-  const modelCustom = String(formData.get('model_custom') ?? '').trim();
+  const modelCustom = String(formData.get('model_custom') ?? '').trim().slice(0, 120);
   const modelSelect = String(formData.get('model') ?? '').trim();
   const model = modelCustom || modelSelect || null;
-  const systemPrompt = String(formData.get('system_prompt') ?? '').trim() || null;
+  const systemPrompt = String(formData.get('system_prompt') ?? '').trim().slice(0, 8000) || null;
   const apiKey = String(formData.get('api_key') ?? '');
 
   if (providerSlug && !providerUsable(providerSlug)) {
