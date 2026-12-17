@@ -36,20 +36,20 @@ describe('numeric form input bounds', () => {
   beforeEach(() => { mocks.inserts.length = 0; });
 
   it.each(['Infinity', '-5', '0', 'abc', '1e12'])('rejects an expense amount of %s', async (amount) => {
-    const res = await logExpense({ ok: false }, form({ category: 'other', amount }));
+    const res = await logExpense({ ok: false, error: null }, form({ category: 'other', amount }));
     expect(res).toEqual({ ok: false, error: 'Enter a valid amount.' });
     expect(mocks.inserts).toHaveLength(0);
   });
 
   it('stores a normal expense and clips a runaway description', async () => {
-    await logExpense({ ok: false }, form({ category: 'other', amount: '4500', description: 'x'.repeat(900) }));
+    await logExpense({ ok: false, error: null }, form({ category: 'other', amount: '4500', description: 'x'.repeat(900) }));
     expect(mocks.inserts).toHaveLength(1);
     expect(mocks.inserts[0].row.amount).toBe(4500);
     expect(String(mocks.inserts[0].row.description)).toHaveLength(500);
   });
 
   it.each(['Infinity', '-1', '0', '1e12'])('rejects a plan price of %s', async (price) => {
-    const res = await savePlan({ ok: false }, form({ name: 'Monthly', price, interval: 'monthly' }));
+    const res = await savePlan({ ok: false, error: null }, form({ name: 'Monthly', price, interval: 'monthly' }));
     expect(res).toEqual({ ok: false, error: 'Enter a valid price.' });
     expect(mocks.inserts).toHaveLength(0);
   });
