@@ -3,11 +3,15 @@ import { notFound } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isOfflineGym } from '@/lib/gym-status';
-import { JoinClient } from './join-client';
+import { fmt12Hr } from '@/lib/format';
+import { classIntent } from '@/lib/join-class';
+import { JoinClient, type JoinClass } from './join-client';
 
 // Plan ids arrive from a query string — validate the shape before it reaches a
 // query, the same guard the admin member actions use.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -74,5 +78,27 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
     } catch { /* no service key — the join still works, just without the label */ }
   }
 
-  return <JoinClient slug={slug} gymName={gym.name} logoUrl={gym.logo_url} currentEmail={user?.email ?? null} plan={plan} />;
+  // "Book" on the landing page's timetable sends the class along. Same rules as
+  // the plan: this gym's active slots only, so a hand-edited id can't surface
+  // another gym's timetable. An unknown id is simply dropped — the visitor
+  // still joins, they just land on the dashboard.
+  let joinClass: JoinClass | null = null;
+  const classId = classIntent(sp.class);
+  if (classId) {
+    try {
+      const admin = createAdminClient();
+      const { data } = await admin
+        .from('class_schedules')
+        .select('id, day_of_week, start_time, classes(name)')
+        .eq('id', classId).eq('gym_id', gym.id).eq('is_active', true)
+        .maybeSingle();
+      const row = data as { id: string; day_of_week: number | null; start_time: string | null; classes: { name: string | null } | null } | null;
+      if (row?.classes?.name) {
+        const day = row.day_of_week != null ? DAYS[row.day_of_week] ?? null : null;
+        joinClass = { id: row.id, name: row.classes.name, when: [day, row.start_time ? fmt12Hr(row.start_time.slice(0, 5)) : null].filter(Boolean).join(' · ') };
+      }
+    } catch { /* no service key — the join still works, just without the class */ }
+  }
+
+  return <JoinClient slug={slug} gymName={gym.name} logoUrl={gym.logo_url} currentEmail={user?.email ?? null} plan={plan} joinClass={joinClass} />;
 }

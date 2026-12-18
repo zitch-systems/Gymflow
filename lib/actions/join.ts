@@ -10,6 +10,7 @@ import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, welcome } from '@/lib/email/templates/member';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
+import { classIntent, launchWithClass, memberLanding } from '@/lib/join-class';
 
 export type JoinState = { error: string | null };
 
@@ -110,6 +111,9 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
   const email = String(formData.get('email') ?? '').trim();
   const password = String(formData.get('password') ?? '');
   const phone = normalizeNgPhone(String(formData.get('phone') ?? ''));
+  // A class booked from the landing page: carried through confirmation and
+  // /launch so the member lands on it, not on a generic dashboard.
+  const classId = classIntent(formData.get('class_id'));
   if (!slug) return { error: 'Missing gym link — ask your gym for a fresh invite.' };
   if (!fullName) return { error: 'Enter your name.' };
   if (!phone) return { error: 'Enter a valid phone number (e.g. 080 1234 5678).' };
@@ -137,7 +141,7 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
     email,
     password,
     options: {
-      emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=/launch`,
+      emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=${encodeURIComponent(launchWithClass(classId))}`,
       data: { full_name: fullName, phone, join_gym_slug: slug },
     },
   });
@@ -161,18 +165,19 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
   const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone });
   if (!prov.ok) {
     console.error(`[join] provisioning failed for ${data.user.id}: ${prov.error}`);
-    redirect('/launch'); // self-heals via join_gym_slug
+    redirect(launchWithClass(classId)); // self-heals via join_gym_slug
   }
 
   // Name and address both came off the form, so there's nothing to look up.
   // Must run before the redirect below — redirect() throws to unwind.
   if (prov.created) await sendJoinWelcome(gym, { email, fullName });
-  redirect('/dashboard');
+  redirect(memberLanding(classId));
 }
 
 // Already signed in: link the current account to this gym as a member.
 export async function joinAsCurrent(_prev: JoinState, formData: FormData): Promise<JoinState> {
   const slug = String(formData.get('slug') ?? '').trim();
+  const classId = classIntent(formData.get('class_id'));
   if (!slug) return { error: 'Missing gym link — ask your gym for a fresh invite.' };
 
   const supabase = await createClient();
@@ -194,7 +199,7 @@ export async function joinAsCurrent(_prev: JoinState, formData: FormData): Promi
       fullName: profile?.full_name ?? null,
     });
   }
-  redirect('/launch');
+  redirect(launchWithClass(classId));
 }
 
 // /launch's self-heal for an authenticated account whose join provisioning

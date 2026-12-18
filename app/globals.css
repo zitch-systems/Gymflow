@@ -374,7 +374,7 @@ body {
 .gf-form-hint { font-size: 0.8125rem; color: var(--gf-text-muted); }
 .gf-input-group { position: relative; }
 .gf-input-group .gf-input { padding-left: 44px; }
-.gf-input-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--gf-text-muted); pointer-events: none; width: 18px; height: 18px; }
+.gf-input-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--gf-text-muted); pointer-events: none; z-index: 1; width: 18px; height: 18px; }
 .gf-naira-input { position: relative; }
 .gf-naira-input::before { content: '₦'; position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--gf-text-muted); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.9rem; pointer-events: none; z-index: 1; }
 .gf-naira-input .gf-input { padding-left: 30px; }
