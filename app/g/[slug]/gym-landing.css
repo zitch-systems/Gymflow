@@ -183,7 +183,11 @@
     /* flex-start, not center: the label wraps to two lines at this width, and
        a centred icon floats between them. */
     display: inline-flex; align-items: flex-start; gap: 7px; max-width: 148px;
-    color: rgba(255,255,255,.7); font-weight: 600; font-size: .8rem; line-height: 1.35;
+    /* Sits over the gym's own hero photo, usually its brightest side: .7
+       white measured ~4.2:1 on the demo photo. Near-white plus a soft shadow
+       keeps small text above 4.5:1 whatever photo a gym uploads. */
+    color: rgba(255,255,255,.92); font-weight: 600; font-size: .8rem; line-height: 1.35;
+    text-shadow: 0 1px 2px rgba(0,0,0,.55);
   }
   .gym-public .hero-qr span svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
 }
@@ -368,6 +372,10 @@
 /* ── FOOTER ── */
 .gym-public footer { border-top: 1px solid var(--gf-border); padding: 30px 0 26px; }
 .gym-public .f-top { display: flex; justify-content: space-between; align-items: center; gap: 20px 28px; flex-wrap: wrap; }
+.gym-public .f-social { display: flex; gap: 8px; flex-wrap: wrap; }
+.gym-public .f-social a { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--gf-border); color: var(--gf-text-secondary); }
+.gym-public .f-social a:hover, .gym-public .f-social a:focus-visible { color: var(--accent-text); border-color: currentColor; }
+.gym-public .f-social svg { width: 18px; height: 18px; }
 .gym-public .f-links { display: flex; gap: 10px 26px; flex-wrap: wrap; }
 .gym-public .f-links a { color: var(--gf-text-secondary); font-size: .88rem; }
 .gym-public .f-links a:hover { color: var(--accent-text); }
