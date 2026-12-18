@@ -5,7 +5,7 @@ import { requireInstructor, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createTransferRecipient, initiateTransfer } from '@/lib/paystack';
-import { availableBalance } from '@/lib/payout-balance';
+import { availableBalance, payoutBalanceParts } from '@/lib/payout-balance';
 import { logAudit } from '@/lib/audit';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { fmtDate } from '@/lib/format';
@@ -69,7 +69,13 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
     if (open) return { ok: false, error: 'You already have a payout in progress. Wait for it to complete first.' };
 
     const sharePct = Number((gym as { instructor_revenue_share_pct?: number }).instructor_revenue_share_pct ?? 70);
-    const available = await availableBalance(supabase, gym.id, user.id, sharePct);
+    let available: number;
+    try {
+      available = await availableBalance(supabase, gym.id, user.id, sharePct);
+    } catch (e) {
+      console.error('[payout] balance read failed', (e as Error).message);
+      return { ok: false, error: 'Could not check your balance right now. Please try again.' };
+    }
     if (amount > available) {
       return { ok: false, error: `You can withdraw up to ₦${available.toLocaleString('en-NG')} right now.` };
     }
@@ -222,13 +228,20 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     // earned. The one-open-payout index already stops the double-request race
     // at the source, but re-check here (this row is now 'approved', so it's
     // counted in `committed`) so no path can pay out beyond the earned balance.
+    // Same formula as requestPayout (payoutBalanceParts), which also leaves out
+    // cancelled packs and reads every row. If the balance can't be read in
+    // full, return the row to the queue: an unread payouts list must never
+    // count as "nothing paid yet".
     const sharePct = Number((gym as { instructor_revenue_share_pct?: number }).instructor_revenue_share_pct ?? 70);
-    const [{ data: subRows }, { data: payoutRows }] = await Promise.all([
-      supabase.from('instructor_subscriptions').select('amount_paid').eq('gym_id', gym.id).eq('instructor_id', payout.instructor_id),
-      supabase.from('instructor_payouts').select('amount, status').eq('gym_id', gym.id).eq('instructor_id', payout.instructor_id),
-    ]);
-    const earned = Math.floor(((subRows ?? []).reduce((s, r) => s + Number(r.amount_paid ?? 0), 0) * sharePct) / 100);
-    const committed = (payoutRows ?? []).filter((p) => p.status !== 'rejected').reduce((s, p) => s + Number(p.amount ?? 0), 0);
+    let balance: { earned: number; committed: number };
+    try {
+      balance = await payoutBalanceParts(supabase, gym.id, payout.instructor_id, sharePct);
+    } catch (e) {
+      console.error('[payout] balance read failed', (e as Error).message);
+      await unclaim('Could not verify the instructor’s balance — try again.');
+      return { ok: false, error: 'Could not verify the instructor’s balance, so nothing was sent. The payout is back in the queue — please try again.' };
+    }
+    const { earned, committed } = balance;
     if (committed > earned) {
       await unclaim('Exceeds available balance — earnings already covered by another payout.');
       return { ok: false, error: 'This payout exceeds the instructor’s available balance and was returned to the queue.' };
