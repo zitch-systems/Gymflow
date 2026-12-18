@@ -169,9 +169,10 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
 export async function updateGym(_prev: GymSaveState, formData: FormData): Promise<GymSaveState> {
   const name = String(formData.get('name') ?? '').trim();
   if (!name) return { ok: false, error: 'Gym name is required.' };
+  if (name.length > 80) return { ok: false, error: 'Gym name must be 80 characters or fewer.' };
   // Amenities post as a comma-separated string; store as a trimmed, de-duped array.
   const amenities = Array.from(new Set(
-    String(formData.get('amenities') ?? '').split(',').map((a) => a.trim()).filter(Boolean),
+    String(formData.get('amenities') ?? '').split(',').map((a) => a.trim().slice(0, 40)).filter(Boolean),
   )).slice(0, 30);
   // Social handles/URLs — keep only the platforms actually filled in. Stored as
   // entered (handle or full URL); the landing page normalizes each to a link.
@@ -215,13 +216,13 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
   const patch = {
     name,
     cac_number,
-    tagline: String(formData.get('tagline') ?? '').trim() || null,
-    description: String(formData.get('description') ?? '').trim() || null,
-    city: String(formData.get('city') ?? '').trim() || null,
+    tagline: String(formData.get('tagline') ?? '').trim().slice(0, 160) || null,
+    description: String(formData.get('description') ?? '').trim().slice(0, 2000) || null,
+    city: String(formData.get('city') ?? '').trim().slice(0, 80) || null,
     state: String(formData.get('state') ?? '').trim() || null,
-    phone: String(formData.get('phone') ?? '').trim() || null,
-    email: String(formData.get('email') ?? '').trim() || null,
-    address: String(formData.get('address') ?? '').trim() || null,
+    phone: String(formData.get('phone') ?? '').trim().slice(0, 32) || null,
+    email: String(formData.get('email') ?? '').trim().slice(0, 254) || null,
+    address: String(formData.get('address') ?? '').trim().slice(0, 240) || null,
     website,
     amenities,
     social_links,

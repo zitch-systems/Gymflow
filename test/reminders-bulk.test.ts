@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// "Remind everyone due" used an unordered LIMIT 100 and de-duplicated after it,
+// so a gym with more than 100 expiring members could keep getting the same
+// already-reminded hundred back and never reach the rest.
+const mocks = vi.hoisted(() => ({
+  subs: [] as { id: string; member_id: string; end_date: string }[],
+  reminded: new Set<string>(),
+  order: [] as unknown[][],
+  limit: 0,
+  inSizes: [] as number[],
+  inserted: [] as { user_id: string; body: string }[],
+  dupesError: null as { message: string } | null,
+}));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/auth/dal', () => ({ ADMIN_ROLES: ['owner'], requireStaff: async () => ({ user: { id: 'staff' }, gym: { id: 'gym', name: 'Gym' } }) }));
+vi.mock('@/lib/notify', () => ({
+  deliverRenewalReminder: vi.fn(async () => ({ email: false, whatsapp: false })),
+  inSlices: async <T,>(rows: T[], _n: number, fn: (r: T) => Promise<void>) => { for (const r of rows) await fn(r); },
+}));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
+  from: (table: string) => {
+    let ids: string[] = [];
+    const q: Record<string, unknown> = {
+      select: () => q, eq: () => q, gte: () => q, lt: () => q,
+      order: (...a: unknown[]) => { if (table === 'member_subscriptions') mocks.order.push(a); return q; },
+      limit: (n: number) => { mocks.limit = n; return q; },
+      in: (_c: string, v: string[]) => { ids = v; if (table === 'notifications') mocks.inSizes.push(v.length); return q; },
+      insert: (rows: unknown) => { if (table === 'notifications') mocks.inserted.push(...(rows as { user_id: string; body: string }[])); return Promise.resolve({ error: null }); },
+      then: (resolve: (v: unknown) => unknown) => {
+        if (table === 'member_subscriptions') return resolve({ data: mocks.subs.slice(0, mocks.limit || mocks.subs.length), error: null });
+        if (table === 'notifications') {
+          if (mocks.dupesError) return resolve({ data: null, error: mocks.dupesError });
+          return resolve({ data: mocks.subs.filter((s) => ids.includes(s.member_id) && mocks.reminded.has(s.id)).map((s) => ({ user_id: s.member_id, subscription_id: s.id })), error: null });
+        }
+        return resolve({ data: [], error: null });
+      },
+    };
+    return q;
+  },
+}) }));
+
+import { remindAllDue } from '@/lib/actions/reminders';
+
+const end = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+beforeEach(() => {
+  mocks.subs = Array.from({ length: 320 }, (_, i) => ({ id: `sub-${i}`, member_id: `member-${i}`, end_date: end }));
+  mocks.reminded = new Set(); mocks.order = []; mocks.limit = 0; mocks.inSizes = []; mocks.inserted = []; mocks.dupesError = null;
+});
+
+describe('bulk renewal reminders', () => {
+  it('reads in a stable soonest-first order and looks past the first hundred', async () => {
+    await remindAllDue();
+    expect(mocks.order[0]).toEqual(['end_date', { ascending: true }]);
+    expect(mocks.order[1]).toEqual(['id', { ascending: true }]);
+    expect(mocks.limit).toBeGreaterThanOrEqual(320);
+  });
+
+  it('reaches members beyond the already-reminded first hundred', async () => {
+    for (let i = 0; i < 100; i++) mocks.reminded.add(`sub-${i}`);
+    const res = await remindAllDue();
+    expect(res).toMatchObject({ ok: true, sent: 100 });
+    expect(mocks.inserted[0].user_id).toBe('member-100');
+    expect(mocks.inserted.at(-1)!.user_id).toBe('member-199');
+  });
+
+  it('caps one run at 100 and finishes the rest on later runs', async () => {
+    let total = 0;
+    for (let run = 0; run < 5; run++) {
+      const before = mocks.inserted.length;
+      const res = await remindAllDue();
+      const sent = mocks.inserted.slice(before);
+      expect(sent.length).toBeLessThanOrEqual(100);
+      expect(res.sent).toBe(sent.length);
+      for (const r of sent) mocks.reminded.add(`sub-${r.user_id.split('-')[1]}`);
+      total += sent.length;
+    }
+    expect(total).toBe(320);
+    expect(new Set(mocks.inserted.map((r) => r.user_id)).size).toBe(320);
+  });
+
+  it('keeps each already-reminded lookup small enough for a request URL', async () => {
+    await remindAllDue();
+    expect(mocks.inSizes.length).toBeGreaterThan(1);
+    expect(Math.max(...mocks.inSizes)).toBeLessThanOrEqual(150);
+  });
+
+  it('sends nothing when the already-reminded lookup fails', async () => {
+    mocks.dupesError = { message: 'boom' };
+    const res = await remindAllDue();
+    expect(res.ok).toBe(false);
+    expect(mocks.inserted).toEqual([]);
+  });
+
+  it('words the notice for humans', async () => {
+    mocks.subs = [{ id: 'sub-0', member_id: 'member-0', end_date: new Date().toISOString().slice(0, 10) }];
+    await remindAllDue();
+    expect(mocks.inserted[0].body).not.toMatch(/in 0 days/);
+  });
+});

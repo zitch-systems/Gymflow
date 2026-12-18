@@ -50,7 +50,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
   return (
     <>
       <div className="hdr">
-        <div><span className="pill-plat">Platform overview</span><h1>{gyms} gym{gyms === 1 ? '' : 's'} running on GymFlow</h1><p>{members ?? 0} members · {activeSubs ?? 0} active subscriptions platform-wide</p></div>
+        <div><span className="pill-plat">Platform overview</span><h1>{gyms} gym{gyms === 1 ? '' : 's'} running on GymFlow</h1><p>{members ?? 0} member{members === 1 ? '' : 's'} · {activeSubs ?? 0} active subscription{activeSubs === 1 ? '' : 's'} platform-wide</p></div>
         <Link className="gf-btn gf-btn-primary" href={sa('/onboard')}><UserPlus strokeWidth={1.9} size={16} /> Onboard a gym</Link>
       </div>
 

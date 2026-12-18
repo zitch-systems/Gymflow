@@ -5,6 +5,7 @@ import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
+import { isReservedSlug } from '@/lib/tenant';
 import { validatePassword } from '@/lib/auth/password';
 import { logAudit } from '@/lib/audit';
 import { getPlatformSettings, trialEndsAt } from '@/lib/platform-settings';
@@ -51,6 +52,10 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
   const ownerEmail = String(formData.get('owner_email') ?? '').trim();
   const ownerName = String(formData.get('owner_name') ?? '').trim();
   if (!name || !slug) return { ok: false, error: 'Gym name and subdomain are required.' };
+  // A reserved label (admin, app, api, www …) is the platform's own host: the
+  // gym would be created at an address that never resolves to it.
+  if (isReservedSlug(slug)) return { ok: false, error: `Subdomain "${slug}" is reserved for GymFlow. Pick another.` };
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug)) return { ok: false, error: 'Subdomain must be 1–40 letters, numbers or hyphens, and can’t start or end with a hyphen.' };
 
   const admin = createAdminClient();
 

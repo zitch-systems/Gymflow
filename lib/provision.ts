@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { slugifyGymName } from '@/lib/tenant';
 import { getPlatformSettings, trialEndsAt } from '@/lib/platform-settings';
 import { splitName, fmtDate } from '@/lib/format';
 import { gymUrl } from '@/lib/email/brand';
@@ -6,11 +7,6 @@ import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { ownerWelcome } from '@/lib/email/templates/platform';
 
 export type ProvisionResult = { ok: boolean; error?: string };
-
-function slugify(name: string): string {
-  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-  return s || 'gym';
-}
 
 // Provision a self-signup gym owner: gym row + profile + owner staff link.
 // Idempotent — safe to call again for a user who is already set up (returns ok
@@ -29,7 +25,7 @@ export async function provisionOwner(params: { userId: string; email: string; gy
   if (existing) return { ok: true };
 
   // Unique slug: name, name-2 … name-6, then a random suffix as last resort.
-  const base = slugify(params.gymName);
+  const base = slugifyGymName(params.gymName);
   let gymId: string | null = null;
   // The slug the insert actually won, not `base`: collisions push the gym onto
   // name-2 … and the welcome mail must point at the address that exists.

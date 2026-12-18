@@ -31,6 +31,7 @@ export async function setActiveGym(formData: FormData) {
     const jar = await cookies();
     jar.set(ACTIVE_GYM_COOKIE, gymId, {
       httpOnly: true, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 365,
+      secure: process.env.NODE_ENV === 'production',
     });
   }
   // redirectTo is validated above to be an internal path; typedRoutes can't

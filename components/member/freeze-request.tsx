@@ -60,7 +60,7 @@ export function FreezeRequest({ status, enabled = true, subEndDate = null }: { s
         <span className="ic" style={{ background: 'var(--gf-warning-soft)', color: 'var(--gf-warning)' }}><AlertCircle strokeWidth={1.9} /></span>
         <div className="m">
           <strong>Freeze unavailable</strong>
-          <small>{daysLeft <= 0 ? 'Membership expired — renew to freeze.' : `Only ${daysLeft} day${daysLeft === 1 ? '' : 's'} left — renew to freeze.`}</small>
+          <small>{daysLeft < 0 ? 'Membership expired — renew to freeze.' : `Only ${daysLeft + 1} day${daysLeft + 1 === 1 ? '' : 's'} left — renew to freeze.`}</small>
         </div>
       </div>
     );

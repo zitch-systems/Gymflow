@@ -13,6 +13,20 @@ export const ROOT_DOMAIN = (
 // Subdomains that are never a gym tenant.
 const RESERVED = new Set(['www', 'app', 'api', 'admin', 'dashboard', 'mail', 'static', 'assets', 'cdn', 'staging']);
 
+/** A label the platform keeps for itself: a gym stored under it would have an
+ *  address (<slug>.<root>) that gymSlugFromHost refuses to resolve. */
+export function isReservedSlug(slug: string): boolean {
+  return RESERVED.has(slug.trim().toLowerCase());
+}
+
+/** Gym name → subdomain label. Never returns a reserved label: a gym called
+ *  "Admin" or "App" becomes admin-gym / app-gym rather than an unreachable site. */
+export function slugifyGymName(name: string): string {
+  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+  if (!s) return 'gym';
+  return RESERVED.has(s) ? `${s}-gym` : s;
+}
+
 /**
  * The absolute origin a redirect back from an external service (Paystack) must
  * target: the host the user is actually on.

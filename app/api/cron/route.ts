@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import { createClient as createSb } from '@supabase/supabase-js';
 import { deliverMembershipExpired, deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
 import { expireStaleIntents } from '@/lib/whatsapp/payments';
-import { firstName, fmt12Hr, fmtDate, watDateISO, watDayStartUtc } from '@/lib/format';
+import { firstName, fmt12Hr, fmtDate, watDateISO, watDayStartUtc, daysUntilDate, endsInPhrase } from '@/lib/format';
 import { gymBillingState } from '@/lib/platform-plans';
 import { memberAppUrl, platformAppUrl, sendGymEmail, sendPlatformEmail } from '@/lib/email/send';
 import { adminOrNull, getContacts, getGymOwnerEmails, GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
@@ -157,7 +157,7 @@ export async function GET(req: Request) {
       );
       const fresh = batch.filter((s) => !seen.has(`${s.member_id}:${s.id}`));
       if (!fresh.length) continue;
-      const daysLeft = (s: DueSub) => Math.max(0, Math.ceil((new Date(s.end_date as string).getTime() - Date.now()) / 86_400_000));
+      const daysLeft = (s: DueSub) => daysUntilDate(s.end_date as string);
 
       // Resolve delivery prerequisites before claiming the reminder in the
       // dedupe ledger. A failed lookup can then be retried on the next run.
@@ -174,7 +174,7 @@ export async function GET(req: Request) {
         return {
           gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
           title: 'Membership expiring soon',
-          body: `Your membership ends in ${days} day${days === 1 ? '' : 's'}. Renew to keep training.`,
+          body: `Your membership ends ${endsInPhrase(days)}. Renew to keep training.`,
           metadata: { kind: 'renewal_reminder', subscription_id: s.id },
         };
       }));

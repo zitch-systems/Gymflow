@@ -60,10 +60,16 @@ describe('native API data failures', () => {
     expect(await response.json()).toMatchObject({ checked_in: true, checked_in_at: '2026-01-01T20:00:00Z' });
   });
   it('distinguishes a receipt lookup outage from a nonexistent receipt', async () => {
+    const id = '22222222-2222-4222-8222-222222222222';
     mocks.fail = 'payments';
-    expect((await receipt(req(), { params: Promise.resolve({ id: 'receipt' }) })).status).toBe(503);
+    expect((await receipt(req(), { params: Promise.resolve({ id }) })).status).toBe(503);
     mocks.fail = '';
-    expect((await receipt(req(), { params: Promise.resolve({ id: 'receipt' }) })).status).toBe(404);
+    expect((await receipt(req(), { params: Promise.resolve({ id }) })).status).toBe(404);
+  });
+  it('answers a malformed receipt id as not found without querying', async () => {
+    mocks.fail = 'payments';
+    expect((await receipt(req(), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(404);
+    mocks.fail = '';
   });
   it('rejects impossible and future birth dates without writing a profile', async () => {
     for (const date_of_birth of ['2025-02-30', '2999-01-01']) {

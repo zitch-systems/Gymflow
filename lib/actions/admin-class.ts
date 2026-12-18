@@ -24,7 +24,9 @@ function durationFromForm(fd: FormData): { duration_days: number | null; duratio
   const interval = String(fd.get('interval') ?? 'monthly');
   const preset = INTERVAL_PRESETS.find((p) => p.value === interval);
   if (preset) return { duration_days: preset.days, duration_months: preset.months ?? 1 };
-  const count = Math.max(1, Math.floor(Number(fd.get('custom_count') ?? 1)) || 1);
+  const rawCount = Math.floor(Number(fd.get('custom_count') ?? 1));
+  // Bounded: Infinity or a ten-digit typo would otherwise reach an integer column.
+  const count = Number.isFinite(rawCount) ? Math.min(3650, Math.max(1, rawCount || 1)) : 1;
   return String(fd.get('custom_unit') ?? 'months') === 'days'
     ? { duration_days: count, duration_months: 1 }
     : { duration_days: null, duration_months: count };
@@ -53,10 +55,20 @@ export async function setBookingStatus(_prev: CState, formData: FormData): Promi
   }
 }
 
+// Upper bound for a plan or add-on price, in naira.
+const MAX_PRICE = 100_000_000;
+
+// A positive whole number no larger than `max`, or null. Fractions, negatives
+// and Infinity are "not set" rather than something to hand an integer column.
+function boundedInt(v: FormDataEntryValue | null, max: number): number | null {
+  const n = Math.floor(Number(v ?? 0));
+  return Number.isFinite(n) && n >= 1 && n <= max ? n : null;
+}
+
 // #4 — create / edit a membership plan (owner/manager via RLS).
 export async function savePlan(_prev: CState, formData: FormData): Promise<CState> {
   const id = String(formData.get('id') ?? '') || null;
-  const name = String(formData.get('name') ?? '').trim();
+  const name = String(formData.get('name') ?? '').trim().slice(0, 80);
   const price = Number(formData.get('price') ?? 0);
   const { duration_days, duration_months } = durationFromForm(formData);
   const isActive = formData.get('is_active') === 'on';
@@ -70,8 +82,8 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
     ? trainerPriceRaw
     : 0;
   if (!name) return { ok: false, error: 'Plan name is required.' };
-  if (!price || price < 0) return { ok: false, error: 'Enter a valid price.' };
-  if (trainerEnabled && (!Number.isFinite(trainerPriceRaw) || trainerPriceRaw < 0)) {
+  if (!Number.isFinite(price) || price <= 0 || price > MAX_PRICE) return { ok: false, error: 'Enter a valid price.' };
+  if (trainerEnabled && (!Number.isFinite(trainerPriceRaw) || trainerPriceRaw < 0 || trainerPriceRaw > MAX_PRICE)) {
     return { ok: false, error: 'Enter a valid private trainer price (0 or more).' };
   }
   if (trainerPrice > TRAINER_ADDON_MAX) {
@@ -140,13 +152,13 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
 // can run on several days at the same time slot: the form posts one `day_<n>`
 // checkbox per selected weekday, and we write one class_schedules row per day.
 export async function createClass(_prev: CState, formData: FormData): Promise<CState> {
-  const name = String(formData.get('name') ?? '').trim();
-  const category = String(formData.get('category') ?? '').trim() || null;
-  const capacity = Number(formData.get('max_capacity') ?? 0) || null;
-  const duration = Number(formData.get('duration_minutes') ?? 0) || null;
+  const name = String(formData.get('name') ?? '').trim().slice(0, 80);
+  const category = String(formData.get('category') ?? '').trim().slice(0, 60) || null;
+  const capacity = boundedInt(formData.get('max_capacity'), 10_000);
+  const duration = boundedInt(formData.get('duration_minutes'), 1_440);
   const startTime = String(formData.get('start_time') ?? '');
   const endTime = String(formData.get('end_time') ?? '');
-  const room = String(formData.get('room') ?? '').trim() || null;
+  const room = String(formData.get('room') ?? '').trim().slice(0, 80) || null;
   // Collect every ticked weekday (day_0 … day_6). Fall back to a single
   // day_of_week field for backward compatibility with any old form.
   const days: number[] = [];
@@ -171,7 +183,12 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     if (cErr) return { ok: false, error: cErr.message };
     const rows = days.map((day_of_week) => ({ gym_id: gym.id, class_id: classId, day_of_week, start_time: startTime, end_time: endTime, room, is_active: true }));
     const { error: sErr } = await supabase.from('class_schedules').insert(rows);
-    if (sErr) return { ok: false, error: sErr.message };
+    if (sErr) {
+      // Don't leave a class with no sessions behind: it would show in the list
+      // with an empty timetable and a retry would create a second one.
+      await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
+      return { ok: false, error: sErr.message };
+    }
     logAudit({ action: 'class_created', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, days, startTime } });
     // Member class list and any deep-link class page need to re-render or the
     // new session doesn't appear until the RSC cache expires.
@@ -187,14 +204,14 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
 export async function updateClass(_prev: CState, formData: FormData): Promise<CState> {
   const classId = String(formData.get('class_id') ?? '');
   const scheduleId = String(formData.get('schedule_id') ?? '');
-  const name = String(formData.get('name') ?? '').trim();
-  const category = String(formData.get('category') ?? '').trim() || null;
-  const capacity = Number(formData.get('max_capacity') ?? 0) || null;
-  const duration = Number(formData.get('duration_minutes') ?? 0) || null;
+  const name = String(formData.get('name') ?? '').trim().slice(0, 80);
+  const category = String(formData.get('category') ?? '').trim().slice(0, 60) || null;
+  const capacity = boundedInt(formData.get('max_capacity'), 10_000);
+  const duration = boundedInt(formData.get('duration_minutes'), 1_440);
   const dow = Number(formData.get('day_of_week') ?? -1);
   const startTime = String(formData.get('start_time') ?? '');
   const endTime = String(formData.get('end_time') ?? '');
-  const room = String(formData.get('room') ?? '').trim() || null;
+  const room = String(formData.get('room') ?? '').trim().slice(0, 80) || null;
   if (!classId) return { ok: false, error: 'Missing class.' };
   if (!name) return { ok: false, error: 'Class name is required.' };
   if (Number.isNaN(dow) || dow < 0 || dow > 6) return { ok: false, error: 'Choose a day of week.' };

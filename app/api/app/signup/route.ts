@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const code = String(body.code ?? '').trim();
   const email = String(body.email ?? '').trim().toLowerCase();
   const password = String(body.password ?? '');
-  const fullName = String(body.full_name ?? '').trim();
+  const fullName = String(body.full_name ?? '').trim().slice(0, 120);
   const phone = normalizeNgPhone(String(body.phone ?? ''));
 
   if (!code) return json({ error: 'Enter your gym code.' }, 400);

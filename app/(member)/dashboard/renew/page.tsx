@@ -56,6 +56,7 @@ export default async function RenewPage() {
           currentEnd={displayState && displayState !== 'expired' ? (sub?.end_date ?? null) : null}
           currentStart={sub?.start_date ?? null}
           scheduled={displayState === 'scheduled'}
+          currentPlanId={sub?.plan_id ?? null}
         />
       )}
     </section>

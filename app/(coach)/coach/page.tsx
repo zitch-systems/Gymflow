@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { CalendarCheck, Users, Wallet, Calendar, ArrowRight } from 'lucide-react';
 import { requireInstructor, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { fmtNaira, firstName, watDateISO, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { fmtNaira, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow } from '@/lib/format';
 
 export const metadata = { title: 'Today · Instructor' };
 
@@ -15,7 +15,7 @@ export default async function CoachToday() {
   const dayEnd = new Date(dayStart.getTime() + 86_400_000);
   const sixWeeksStartISO = watDateISO(new Date(Date.now() - 6 * 7 * 86_400_000));
 
-  const [{ data: today, error: todayError }, { data: subs, error: subsError }, { data: monthSubs, error: monthSubsError }, { data: weekSubs, error: weekSubsError }] = await Promise.all([
+  const [{ data: today, error: todayError }, { data: subs, error: subsError }, { data: monthSubs, error: monthSubsError }, { data: weekSubs, error: weekSubsError }, { data: classesToday, error: classesError }] = await Promise.all([
     supabase.from('instructor_sessions')
       .select('id, scheduled_at, duration_minutes, status, member_id')
       .eq('instructor_id', user.id).eq('gym_id', gym.id)
@@ -30,9 +30,16 @@ export default async function CoachToday() {
     supabase.from('instructor_subscriptions')
       .select('amount_paid, start_date')
       .eq('instructor_id', user.id).eq('gym_id', gym.id).gte('start_date', sixWeeksStartISO),
+    // The group classes this coach teaches today. Without them a coach with two
+    // classes on the timetable was told "No sessions today — free day".
+    supabase.from('class_schedules')
+      .select('id, start_time, room, classes(name)')
+      .eq('gym_id', gym.id).eq('instructor_id', user.id).eq('is_active', true)
+      .eq('day_of_week', watNow().getUTCDay())
+      .order('start_time', { ascending: true }),
   ]);
 
-  if (todayError || subsError || monthSubsError || weekSubsError) throw new Error('Could not load this page. Please retry.');
+  if (todayError || subsError || monthSubsError || weekSubsError || classesError) throw new Error('Could not load this page. Please retry.');
 
   const sharePct = Number(gym.instructor_revenue_share_pct ?? 70);
   const monthGross = (monthSubs ?? []).reduce((s, m) => s + Number(m.amount_paid ?? 0), 0);
@@ -48,7 +55,14 @@ export default async function CoachToday() {
   }
   const maxW = Math.max(1, ...weeks);
   const clientCount = new Set((subs ?? []).map((s) => s.member_id).filter(Boolean)).size;
-  const sessionsToday = (today ?? []).length;
+  // One timeline for the day: PT sessions and group classes, in start order.
+  type Slot = { key: string; time: string; tag: string; title: string; detail: string; badge: string; done: boolean };
+  const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false });
+  const classSlots: Slot[] = ((classesToday ?? []) as unknown as { id: string; start_time: string; room: string | null; classes: { name: string | null } | null }[]).map((c) => ({
+    key: `class-${c.id}`, time: String(c.start_time).slice(0, 5), tag: 'Class',
+    title: c.classes?.name ?? 'Class', detail: c.room ?? 'Group class', badge: 'Class', done: false,
+  }));
+  const sessionsToday = (today ?? []).length + classSlots.length;
 
   // Names for today's session rows + client list.
   const memberIds = [...new Set([...(today ?? []).map((t) => t.member_id), ...(subs ?? []).map((s) => s.member_id)].filter(Boolean) as string[])];
@@ -56,6 +70,16 @@ export default async function CoachToday() {
     ? await supabase.from('profiles').select('id, full_name, email').in('id', memberIds)
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
+
+  const ptSlots: Slot[] = (today ?? []).map((t) => {
+    const done = t.status === 'completed';
+    return {
+      key: `pt-${t.id}`, time: hhmm(t.scheduled_at), tag: 'PT',
+      title: `PT — ${t.member_id ? (nameById.get(t.member_id) ?? 'Member') : 'Member'}`,
+      detail: `${t.duration_minutes ?? 60} min`, badge: done ? 'Completed' : 'PT pack', done,
+    };
+  });
+  const slots = [...ptSlots, ...classSlots].sort((a, b) => a.time.localeCompare(b.time));
 
   const coachName = firstName(profile?.full_name ?? profile?.first_name, 'coach');
   const todayLabel = new Date().toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos', weekday: 'long', day: 'numeric', month: 'long' });
@@ -78,19 +102,15 @@ export default async function CoachToday() {
             <div className="empty"><div className="eic"><CalendarCheck strokeWidth={1.6} /></div><h2>No sessions today</h2><p>Free day. Upcoming sessions land here.</p></div>
           ) : (
             <div className="tl">
-              {(today ?? []).map((t) => {
-                const time = new Date(t.scheduled_at).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false });
-                const done = t.status === 'completed';
-                return (
-                  <div className="tl-row" key={t.id}>
-                    <div className="tl-time"><b>{time}</b><span>{done ? 'done' : 'PT'}</span></div>
-                    <div className="tl-card">
-                      <div className="info"><strong>PT — {t.member_id ? nameById.get(t.member_id) : 'Member'}</strong><small>{t.duration_minutes ?? 60} min</small></div>
-                      <span className={`gf-badge ${done ? 'gf-badge-neutral' : 'gf-badge-brand'}`}>{done ? 'Completed' : 'PT pack'}</span>
-                    </div>
+              {slots.map((t) => (
+                <div className="tl-row" key={t.key}>
+                  <div className="tl-time"><b>{t.time}</b><span>{t.done ? 'done' : t.tag}</span></div>
+                  <div className="tl-card">
+                    <div className="info"><strong>{t.title}</strong><small>{t.detail}</small></div>
+                    <span className={`gf-badge ${t.done ? 'gf-badge-neutral' : 'gf-badge-brand'}`}>{t.badge}</span>
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
         </div>

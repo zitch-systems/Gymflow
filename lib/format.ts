@@ -69,6 +69,23 @@ export function watDayStartUtc(watDate: string): string {
   return new Date(`${watDate}T00:00:00+01:00`).toISOString();
 }
 
+/** Calendar days from today (WAT) until a date-only `iso`, clamped at 0: 0 on
+ *  the final day, 1 the day before. Differs from daysLeft(), which counts the
+ *  days of access remaining and so includes the final day. Measured on the WAT
+ *  calendar — a UTC instant diff called the last day "tomorrow" until 01:00. */
+export function daysUntilDate(iso: string | null | undefined, now: Date = new Date()): number {
+  if (!iso) return 0;
+  const end = Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(end)) return 0;
+  const today = Date.parse(`${watDateISO(now)}T00:00:00Z`);
+  return Math.max(0, Math.round((end - today) / 86_400_000));
+}
+
+/** "today" / "tomorrow" / "in 5 days" — never "in 0 days". */
+export function endsInPhrase(days: number): string {
+  return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+}
+
 // Whole days from now until `iso` (clamped at 0).
 export function daysLeft(iso: string | null | undefined, now: Date = new Date()): number {
   if (!iso) return 0;
