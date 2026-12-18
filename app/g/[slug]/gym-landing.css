@@ -525,3 +525,14 @@
 /* Below 340px the name would truncate to one letter: the logo tile alone
    says whose site this is, and the hero names the gym in its Join button. */
 @media (max-width: 340px) { .gym-public .nav .gym .nm { display: none; } }
+
+/* ── Photos (Settings → Gym profile → Photos) and Instagram posts ── */
+.gym-public .gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; }
+.gym-public .gallery li { border-radius: var(--gf-radius-lg); overflow: hidden; aspect-ratio: 4/3; background: var(--gf-elevated); }
+.gym-public .gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media (max-width: 860px) { .gym-public .gallery { grid-template-columns: repeat(3,1fr); } }
+@media (max-width: 560px) { .gym-public .gallery { grid-template-columns: 1fr 1fr; gap: 8px; } }
+.gym-public .ig-embeds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; justify-items: center; }
+.gym-public .ig-embeds .instagram-media { margin: 0 !important; min-width: 0 !important; }
+.gym-public .ig-embeds blockquote { box-sizing: border-box; padding: 20px; border: 1px solid var(--gf-border, rgba(0,0,0,.08)) !important; }
+.gym-public .ig-embeds blockquote a { color: var(--gf-text-primary); font-weight: 600; }

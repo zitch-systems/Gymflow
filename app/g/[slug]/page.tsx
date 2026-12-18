@@ -23,6 +23,9 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { InstallCards } from '@/components/gym/install-cards';
 import { isOfflineGym } from '@/lib/gym-status';
 import { GYM_COLUMNS } from '@/lib/gym-columns';
+import { publicGalleryUrls, publicInstagramPosts } from '@/lib/landing-media';
+import { InstagramEmbeds } from '@/components/marketing/instagram-embeds';
+import { LandingTrackers } from '@/components/marketing/landing-trackers';
 import './gym-landing.css';
 
 // ── The gym's own public page, at the root of its subdomain ──────────────────
@@ -54,6 +57,8 @@ type Gym = {
   status: string | null;
   accent_color: string | null; accent_ink: string | null;
   capacity: number | null; day_pass_price: number | null; joining_fee: number | null;
+  gallery_urls: unknown; instagram_posts: unknown;
+  integrations: { ga4?: string; meta_pixel?: string; chat_provider?: string; chat_id?: string } | null;
 };
 type Plan = { id: string; name: string; price: number | null; duration_months: number | null; duration_days: number | null; description: string | null; features: unknown; trainer_addon_enabled: boolean | null; trainer_addon_price: number | null };
 type Hours = { day_of_week: number; open_time: string | null; close_time: string | null; is_closed: boolean | null };
@@ -266,6 +271,12 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
   const zoneUrl = (p: string | null) =>
     p ? `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/gym-assets/${p}` : null;
 
+  // Set by the owner in Settings → Gym profile. Re-checked here: only our own
+  // bucket's photos for this gym, and only real Instagram post permalinks.
+  const gallery = publicGalleryUrls(gym.gallery_urls, process.env.NEXT_PUBLIC_SUPABASE_URL, gym.id);
+  const igPosts = publicInstagramPosts(gym.instagram_posts);
+  const integrations = gym.integrations && typeof gym.integrations === 'object' ? gym.integrations : null;
+
   const canonical = `https://${gym.slug}.${ROOT_DOMAIN}/`;
   const openDays = hours.filter((h) => !h.is_closed && h.open_time);
   // ExerciseGym + real opening hours. No aggregateRating: this gym has no review
@@ -294,7 +305,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
   const NAV = [
     plans.length > 0 ? ['#plans', 'Membership'] : null,
     slots.length > 0 ? ['#classes', 'Classes'] : null,
-    zones.length > 0 ? ['#gym', 'The gym'] : null,
+    zones.length > 0 ? ['#gym', 'The gym'] : gallery.length > 0 ? ['#photos', 'Photos'] : null,
     ['#app', 'App'],
     ['#visit', 'Visit'],
   ].filter(Boolean) as [string, string][];
@@ -309,7 +320,9 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     plans.length > 0 && 'plans',
     slots.length > 0 && 'classes',
     zones.length > 0 && 'gym',
+    gallery.length > 0 && 'photos',
     coaches.length > 0 && slots.length === 0 && 'coaches',
+    igPosts.length > 0 && 'insta',
     'app',
     hasVisit && 'visit',
   ].filter(Boolean) as string[];
@@ -623,6 +636,27 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
         </section>
       )}
 
+      {/* ── PHOTOS — the owner's own gallery uploads ── */}
+      {gallery.length > 0 && (
+        <section className={sec('photos')} id="photos">
+          <div className="wrap">
+            <div className="sh">
+              <div>
+                <span className="eb">Inside {gym.name}</span>
+                <h2>Take a look around.</h2>
+              </div>
+            </div>
+            <ul className="gallery" aria-label={`Photos of ${gym.name}`}>
+              {gallery.map((url, i) => (
+                <li key={url}>
+                  <Image src={url} alt={`${gym.name} — photo ${i + 1} of ${gallery.length}`} width={800} height={600} sizes="(max-width: 560px) 50vw, (max-width: 860px) 33vw, 300px" loading="lazy" />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {/* ── COACHES — on their own only when there's no timetable to sit under ── */}
       {coachCards && slots.length === 0 && (
         <section className={sec('coaches')}>
@@ -634,6 +668,26 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
               </div>
             </div>
             {coachCards}
+          </div>
+        </section>
+      )}
+
+      {/* ── INSTAGRAM — posts the owner picked in Settings ── */}
+      {igPosts.length > 0 && (
+        <section className={sec('insta')} id="instagram">
+          <div className="wrap">
+            <div className="sh">
+              <div>
+                <span className="eb">On Instagram</span>
+                <h2>What&apos;s been happening.</h2>
+              </div>
+              {socials.find((x) => x.platform === 'instagram') && (
+                <a className="b b-line b-sm" href={socials.find((x) => x.platform === 'instagram')!.href} target="_blank" rel="noopener noreferrer">
+                  <Instagram strokeWidth={1.75} aria-hidden /> Follow us
+                </a>
+              )}
+            </div>
+            <InstagramEmbeds urls={igPosts} />
           </div>
         </section>
       )}
@@ -792,6 +846,18 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
           </div>
         </div>
       </footer>
+
+      {/* Analytics / live chat the owner configured in Settings → Marketing.
+          Each ID is re-validated inside the component before it reaches a
+          script template; the CSP already allows exactly these hosts. */}
+      {integrations && (
+        <LandingTrackers
+          ga4={integrations.ga4}
+          metaPixel={integrations.meta_pixel}
+          chatProvider={integrations.chat_provider}
+          chatId={integrations.chat_id}
+        />
+      )}
 
       {/* ── STICKY JOIN BAR (≤760px) ── */}
       {fromPrice != null && (
