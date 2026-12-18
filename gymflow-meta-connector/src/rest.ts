@@ -105,7 +105,8 @@ function sendRestError(res: Response, err: unknown): void {
   if (err instanceof MetaApiError) {
     res.status(err.status && err.status >= 400 && err.status < 500 ? err.status : 502).json({
       error: 'meta_api_error',
-      message: err.message,
+      // Upstream text: never let a registered secret through.
+      message: redactDeep(err.message),
     });
     return;
   }

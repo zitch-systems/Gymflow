@@ -2,6 +2,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn(), multipart: vi.fn() }));
+// The media download goes through node:https (with a public-only DNS lookup)
+// rather than fetch; this fake answers with whatever `https.next` holds.
+const https = vi.hoisted(() => ({
+  request: vi.fn(),
+  next: { status: 200, headers: {} as Record<string, string>, body: [] as Uint8Array[] },
+}));
+vi.mock('node:https', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { Readable } = await import('node:stream');
+  https.request.mockImplementation((_url: URL, _opts: unknown, cb: (res: unknown) => void) => {
+    const req = Object.assign(new EventEmitter(), {
+      destroy: vi.fn(),
+      end: () => {
+        const res = Object.assign(Readable.from(https.next.body.map((b) => Buffer.from(b))), {
+          statusCode: https.next.status,
+          headers: https.next.headers,
+        });
+        queueMicrotask(() => cb(res));
+      },
+    });
+    return req;
+  });
+  return { request: https.request, default: { request: https.request } };
+});
 vi.mock('../src/metaClient.js', () => ({
   graphGet: mocks.get,
   graphPost: mocks.post,
@@ -21,7 +45,7 @@ import {
 } from '../src/tools/writes.js';
 import { sendTemplateMessage, sendTextMessage } from '../src/tools/messaging.js';
 import { setBusinessEncryption } from '../src/tools/businessEncryption.js';
-import { deleteMedia, isNonPublicAddress, uploadMedia } from '../src/tools/media.js';
+import { deleteMedia, isNonPublicAddress, publicOnlyLookup, uploadMedia } from '../src/tools/media.js';
 
 const config = {
   metaWabaId: 'gymflow-waba',
@@ -162,7 +186,7 @@ describe('media upload cannot be pointed at internal addresses', () => {
   });
 
   it('refuses non-https and internal-address URLs without fetching them', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    https.request.mockClear();
     for (const mediaUrl of [
       'http://example.com/a.png',
       'https://169.254.169.254/latest/meta-data/',
@@ -174,32 +198,45 @@ describe('media upload cannot be pointed at internal addresses', () => {
         uploadMedia(config, { mediaUrl, mimeType: 'image/png', confirm: mediaUrl } as never),
       ).rejects.toBeInstanceOf(ToolInputError);
     }
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(https.request).not.toHaveBeenCalled();
     expect(mocks.multipart).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
   });
 
   it('refuses a redirect instead of following it', async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://10.0.0.1/' } }));
+    https.next = { status: 302, headers: { location: 'http://10.0.0.1/' }, body: [] };
     const mediaUrl = 'https://8.8.8.8/a.png';
     await expect(
       uploadMedia(config, { mediaUrl, mimeType: 'image/png', confirm: mediaUrl } as never),
     ).rejects.toBeInstanceOf(ToolInputError);
-    expect(fetchSpy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ redirect: 'manual' }));
     expect(mocks.multipart).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
   });
 
-  it('uploads a file fetched from a public address', async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+  it('connects through the public-only lookup, so a rebinding answer is still refused', async () => {
+    https.next = { status: 200, headers: {}, body: [new Uint8Array([1, 2, 3])] };
     const mediaUrl = 'https://8.8.8.8/a.png';
     const res = await uploadMedia(config, { mediaUrl, mimeType: 'image/png', confirm: mediaUrl } as never);
     expect(res.mediaId).toBe('media-1');
     expect(mocks.multipart).toHaveBeenCalledOnce();
-    fetchSpy.mockRestore();
+    expect(https.request).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ lookup: publicOnlyLookup }),
+      expect.any(Function),
+    );
+  });
+
+  it('the connect-time lookup rejects a name that resolves to loopback', async () => {
+    const err = await new Promise<(Error & { code?: string }) | null>((resolve) =>
+      publicOnlyLookup('localhost', {}, (e) => resolve(e)),
+    );
+    expect(err?.code).toBe('ENONPUBLIC');
+  });
+
+  it('refuses a declared body larger than the cap', async () => {
+    https.next = { status: 200, headers: { 'content-length': String(200 * 1024 * 1024) }, body: [] };
+    const mediaUrl = 'https://8.8.8.8/a.png';
+    await expect(
+      uploadMedia(config, { mediaUrl, mimeType: 'image/png', confirm: mediaUrl } as never),
+    ).rejects.toThrow(/too large/);
+    expect(mocks.multipart).not.toHaveBeenCalled();
   });
 });

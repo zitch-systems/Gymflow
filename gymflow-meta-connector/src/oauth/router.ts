@@ -81,6 +81,57 @@ interface PendingRequest extends Record<string, unknown> {
   exp: number;
 }
 
+export const LOGIN_MAX_FAILURES = 10;
+export const LOGIN_LOCKOUT_MS = 15 * 60_000;
+
+/**
+ * Counts wrong consent passphrases per caller address. The general per-IP
+ * limit (60/min by default) would still allow tens of thousands of guesses a
+ * day against the one secret that can grant mcp:write; after
+ * LOGIN_MAX_FAILURES misses inside LOGIN_LOCKOUT_MS the address is refused
+ * until the window ends. A correct passphrase clears the count.
+ */
+export class LoginThrottle {
+  private readonly failures = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly maxFailures = LOGIN_MAX_FAILURES,
+    private readonly windowMs = LOGIN_LOCKOUT_MS,
+  ) {}
+
+  isLocked(who: string, now: number = Date.now()): boolean {
+    const entry = this.failures.get(who);
+    if (!entry) return false;
+    if (entry.resetAt <= now) {
+      this.failures.delete(who);
+      return false;
+    }
+    return entry.count >= this.maxFailures;
+  }
+
+  recordFailure(who: string, now: number = Date.now()): void {
+    const entry = this.failures.get(who);
+    if (!entry || entry.resetAt <= now) {
+      this.failures.set(who, { count: 1, resetAt: now + this.windowMs });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  clear(who: string): void {
+    this.failures.delete(who);
+  }
+
+  sweep(now: number = Date.now()): void {
+    for (const [who, entry] of this.failures) if (entry.resetAt <= now) this.failures.delete(who);
+  }
+}
+
+function startLoginThrottleSweep(throttle: LoginThrottle, intervalMs = 60_000): void {
+  const timer = setInterval(() => throttle.sweep(), intervalMs);
+  timer.unref();
+}
+
 function noStore(res: Response): void {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Pragma', 'no-cache');
@@ -119,6 +170,8 @@ export function buildOAuthRouter(config: Config): Router {
   const router = Router();
   const codes = new AuthorizationCodeStore();
   startCodeSweep(codes);
+  const loginThrottle = new LoginThrottle();
+  startLoginThrottleSweep(loginThrottle);
 
   const key = config.oauthSigningKey;
   const staticClient = config.oauthStaticClient;
@@ -328,8 +381,24 @@ export function buildOAuthRouter(config: Config): Router {
       return;
     }
 
+    const who = req.ip || 'unknown';
+    if (loginThrottle.isLocked(who)) {
+      noStore(res);
+      res
+        .status(429)
+        .type('html')
+        .send(
+          renderErrorPage(
+            'Too many attempts',
+            'Too many incorrect passphrases from this address. Wait 15 minutes, then start again from the application.',
+          ),
+        );
+      return;
+    }
+
     const password = typeof body.password === 'string' ? body.password : '';
     if (!safeEqualString(password, config.oauthLoginPassword)) {
+      loginThrottle.recordFailure(who);
       noStore(res);
       const client = lookupClient(pending.cid, { key, staticClient });
       res.status(401).type('html').send(
@@ -344,6 +413,8 @@ export function buildOAuthRouter(config: Config): Router {
       );
       return;
     }
+
+    loginThrottle.clear(who);
 
     // Write is granted only by the operator, on the consent screen, on a
     // write-enabled instance. Clients such as claude.ai ask for read alone;
@@ -375,10 +446,16 @@ export function buildOAuthRouter(config: Config): Router {
       const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
       const sep = decoded.indexOf(':');
       if (sep > 0) {
-        return {
-          clientId: decodeURIComponent(decoded.slice(0, sep)),
-          clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-        };
+        // A malformed percent-escape makes decodeURIComponent throw; that must
+        // read as failed client authentication, not an unhandled 500.
+        try {
+          return {
+            clientId: decodeURIComponent(decoded.slice(0, sep)),
+            clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
+          };
+        } catch {
+          return {};
+        }
       }
     }
     return { clientId: param(req, 'client_id'), clientSecret: param(req, 'client_secret') };

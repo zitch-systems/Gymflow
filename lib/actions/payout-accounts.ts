@@ -105,11 +105,41 @@ export async function setActivePayoutAccount(_prev: PayoutState, formData: FormD
       return { ok: false, error: 'This account still needs bank verification before it can receive payouts.' };
     }
 
+    // Already the active account: nothing changes, so no write and no
+    // "payout changed" alert to the owner.
+    if (account.is_active) return { ok: true, error: null };
+
     // Clear the current active, then set this one — the partial unique index
-    // forbids two active rows, so deactivate first.
-    await supabase.from('gym_payout_accounts').update({ is_active: false } as never).eq('gym_id', gym.id).eq('is_active', true);
-    const { error } = await supabase.from('gym_payout_accounts').update({ is_active: true, updated_at: new Date().toISOString() } as never).eq('id', account.id);
-    if (error) return { ok: false, error: error.message };
+    // forbids two active rows, so deactivate first. These are two writes, so
+    // remember which account was active: if the second write fails, put it
+    // back rather than leave the gym with no active payout account.
+    const { data: prevRow } = await supabase.from('gym_payout_accounts')
+      .select('id').eq('gym_id', gym.id).eq('is_active', true).maybeSingle();
+    const prevId = (prevRow as unknown as { id: string } | null)?.id ?? null;
+    const { error: offErr } = await supabase.from('gym_payout_accounts')
+      .update({ is_active: false, updated_at: new Date().toISOString() } as never).eq('gym_id', gym.id).eq('is_active', true);
+    if (offErr) {
+      console.error('[payout] deactivate failed', offErr.message);
+      return { ok: false, error: 'Could not switch the payout account. Nothing was changed — please try again.' };
+    }
+    const { error } = await supabase.from('gym_payout_accounts')
+      .update({ is_active: true, updated_at: new Date().toISOString() } as never).eq('id', account.id).eq('gym_id', gym.id);
+    if (error) {
+      console.error('[payout] activate failed', error.message);
+      let restored = !prevId;
+      if (prevId) {
+        const { error: undoErr } = await supabase.from('gym_payout_accounts')
+          .update({ is_active: true } as never).eq('id', prevId).eq('gym_id', gym.id);
+        if (undoErr) console.error('[payout] restore of previous active account failed', undoErr.message);
+        restored = !undoErr;
+      }
+      return {
+        ok: false,
+        error: restored
+          ? 'Could not switch the payout account. Your previous account is still active — please try again.'
+          : 'Could not switch the payout account, and no account is marked active right now. Please choose your payout account again.',
+      };
+    }
 
     await ensureSubaccount(supabase, { ...account, is_active: true }, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
     await syncGymFromActive(supabase, gym.id);

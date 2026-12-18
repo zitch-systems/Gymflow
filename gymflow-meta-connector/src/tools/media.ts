@@ -1,4 +1,7 @@
+import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { lookup } from 'node:dns/promises';
+import { request as httpsRequest } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import { isIP } from 'node:net';
 
 import type { Config } from '../config.js';
@@ -107,22 +110,100 @@ export async function assertPublicHttpsUrl(rawUrl: string): Promise<URL> {
   return url;
 }
 
-async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array[]> {
-  const chunks: Uint8Array[] = [];
-  if (!res.body) return chunks;
-  let total = 0;
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new ToolInputError(`File too large: exceeds the ${maxBytes}-byte limit.`);
+/**
+ * DNS lookup that refuses non-public answers. Used as the socket's own lookup,
+ * so the address checked is the address connected to: a host that answers
+ * public for the pre-check and private for the real request (DNS rebinding)
+ * is still refused.
+ */
+export const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { ...(options as LookupOptions), all: true }, (err, addresses) => {
+    if (err) {
+      callback(err, '', 4);
+      return;
     }
-    chunks.push(value);
-  }
-  return chunks;
+    const list = addresses as unknown as LookupAddress[];
+    if (list.length === 0 || list.some((a) => isNonPublicAddress(a.address))) {
+      callback(
+        Object.assign(new Error(`Refusing to connect to non-public address for ${hostname}.`), {
+          code: 'ENONPUBLIC',
+        }),
+        '',
+        4,
+      );
+      return;
+    }
+    if ((options as LookupOptions).all) {
+      (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, list);
+    } else {
+      callback(null, list[0]!.address, list[0]!.family);
+    }
+  });
+};
+
+/**
+ * Download over https with the public-only lookup above, no redirects, a
+ * byte cap and an overall deadline.
+ */
+function downloadPublic(url: URL, maxBytes: number, timeoutMs: number): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      reject(err);
+    };
+    const req = httpsRequest(url, { method: 'GET', lookup: publicOnlyLookup }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        // A public host could otherwise bounce the request to an internal address.
+        fail(new ToolInputError('mediaUrl redirects elsewhere; supply the final, direct URL of the file.'));
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        fail(new ToolInputError(`Could not download media from the provided URL (HTTP ${status}).`));
+        return;
+      }
+      const declared = Number.parseInt(String(res.headers['content-length'] ?? ''), 10);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        fail(new ToolInputError(`File too large: ${declared} bytes exceeds the ${maxBytes}-byte limit.`));
+        return;
+      }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      res.on('data', (chunk: Buffer) => {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          fail(new ToolInputError(`File too large: exceeds the ${maxBytes}-byte limit.`));
+          return;
+        }
+        chunks.push(new Uint8Array(chunk));
+      });
+      res.on('end', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(chunks);
+      });
+      res.on('error', fail);
+    });
+    const timer = setTimeout(
+      () => fail(new ToolInputError(`Media download did not complete within ${timeoutMs}ms.`)),
+      timeoutMs,
+    );
+    req.on('error', (err: Error & { code?: string }) =>
+      fail(
+        err.code === 'ENONPUBLIC'
+          ? new ToolInputError(
+              'mediaUrl must point to a public internet host; private, loopback and link-local addresses are refused.',
+            )
+          : new ToolInputError(`Could not download media from the provided URL: ${err.message}`),
+      ),
+    );
+    req.end();
+  });
 }
 
 // ---------------------------------------------------------- upload media
@@ -141,34 +222,8 @@ export async function uploadMedia(
   const phoneNumberId = await assertGymflowPhoneNumber(config, input.phoneNumberId);
   const url = await assertPublicHttpsUrl(input.mediaUrl);
 
-  const dlController = new AbortController();
-  const dlTimer = setTimeout(() => dlController.abort(), config.graphTimeoutMs);
-  let fileBlob: Blob;
-  try {
-    // Redirects are refused, not followed: a public host could otherwise bounce
-    // the request to an internal address after the check above.
-    const dlRes = await fetch(url, { signal: dlController.signal, redirect: 'manual' });
-    if (dlRes.status >= 300 && dlRes.status < 400) {
-      throw new ToolInputError(
-        'mediaUrl redirects elsewhere; supply the final, direct URL of the file.',
-      );
-    }
-    if (!dlRes.ok) {
-      throw new ToolInputError(
-        `Could not download media from the provided URL (HTTP ${dlRes.status}).`,
-      );
-    }
-    const contentLength = dlRes.headers.get('content-length');
-    if (contentLength && parseInt(contentLength, 10) > MAX_UPLOAD_BYTES) {
-      throw new ToolInputError(
-        `File too large: ${contentLength} bytes exceeds the ${MAX_UPLOAD_BYTES}-byte limit.`,
-      );
-    }
-    const chunks = await readCapped(dlRes, MAX_UPLOAD_BYTES);
-    fileBlob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: input.mimeType });
-  } finally {
-    clearTimeout(dlTimer);
-  }
+  const chunks = await downloadPublic(url, MAX_UPLOAD_BYTES, config.graphTimeoutMs);
+  const fileBlob = new Blob(chunks as Uint8Array<ArrayBuffer>[], { type: input.mimeType });
 
   const ext = input.mimeType.split('/')[1]?.split(';')[0] ?? 'bin';
   const res = (await graphPostMultipart(

@@ -13,6 +13,7 @@ import {
 import { buildMcpServer } from './mcpServer.js';
 import { buildRestRouter } from './rest.js';
 import { buildOAuthRouter } from './oauth/router.js';
+import { trustProxyHops } from './proxy.js';
 import { toolsFor } from './tools/registry.js';
 
 const config = loadConfig();
@@ -20,9 +21,13 @@ const config = loadConfig();
 registerSecret(config.metaAccessToken);
 registerSecret(config.connectorApiKey);
 if (config.metaAppSecret) registerSecret(config.metaAppSecret);
+registerSecret(config.oauthLoginPassword);
+registerSecret(config.oauthSigningKey);
+if (config.oauthStaticClient) registerSecret(config.oauthStaticClient.clientSecret);
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', trustProxyHops());
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');

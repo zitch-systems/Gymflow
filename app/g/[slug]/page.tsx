@@ -6,7 +6,9 @@ import { notFound } from 'next/navigation';
 import {
   ArrowRight, CalendarDays, CalendarCheck, MessageCircle, MapPin, Phone, Navigation,
   Check, ShieldCheck, Zap, QrCode, UserRoundCheck, LogIn,
+  Instagram, Facebook, Twitter, Youtube, AtSign, Globe, type LucideIcon,
 } from 'lucide-react';
+import { publicSocialLinks, type SocialPlatform } from '@/lib/social-links';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fmtNaira, fmt12Hr, watNow } from '@/lib/format';
@@ -39,11 +41,16 @@ import './gym-landing.css';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+const SOCIAL_ICON: Record<SocialPlatform, LucideIcon> = {
+  instagram: Instagram, facebook: Facebook, x: Twitter, tiktok: AtSign, youtube: Youtube,
+};
+
 type Gym = {
   id: string; name: string; slug: string; logo_url: string | null; tagline: string | null;
   hero_image_url: string | null; description: string | null;
   city: string | null; state: string | null; address: string | null; phone: string | null;
   email: string | null; social_links: Record<string, string> | null;
+  website: string | null;
   status: string | null;
   accent_color: string | null; accent_ink: string | null;
   capacity: number | null; day_pass_price: number | null; joining_fee: number | null;
@@ -216,6 +223,10 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
   const joinCta: string = plans.length > 0 ? '#plans' : joinHref;
 
   const whatsapp = (gym.social_links ?? {}).whatsapp?.replace(/\D/g, '') || null;
+  // Settings promises these "as icons on your public page". Every value is
+  // re-validated here, so nothing stored can become a link off-platform.
+  const socials = publicSocialLinks(gym.social_links);
+  const website = gym.website && /^https?:\/\/[^\s/]+/i.test(gym.website) ? gym.website : null;
   const waHref = whatsapp
     ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hi ${gym.name}, I'd like to know more about joining.`)}`
     : null;
@@ -750,6 +761,23 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                 {(gym.address || area) && <small>{[gym.address, area].filter(Boolean).join(', ')}</small>}
               </span>
             </div>
+            {(socials.length > 0 || website) && (
+              <nav className="f-social" aria-label={`${gym.name} online`}>
+                {website && (
+                  <a href={website} target="_blank" rel="noopener noreferrer" aria-label={`${gym.name} website`} title="Website">
+                    <Globe strokeWidth={1.75} aria-hidden />
+                  </a>
+                )}
+                {socials.map(({ platform, label, href }) => {
+                  const Icon = SOCIAL_ICON[platform];
+                  return (
+                    <a key={platform} href={href} target="_blank" rel="noopener noreferrer" aria-label={`${gym.name} on ${label}`} title={label}>
+                      <Icon strokeWidth={1.75} aria-hidden />
+                    </a>
+                  );
+                })}
+              </nav>
+            )}
             <div className="f-links">
               {NAV.map(([href, label]) => <a key={href} href={href}>{label}</a>)}
               <Link href="/login">Member login</Link>
