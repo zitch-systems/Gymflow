@@ -1,5 +1,6 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight } from '@/lib/api-app';
-import { daysLeft, watDateISO, watNow } from '@/lib/format';
+import { daysLeft, watDateISO } from '@/lib/format';
+import { memberSpend } from '@/lib/member-spend';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 
@@ -41,31 +42,10 @@ export async function GET(req: Request) {
     ]);
     if (results.some((result) => result.error)) return dataUnavailable();
     const [{ data: payments }, { data: sub }, { data: cards }] = results;
+    const spend = await memberSpend(supabase, user.id, gym.id);
 
     const txns = (payments ?? []) as Payment[];
     const eff = (p: Payment) => p.payment_date ?? p.created_at;
-    const successful = txns.filter((p) => p.payment_status === 'successful');
-    const totalSpent = successful.reduce((s, p) => s + paymentAmounts(p).net, 0);
-
-    // Last 6 months of successful spend, oldest first. Bucketed on the Lagos
-    // calendar: a payment at 00:30 WAT on the 1st belongs to the new month,
-    // not to the UTC month that was still running.
-    const now = watNow();
-    const months = Array.from({ length: 6 }, (_, i) => {
-      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - i), 1));
-      return {
-        key: d.toISOString().slice(0, 7),
-        label: d.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }),
-        amount: 0,
-      };
-    });
-    for (const p of successful) {
-      const e = eff(p); if (!e) continue;
-      const t = new Date(e);
-      if (Number.isNaN(t.getTime())) continue;
-      const m = months.find((mo) => mo.key === watDateISO(t).slice(0, 7));
-      if (m) m.amount += paymentAmounts(p).net;
-    }
 
     const planName = (sub as unknown as { membership_plans: { name: string } | null } | null)?.membership_plans?.name ?? null;
     const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
@@ -74,9 +54,9 @@ export async function GET(req: Request) {
     }) : null;
 
     return json({
-      total_spent: totalSpent,
-      this_month: months[months.length - 1].amount,
-      months: months.map((m) => ({ label: m.label, amount: m.amount })),
+      total_spent: spend.total,
+      this_month: spend.thisMonth,
+      months: spend.months.map((m) => ({ label: m.label, amount: m.amount })),
       subscription: sub
         ? {
             plan_name: planName,

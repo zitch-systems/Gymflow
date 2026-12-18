@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { Bell, Wallet, Repeat, CreditCard, ChevronRight, ArrowDownLeft, Receipt } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { fmtNaira, fmtDate, daysLeft, watDateISO, watNow } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
+import { memberSpend } from '@/lib/member-spend';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 import { paymentMethodLabel } from '@/lib/method-labels';
@@ -29,11 +30,12 @@ export default async function WalletPage() {
     supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
   ]);
   if (paymentError || subscriptionError) throw new Error('Your membership and payments could not be loaded. Please try again.');
+  const { total: totalSpent, months, thisMonth } = await memberSpend(supabase, user.id, gym.id).catch(() => {
+    throw new Error('Your membership and payments could not be loaded. Please try again.');
+  });
 
   const eff = (p: { payment_date: string | null; created_at: string | null }) => p.payment_date ?? p.created_at;
   const txns = payments ?? [];
-  const successful = txns.filter((p) => p.payment_status === 'successful');
-  const totalSpent = successful.reduce((s, p) => s + paymentAmounts(p).net, 0);
   const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
   const displayState = sub ? membershipDisplayState({
     status: sub.status, startDate: sub.start_date, daysRemaining: remaining, today: watDateISO(),
@@ -50,21 +52,7 @@ export default async function WalletPage() {
           ? 'Freeze pending'
           : 'No active membership';
 
-  // Last 6 months of successful spend, bucketed on the Lagos calendar so a
-  // payment just after midnight WAT on the 1st counts toward the new month.
-  const now = watNow();
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - i), 1));
-    return { key: d.toISOString().slice(0, 7), label: d.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }), amount: 0 };
-  });
-  for (const p of successful) {
-    const e = eff(p); if (!e) continue;
-    const t = new Date(e);
-    if (Number.isNaN(t.getTime())) continue;
-    const m = months.find((mo) => mo.key === watDateISO(t).slice(0, 7)); if (m) m.amount += paymentAmounts(p).net;
-  }
   const max = Math.max(1, ...months.map((m) => m.amount));
-  const thisMonth = months[months.length - 1].amount;
 
   return (
     <section className="view on" data-v="wallet">
@@ -84,7 +72,7 @@ export default async function WalletPage() {
         </div>
       </div>
 
-      {successful.length > 0 && (
+      {totalSpent > 0 && (
         <div className="spend">
           <div className="sh"><div><b>{fmtNaira(thisMonth)}</b> <small>net spent this month</small></div><small>Last 6 months</small></div>
           <div className="bars">
