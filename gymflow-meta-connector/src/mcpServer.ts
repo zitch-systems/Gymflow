@@ -69,7 +69,7 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
         } catch (err) {
           return {
             isError: true,
-            content: [{ type: 'text' as const, text: safeErrorMessage(err) }],
+            content: [{ type: 'text' as const, text: redactDeep(safeErrorMessage(err)) }],
           };
         }
       },
