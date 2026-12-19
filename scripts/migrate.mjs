@@ -91,6 +91,12 @@ try {
 }
 
 try {
+  // Serialise concurrent runners before creating or reading the ledger. Taking the lock
+  // only after planning let two overlapping deploys both plan the same pending
+  // migration: the second waited, then re-ran it and failed on the ledger's
+  // primary key. A dry run changes nothing, so it does not wait on the lock.
+  if (!dryRun) await client.query('select pg_advisory_lock($1)', [LOCK_KEY]);
+
   await client.query(`
     create schema if not exists supabase_migrations;
     create table if not exists supabase_migrations.repo_migrations (
@@ -155,9 +161,6 @@ try {
     console.log('\n--dry-run: nothing applied.');
     process.exit(0);
   }
-
-  // Serialise concurrent runners before any DDL.
-  await client.query('select pg_advisory_lock($1)', [LOCK_KEY]);
 
   for (const f of pending) {
     process.stdout.write(`\napplying ${f.filename} … `);
