@@ -397,6 +397,28 @@ export async function logInbound(
   return { duplicate: false };
 }
 
+/** Move this message's inbound row to the gym the message itself switched to.
+ *  The row is logged before routing, under the gym the contact was on; a gym
+ *  code or a door QR for another gym changes that mid-route, and the message
+ *  that opened the new conversation belongs in the new gym's inbox — not in
+ *  the previous gym's, where it would show one gym's member another's code. */
+export async function retagInbound(
+  admin: Admin,
+  params: { contactId: string; waMessageId: string | null; gymId: string },
+): Promise<void> {
+  if (!params.waMessageId) return;
+  try {
+    const { error } = await admin.from('whatsapp_messages')
+      .update({ gym_id: params.gymId })
+      .eq('wa_message_id', params.waMessageId)
+      .eq('direction', 'inbound')
+      .eq('contact_id', params.contactId);
+    if (error) console.error('[whatsapp] inbound retag failed:', error.message);
+  } catch (e) {
+    console.error('[whatsapp] inbound retag failed:', (e as Error).message);
+  }
+}
+
 export async function logOutbound(
   admin: Admin,
   params: {
