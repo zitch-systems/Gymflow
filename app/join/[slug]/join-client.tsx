@@ -20,7 +20,10 @@ export type JoinPlan = {
   trainer_addon_enabled?: boolean | null; trainer_addon_price?: number | null;
 };
 
-export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }: { slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null }) {
+/** A class picked on the landing page's timetable, already checked to be one of this gym's active slots. */
+export type JoinClass = { id: string; name: string; when: string };
+
+export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, joinClass = null }: { slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null; joinClass?: JoinClass | null }) {
   const [newState, newAction, newPending] = useActionState(joinAsNew, initial);
   const newKeep = useKeepFormValues(newState);
   const [curState, curAction, curPending] = useActionState(joinAsCurrent, initial);
@@ -64,9 +67,21 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }
             </p>
           )}
 
+          {joinClass && (
+            // Same honesty as the plan: joining doesn't book the spot. It takes
+            // them to the class page, where Book checks capacity and their
+            // membership like any other booking.
+            <p className="join-plan">
+              <span>Chosen class</span>
+              <b>{joinClass.name}{joinClass.when && <> · {joinClass.when}</>}</b>
+              <small>{currentEmail ? 'Join' : 'Create your account'} and we&apos;ll take you straight to it to book your spot.</small>
+            </p>
+          )}
+
           {currentEmail ? (
             <form {...curKeep} action={curAction} aria-busy={curPending}>
               <input type="hidden" name="slug" value={slug} />
+              {joinClass && <input type="hidden" name="class_id" value={joinClass.id} />}
               <p style={{ fontSize: '0.9rem', margin: '0 0 14px' }}>You&apos;re signed in as <strong>{currentEmail}</strong>.</p>
               {curState.error && (
                 <p role="alert" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '0 0 14px' }}>
@@ -80,6 +95,7 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null }
           ) : (
             <form {...newKeep} action={newAction} aria-busy={newPending}>
               <input type="hidden" name="slug" value={slug} />
+              {joinClass && <input type="hidden" name="class_id" value={joinClass.id} />}
               <div className="field gf-form-group">
                 <label className="gf-form-label" htmlFor="join-full-name">Your name</label>
                 <div className="gf-input-group">

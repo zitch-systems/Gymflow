@@ -27,7 +27,7 @@ export function GalleryManager({ photos }: { photos: string[] }) {
   return (
     <div className="panel">
       <div className="panel-title">Photos</div>
-      <div className="panel-desc">Show your space on your public page — up to 12 images (JPG/PNG/WebP, 3&nbsp;MB each).</div>
+      <div className="panel-desc">Show your space on your public page — up to 12 images (JPG/PNG/WebP, 2&nbsp;MB each).</div>
 
       {photos.length > 0 && (
         <div className="gallery-edit">

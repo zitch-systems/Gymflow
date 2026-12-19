@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import type { Route } from 'next';
 import { headers } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 import { provisionOwner } from '@/lib/provision';
@@ -7,6 +8,7 @@ import { sa } from '@/lib/superadmin-path';
 import { gymLaunchUrl, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { FinishSetup } from './finish-setup';
 import { requirePrivilegedSession } from '@/lib/auth/dal';
+import { classIntent, classQuery, memberLanding } from '@/lib/join-class';
 
 // Post-login role router. signIn redirects here after a successful sign-in.
 // Uses ONE Supabase client for both auth and the role lookups so the queries
@@ -15,7 +17,10 @@ import { requirePrivilegedSession } from '@/lib/auth/dal';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export default async function Launch() {
+export default async function Launch({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // A class booked from a gym's landing page before the visitor had an account
+  // (see app/join). Only members act on it; staff routing ignores it.
+  const classId = classIntent((await searchParams).class);
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
@@ -55,9 +60,9 @@ export default async function Launch() {
     const memberSlug = (member as { gyms?: { slug?: string | null } | null }).gyms?.slug ?? null;
     const host = (await headers()).get('x-forwarded-host') ?? (await headers()).get('host');
     if (memberBelongsOnGymSite(host, { isPlatformAdmin: false, isStaff: false, memberGymSlug: memberSlug })) {
-      redirect(gymLaunchUrl(memberSlug));
+      redirect(`${gymLaunchUrl(memberSlug)}${classQuery(classId)}` as Route);
     }
-    redirect('/dashboard');
+    redirect(memberLanding(classId));
   }
 
   // No role anywhere: an account whose provisioning failed (or predates it).
@@ -72,7 +77,7 @@ export default async function Launch() {
   // (it is a callable server action, so it must not take a caller-supplied
   // identity) — the joinSlug read above is only a cheap pre-check to skip the
   // call when there's nothing to heal.
-  if (joinSlug && (await healJoin())) redirect('/dashboard');
+  if (joinSlug && (await healJoin())) redirect(memberLanding(classId));
 
   const gymName = String(meta.gym_name ?? '').trim();
   if (gymName) {
