@@ -109,6 +109,22 @@ export type PlanOption = {
   trainerAddonPrice: number | null;
 };
 
+/** WhatsApp list messages hold at most 10 rows (lib/whatsapp/cloud-api.ts). */
+const LIST_ROWS = 10;
+
+/**
+ * One screen of the package list, starting at `offset`. Plans come cheapest
+ * first, so a straight 10-row cut silently hid a gym's longest (and priciest)
+ * packages. When more remain, the page holds 9 plans and the 10th row is a
+ * "More packages" link to the next offset.
+ */
+export function planPage<T>(plans: T[], offset: number): { rows: T[]; nextOffset: number | null } {
+  const start = Number.isInteger(offset) && offset > 0 && offset < plans.length ? offset : 0;
+  const rest = plans.slice(start);
+  if (rest.length <= LIST_ROWS) return { rows: rest, nextOffset: null };
+  return { rows: rest.slice(0, LIST_ROWS - 1), nextOffset: start + LIST_ROWS - 1 };
+}
+
 /** The gym's sellable packages, cheapest first. */
 export async function planOptions(admin: Admin, gymId: string): Promise<PlanOption[]> {
   const { data } = await admin
@@ -117,7 +133,8 @@ export async function planOptions(admin: Admin, gymId: string): Promise<PlanOpti
     .eq('gym_id', gymId)
     .eq('is_active', true)
     .order('price', { ascending: true })
-    .limit(20);
+    // Paged into the 10-row list by planPage; this is only a sanity bound.
+    .limit(60);
 
   return ((data as Array<{
     id: string; name: string; description: string | null; price: number;

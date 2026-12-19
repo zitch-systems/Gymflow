@@ -520,6 +520,43 @@ describe('audit fixes', () => {
     }
   });
 
+  it('pages a long package list instead of cutting it at 10', async () => {
+    const extra = Array.from({ length: 11 }, (_, i) => `a0000000-0000-4000-8000-0000000000${String(i + 10)}`);
+    await asSuperuser(async (c) => {
+      for (const [i, id] of extra.entries()) {
+        await c.query(
+          `insert into public.membership_plans (id, gym_id, name, duration_months, price) values ($1, $2, $3, 1, $4)`,
+          [id, IDS.gymA, `Plan ${i + 1}`, 20000 + i * 1000],
+        );
+      }
+    });
+    try {
+      await seedContact(IDS.gymA);
+      // The "More packages" row is a list reply carrying the next offset.
+      await send({ kind: 'list', text: 'More packages', actionId: 'plans:9', messageId: 'wamid.AF-PLANS-2' });
+      expect(await lastOutboundBody()).toBe('More packages:');
+    } finally {
+      await asSuperuser((c) => c.query(`delete from public.membership_plans where id = any($1::uuid[])`, [extra]));
+    }
+  });
+
+  it('logs the message that switches gym under the gym it switched to', async () => {
+    const codeB = await asSuperuser(async (c) =>
+      (await c.query<{ member_code: string }>(`select member_code from public.gyms where id = $1`, [IDS.gymB])).rows[0].member_code);
+    await seedContact(IDS.gymA);
+    await send({ text: codeB, messageId: 'wamid.AF-SWITCH' });
+
+    expect((await contactRow()).active_gym_id).toBe(IDS.gymB);
+    // It used to stay under Gym A: Gym B's inbox never saw the message that
+    // opened the conversation, and Gym A's showed a member typing another
+    // gym's code.
+    const gymOfRow = await asSuperuser(async (c) =>
+      (await c.query<{ gym_id: string | null }>(
+        `select gym_id from public.whatsapp_messages where wa_message_id = $1 and direction = 'inbound'`, ['wamid.AF-SWITCH'],
+      )).rows[0]?.gym_id);
+    expect(gymOfRow).toBe(IDS.gymB);
+  });
+
   it('records the gym in the contact–gym link and sends its welcome message once', async () => {
     await seedContact(IDS.gymA);
     await setWaSettings(IDS.gymA, { welcome_message: 'Welcome to Gym A on WhatsApp!' });

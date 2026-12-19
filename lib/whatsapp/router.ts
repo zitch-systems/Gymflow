@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { fmtDate, fmtNaira, watDateISO } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
-  logInbound, logOutbound, markRead,
+  logInbound, logOutbound, markRead, retagInbound,
   sendWhatsAppButtons, sendWhatsAppFlow, sendWhatsAppList, sendWhatsAppText,
   type ListRow, type ListSection, type WhatsAppSendResult,
 } from '@/lib/whatsapp/cloud-api';
@@ -15,7 +15,7 @@ import { createFlowSession } from '@/lib/whatsapp/flow-session';
 import { SCREEN } from '@/lib/whatsapp/flow-json';
 import { rateLimit } from '@/lib/rate-limit';
 import { gymById, gymByMemberCode, gymBySlug, gymHomeUrl, loadGymWhatsAppSettings, type WhatsAppGym, type WhatsAppGymSettings } from '@/lib/whatsapp/settings';
-import { membershipSnapshot, planOptions, visitState } from '@/lib/whatsapp/membership';
+import { membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
 import { isPausedStatus, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { askAssistant } from '@/lib/ai/assistant';
@@ -253,9 +253,7 @@ async function route(ctx: Ctx): Promise<void> {
   if (msg.actionId?.startsWith('gymcode:')) {
     const picked = await gymByMemberCode(admin, msg.actionId.slice('gymcode:'.length));
     if (picked) {
-      await setActiveGym(admin, ctx.contact.id, picked.id);
-      ctx.contact.active_gym_id = picked.id;
-      ctx.gymId = picked.id;
+      await switchGym(ctx, picked.id);
       const settings = await loadGymWhatsAppSettings(admin, picked);
       return ctx.contact.profile_id
         ? mainMenu(ctx, picked, settings, ctx.contact.profile_id)
@@ -336,6 +334,7 @@ async function route(ctx: Ctx): Promise<void> {
   if (action === 'menu:checkin' || CHECKIN_WORDS.has(typed)) return checkinReply(ctx, gym, settings, memberId);
   if (action === 'menu:code' || CODE_WORDS.has(typed)) return codeReply(ctx, gym, memberId);
   if (action === 'menu:renew' || RENEW_WORDS.has(typed)) return plansReply(ctx, gym, memberId);
+  if (action.startsWith('plans:')) return plansReply(ctx, gym, memberId, Number(action.slice('plans:'.length)));
   if (action === 'menu:app' || APP_WORDS.has(typed)) return appReply(ctx, gym, settings);
   if (action === 'menu:site' || SITE_WORDS.has(typed)) return siteReply(ctx, gym);
   if (action === 'menu:account' || ACCOUNT_WORDS.has(typed)) return accountReply(ctx, gym, memberId);
@@ -368,15 +367,25 @@ async function route(ctx: Ctx): Promise<void> {
  * contact, then — if they belong to exactly one — that one. More than one and
  * we ask, because guessing would show them the wrong membership.
  */
+/** Make `gymId` this conversation's gym: persist it, update the in-memory
+ *  contact (outbound logs read it at send time), and move the message that
+ *  caused the switch into that gym's log. */
+async function switchGym(ctx: Ctx, gymId: string): Promise<void> {
+  if (ctx.contact.active_gym_id !== gymId) {
+    await setActiveGym(ctx.admin, ctx.contact.id, gymId);
+    await retagInbound(ctx.admin, { contactId: ctx.contact.id, waMessageId: ctx.msg.messageId, gymId });
+  }
+  ctx.contact.active_gym_id = gymId;
+  ctx.gymId = gymId;
+}
+
 async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   const { admin, contact } = ctx;
 
   if (/^[a-z0-9]{3,12}$/i.test(raw) && !KEYWORDS.has(raw.toLowerCase())) {
     const byCode = await gymByMemberCode(admin, raw);
     if (byCode) {
-      await setActiveGym(admin, contact.id, byCode.id);
-      contact.active_gym_id = byCode.id;
-      ctx.gymId = byCode.id;
+      await switchGym(ctx, byCode.id);
       return byCode;
     }
   }
@@ -389,8 +398,7 @@ async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   if (contact.profile_id) {
     const ids = await activeGymIds(admin, contact.profile_id);
     if (ids.length === 1) {
-      await setActiveGym(admin, contact.id, ids[0]);
-      contact.active_gym_id = ids[0];
+      await switchGym(ctx, ids[0]);
       return gymById(admin, ids[0]);
     }
     if (ids.length > 1) {
@@ -460,6 +468,7 @@ async function unauthenticated(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
   // first, and making them register to find out loses most of them. Looking is
   // open; paying is what needs the account.
   if (action === 'menu:renew' || (!action && RENEW_WORDS.has(word))) return prospectPlansReply(ctx, gym);
+  if (action.startsWith('plans:')) return prospectPlansReply(ctx, gym, Number(action.slice('plans:'.length)));
   if (action.startsWith('plan:')) {
     const planId = action.slice('plan:'.length).split(':')[0];
     const plan = (await planOptions(ctx.admin, gym.id)).find((p) => p.id === planId);
@@ -686,7 +695,17 @@ async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<
   );
 }
 
-async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
+/** List rows for one page of packages, with a "More packages" row when more remain. */
+function planListRows(plans: PlanOption[], offset: number): ListRow[] {
+  const page = planPage(plans, offset);
+  const rows: ListRow[] = page.rows.map((p) => ({ id: `plan:${p.id}`, title: p.name, description: `${p.priceLabel} · ${p.periodLabel}` }));
+  if (page.nextOffset != null) {
+    rows.push({ id: `plans:${page.nextOffset}`, title: 'More packages', description: `${plans.length - page.nextOffset} more to choose from` });
+  }
+  return rows;
+}
+
+async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, offset = 0): Promise<void> {
   const plans = await planOptions(ctx.admin, gym.id);
   if (plans.length === 0) {
     return ctx.buttons(
@@ -701,12 +720,8 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise
     : 'Pick a package to get started:';
 
   await ctx.list(
-    `${intro}`,
-    plans.map((p) => ({
-      id: `plan:${p.id}`,
-      title: p.name,
-      description: `${p.priceLabel} · ${p.periodLabel}`,
-    })),
+    offset > 0 ? 'More packages:' : intro,
+    planListRows(plans, offset),
     'Packages',
     { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
   );
@@ -722,7 +737,7 @@ async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
 }
 
 /** The same package list for someone who has not signed in: look, then join. */
-async function prospectPlansReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
+async function prospectPlansReply(ctx: Ctx, gym: WhatsAppGym, offset = 0): Promise<void> {
   const plans = await planOptions(ctx.admin, gym.id);
   if (plans.length === 0) {
     return ctx.buttons(
@@ -731,8 +746,8 @@ async function prospectPlansReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
     );
   }
   await ctx.list(
-    `Here’s what ${gym.name} offers.\n\nTap a package to join. You’ll create your account first, then pay securely here.`,
-    plans.map((p) => ({ id: `plan:${p.id}`, title: p.name, description: `${p.priceLabel} · ${p.periodLabel}` })),
+    offset > 0 ? 'More packages:' : `Here’s what ${gym.name} offers.\n\nTap a package to join. You’ll create your account first, then pay securely here.`,
+    planListRows(plans, offset),
     'Packages',
     { header: `${gym.name} packages`, footer: 'Secure payment by Paystack' },
   );
@@ -952,10 +967,8 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
     );
   }
 
-  await setActiveGym(ctx.admin, ctx.contact.id, gym.id);
+  await switchGym(ctx, gym.id);
   await touchContactGym(ctx.admin, ctx.contact.id, gym.id);
-  ctx.contact.active_gym_id = gym.id;
-  ctx.gymId = gym.id;
 
   // Not signed in, or only recognised by phone number: a door scan moves a
   // membership, so it needs the Flow sign-in like a payment does. The scan is

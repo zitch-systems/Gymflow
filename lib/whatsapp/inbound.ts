@@ -141,9 +141,15 @@ function parseMessage(msg: Json): Pick<IncomingWhatsAppMessage, 'kind' | 'text' 
   if (type === 'button') {
     const button = (msg.button as Json | undefined) ?? {};
     const payloadId = str(button.payload);
-    return payloadId
-      ? { kind: 'template_button', text: str(button.text) ?? payloadId, actionId: payloadId, flowResponse: null }
-      : null;
+    const text = str(button.text) ?? payloadId;
+    if (!text) return null;
+    // Our payloads are action ids ("menu:renew"). A template sent before
+    // payloads were attached comes back with Meta's default: the button's own
+    // text ("Renew now") as the payload. Treating that as an action id matched
+    // nothing and also stopped the router reading it as typed words, so the
+    // tap fell through. Only an id-shaped payload is an action.
+    const actionId = payloadId && ACTION_ID_RE.test(payloadId) ? payloadId : null;
+    return { kind: 'template_button', text, actionId, flowResponse: null };
   }
 
   // Images, audio, location, stickers, contacts. We do not act on these, but
@@ -159,6 +165,9 @@ function parseMessage(msg: Json): Pick<IncomingWhatsAppMessage, 'kind' | 'text' 
   if (type) return { kind: 'other', text: '', actionId: null, flowResponse: null, mediaType: type };
   return null;
 }
+
+/** The shape of the ids we put on buttons and list rows: `menu:renew`, `plan:<uuid>`. */
+const ACTION_ID_RE = /^[a-z_]+:[A-Za-z0-9_:-]+$/;
 
 /** Inbound types that are not a message to answer. */
 const SILENT_TYPES = new Set(['reaction', 'system', 'unsupported', 'ephemeral', 'request_welcome']);

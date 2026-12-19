@@ -114,6 +114,23 @@ describe('extractMessages', () => {
     expect(msg).toMatchObject({ kind: 'template_button', actionId: 'menu:renew' });
   });
 
+  // Reminders sent before payloads were attached come back with Meta's default
+  // payload: the button's own text. That must route as typed words ("renew
+  // now" is a RENEW_WORDS entry), not as an action id that matches nothing.
+  it('reads a payload-less template button as its text, not as an action', () => {
+    const [msg] = extractMessages(envelope({
+      id: 'wamid.7', from: '2348031234567', type: 'button',
+      button: { payload: 'Renew now', text: 'Renew now' },
+    }));
+    expect(msg).toMatchObject({ kind: 'template_button', text: 'Renew now', actionId: null });
+
+    const [bare] = extractMessages(envelope({
+      id: 'wamid.8', from: '2348031234567', type: 'button',
+      button: { text: 'My membership' },
+    }));
+    expect(bare).toMatchObject({ kind: 'template_button', text: 'My membership', actionId: null });
+  });
+
   // Media gets a kind so the router can say "I can't read that" rather than
   // leaving the member staring at silence.
   it('does not treat a reaction or a system notice as a message to answer', () => {
