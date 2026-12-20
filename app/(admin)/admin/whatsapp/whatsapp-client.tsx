@@ -24,19 +24,36 @@ const NAV = [
   { id: 'ai', label: 'AI assistant', icon: Bot },
 ] as const;
 
-// Which server env vars this channel depends on, and why — shown as
-// integration-health rows. Booleans come from the server page (see
-// app/(admin)/admin/whatsapp/page.tsx); this file only knows how to label them.
-const ENV_ITEMS = [
-  { key: 'WHATSAPP_ACCESS_TOKEN', label: 'WhatsApp access token', hint: 'Authenticates outbound sends to Meta’s Cloud API.' },
-  { key: 'WHATSAPP_PHONE_NUMBER_ID', label: 'WhatsApp phone number ID', hint: 'Which Meta business number this gym’s messages send from.' },
-  { key: 'META_APP_SECRET', label: 'Meta app secret', hint: 'Verifies inbound webhook calls really came from Meta.' },
-  { key: 'WHATSAPP_FLOW_ID', label: 'WhatsApp Flow ID', hint: 'The sign-up / sign-in Flow rendered inside WhatsApp.' },
-  { key: 'WHATSAPP_FLOW_PRIVATE_KEY', label: 'Flow private key', hint: 'Decrypts each Flow screen’s data exchange.' },
-  { key: 'SECRETS_ENCRYPTION_KEY', label: 'Secrets encryption key', hint: 'Encrypts stored AI provider keys at rest.' },
-] as const;
+// Which server env vars this channel depends on. Booleans come from the server
+// page (see app/(admin)/admin/whatsapp/page.tsx). Gym owners can't set server
+// configuration, so the Overview groups these into the member-facing features
+// they power (CHANNEL_FEATURES below) instead of listing variable names; the
+// per-variable view lives on the superadmin WhatsApp page.
+type EnvKey =
+  | 'WHATSAPP_ACCESS_TOKEN' | 'WHATSAPP_PHONE_NUMBER_ID' | 'META_APP_SECRET'
+  | 'WHATSAPP_FLOW_ID' | 'WHATSAPP_FLOW_PRIVATE_KEY' | 'SECRETS_ENCRYPTION_KEY';
+export type EnvStatus = Record<EnvKey, boolean>;
 
-export type EnvStatus = Record<(typeof ENV_ITEMS)[number]['key'], boolean>;
+const CHANNEL_FEATURES: { label: string; hint: string; icon: typeof KeyRound; needs: EnvKey[] }[] = [
+  {
+    label: 'Member messaging',
+    hint: 'Members message your number and get replies, reminders and receipts.',
+    icon: MessagesSquare,
+    needs: ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'META_APP_SECRET'],
+  },
+  {
+    label: 'Join and sign in from the chat',
+    hint: 'New members sign up, and existing ones sign in, without leaving WhatsApp.',
+    icon: UserCheck2,
+    needs: ['WHATSAPP_FLOW_ID', 'WHATSAPP_FLOW_PRIVATE_KEY'],
+  },
+  {
+    label: 'Your own AI key',
+    hint: 'Lets you use your own AI provider key, stored encrypted.',
+    icon: KeyRound,
+    needs: ['SECRETS_ENCRYPTION_KEY'],
+  },
+];
 
 export type ContactRow = {
   id: string;
@@ -155,15 +172,16 @@ function OverviewTab({ kpis, env }: { kpis: WhatsAppKpis; env: EnvStatus }) {
       </div>
 
       <div className="panel">
-        <div className="panel-title">Channel health</div>
-        <div className="panel-desc">Server-side configuration this integration needs — set these as environment variables, not here.</div>
-        {ENV_ITEMS.map((it) => {
-          const live = env[it.key];
+        <div className="panel-title">Channel status</div>
+        <div className="panel-desc">GymFlow runs the WhatsApp connection for your gym. Anything not ready yet is being set up on our side — there’s nothing for you to configure here.</div>
+        {CHANNEL_FEATURES.map((f) => {
+          const ready = f.needs.every((k) => env[k]);
+          const Icon = f.icon;
           return (
-            <div className="integ" key={it.key}>
-              <div className="ig" style={{ background: 'var(--gf-elevated)', color: 'var(--gf-text-secondary)' }}><KeyRound strokeWidth={1.75} /></div>
-              <div className="m"><strong>{it.label}</strong><small>{it.hint}</small></div>
-              <span className={`gf-badge ${live ? 'gf-badge-success' : 'gf-badge-neutral'}`}><span className="gf-dot" />{live ? 'Live' : 'Not set'}</span>
+            <div className="integ" key={f.label}>
+              <div className="ig" style={{ background: 'var(--gf-elevated)', color: 'var(--gf-text-secondary)' }}><Icon strokeWidth={1.75} /></div>
+              <div className="m"><strong>{f.label}</strong><small>{f.hint}</small></div>
+              <span className={`gf-badge ${ready ? 'gf-badge-success' : 'gf-badge-neutral'}`}><span className="gf-dot" />{ready ? 'Ready' : 'Setting up'}</span>
             </div>
           );
         })}

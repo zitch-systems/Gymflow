@@ -171,8 +171,8 @@ function GymRow({ g }: { g: GymChannelRow }) {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8, fontSize: '0.73rem', color: 'var(--gf-text-muted)', flexWrap: 'wrap' }}>
         <span><MessageCircle size={12} strokeWidth={2} style={{ verticalAlign: '-2px' }} /> Support line: {g.supportPhone ? formatWaId(g.supportPhone) : 'not set — members get no number'}</span>
-        <Link href={`https://${g.slug}.${ROOT_DOMAIN}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gf-brand)' }}>
-          <Users size={12} strokeWidth={2} style={{ verticalAlign: '-2px' }} /> Member site
+        <Link href={`https://${g.slug}.${ROOT_DOMAIN}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gf-brand)', display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 24 }}>
+          <Users size={12} strokeWidth={2} /> Member site
         </Link>
         {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontWeight: 600 }}>{state.message}</span>}
         {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontWeight: 600 }}>{state.error}</span>}
