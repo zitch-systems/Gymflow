@@ -92,8 +92,16 @@ export async function POST(req: NextRequest) {
 
   // Client-side error report. Acknowledge and move on — retrying or erroring
   // back just loops.
+  //
+  // Only Meta's two report fields are logged. The rest of `data` is whatever
+  // the client sent with it — on these screens that can be an email, password
+  // or one-time code, none of which belongs in a log line.
   if (request.data?.error || request.action === 'error') {
-    console.error('[whatsapp/flow] client error:', JSON.stringify(request.data).slice(0, 500));
+    const report = request.data ?? {};
+    console.error('[whatsapp/flow] client error:', JSON.stringify({
+      error: typeof report.error === 'string' ? report.error.slice(0, 200) : null,
+      error_message: typeof report.error_message === 'string' ? report.error_message.slice(0, 300) : null,
+    }));
     return reply({ version: FLOW_DATA_API_VERSION, data: { acknowledged: true } });
   }
 
