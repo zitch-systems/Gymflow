@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { XCircle, ArrowRight } from 'lucide-react';
+import { XCircle, Clock, ArrowRight } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
+import { NOT_FOUND_MESSAGE, unpaidOutcome } from '@/lib/payment-return';
 
 export const metadata = { title: 'Payment' };
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,11 @@ export default async function RenewCallback({ searchParams }: { searchParams: Pr
   // applied, versus no charge at all. Telling someone who WAS charged that
   // their payment "was not completed" sends them to pay a second time.
   let charged = false;
-  let msg = 'We couldn’t find this payment. If you were charged, it’ll reflect shortly.';
+  // Paystack hasn't confirmed the payment either way — the verify call failed,
+  // or the charge is still in flight (lib/payment-return.ts). Same rule as
+  // `charged`: no failure heading and no "Try again".
+  let unconfirmed = false;
+  let msg = NOT_FOUND_MESSAGE;
   if (reference) {
     const v = await verifyTransaction(reference);
     if (v.ok && v.status === 'success') {
@@ -60,18 +65,20 @@ export default async function RenewCallback({ searchParams }: { searchParams: Pr
       // minute, so say that plainly and hand over the reference to quote.
       charged = true;
       msg = `Your payment went through, but we couldn’t apply it to your membership yet. It usually lands within a minute. If it hasn’t, quote reference ${v.reference}.`;
-    } else if (v.ok) {
-      msg = `Payment status: ${v.status}. No charge was completed.`;
     } else {
-      msg = v.error;
+      const outcome = unpaidOutcome(v, 'membership');
+      msg = outcome.message;
+      unconfirmed = outcome.kind === 'unconfirmed';
+      if (!v.ok) console.error(`[renew/callback] verify failed for ${reference}: ${v.error}`);
     }
   }
+  const waiting = charged || unconfirmed;
 
   return (
     <section className="view on" data-v="renew-callback">
       <div className="pay-result">
-        <div className="pay-ic bad"><XCircle strokeWidth={1.7} /></div>
-        <h2>{charged ? 'Payment received — not applied yet' : 'Payment not completed'}</h2>
+        <div className={`pay-ic ${waiting ? 'wait' : 'bad'}`}>{waiting ? <Clock strokeWidth={1.7} /> : <XCircle strokeWidth={1.7} />}</div>
+        <h1>{charged ? 'Payment received — not applied yet' : unconfirmed ? 'Payment not confirmed yet' : 'Payment not completed'}</h1>
         <p>{msg}</p>
         <p style={{ fontSize: '0.84rem', color: 'var(--gf-text-muted)', margin: '4px 0 0' }}>
           Charged but not renewed? It usually lands within a minute — otherwise email <a href="mailto:hello@gymflow.ng" style={{ color: 'var(--gf-brand-ink)' }}>hello@gymflow.ng</a> with your payment reference.
@@ -79,9 +86,9 @@ export default async function RenewCallback({ searchParams }: { searchParams: Pr
         <Link href="/dashboard" className="gf-btn gf-btn-primary gf-btn-full gf-btn-lg" style={{ textDecoration: 'none', marginTop: 6 }}>
           Go to dashboard <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
         </Link>
-        {/* No "Try again" once the charge succeeded — the money is already
-            taken, and re-running checkout would double-charge. */}
-        {!charged && <Link href="/dashboard/renew" className="gf-btn gf-btn-secondary gf-btn-full" style={{ textDecoration: 'none', marginTop: 10 }}>Try again</Link>}
+        {/* No "Try again" once the charge succeeded or may still succeed —
+            re-running checkout would double-charge. */}
+        {!waiting && <Link href="/dashboard/renew" className="gf-btn gf-btn-secondary gf-btn-full" style={{ textDecoration: 'none', marginTop: 10 }}>Try again</Link>}
       </div>
     </section>
   );

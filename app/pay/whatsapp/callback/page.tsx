@@ -1,6 +1,7 @@
 import { CheckCircle2, Clock, XCircle, ArrowRight } from 'lucide-react';
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
+import { unpaidOutcome } from '@/lib/payment-return';
 
 export const metadata = { title: 'Payment', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,12 @@ const WA_NUMBER = (process.env.WHATSAPP_BUSINESS_NUMBER ?? '').replace(/\D/g, ''
 // checkout was for, the plan moved tenant) and the reference is the only thing
 // that lets the gym find the payment afterwards, so the honest middle state
 // shows it.
-type Outcome = 'paid' | 'pending' | 'failed';
+//
+// And a fourth: Paystack hasn't confirmed the payment either way — the verify
+// call failed, or a bank transfer/USSD charge is still in flight
+// (lib/payment-return.ts). The money may yet move, so it isn't "not
+// completed" either.
+type Outcome = 'paid' | 'pending' | 'unconfirmed' | 'failed';
 
 export default async function WhatsAppPayCallback({ searchParams }: { searchParams: Promise<{ reference?: string; trxref?: string }> }) {
   const sp = await searchParams;
@@ -45,10 +51,11 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
       msg = f.ok
         ? 'Your membership is updated. Head back to WhatsApp — I’ll confirm it there too.'
         : `We’ve received your payment, but it hasn’t been applied to your membership yet. Head back to WhatsApp — I’ll confirm there as soon as it lands. If it doesn’t show up shortly, contact your gym and quote this reference: ${v.reference}`;
-    } else if (v.ok) {
-      msg = `Payment status: ${v.status}. No charge was completed.`;
     } else {
-      msg = v.error;
+      const result = unpaidOutcome(v, 'membership');
+      msg = result.message;
+      if (result.kind === 'unconfirmed') outcome = 'unconfirmed';
+      if (!v.ok) console.error(`[whatsapp/pay-callback] verify failed for ${reference}: ${v.error}`);
     }
   }
 
@@ -61,12 +68,12 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
             browsers (mostly in-app WebViews) that block a scripted redirect. */}
         {outcome === 'paid' && waUrl && <meta httpEquiv="refresh" content={`2;url=${waUrl}`} />}
         <div className="pay-result">
-          <div className={`pay-ic ${outcome === 'failed' ? 'bad' : 'ok'}`}>
+          <div className={`pay-ic ${outcome === 'failed' ? 'bad' : outcome === 'paid' ? 'ok' : 'wait'}`}>
             {outcome === 'paid' ? <CheckCircle2 strokeWidth={1.7} />
-              : outcome === 'pending' ? <Clock strokeWidth={1.7} />
-                : <XCircle strokeWidth={1.7} />}
+              : outcome === 'failed' ? <XCircle strokeWidth={1.7} />
+                : <Clock strokeWidth={1.7} />}
           </div>
-          <h1>{outcome === 'paid' ? 'Payment successful' : outcome === 'pending' ? 'Payment received' : 'Payment not completed'}</h1>
+          <h1>{outcome === 'paid' ? 'Payment successful' : outcome === 'pending' ? 'Payment received' : outcome === 'unconfirmed' ? 'Payment not confirmed yet' : 'Payment not completed'}</h1>
           <p>{msg}</p>
           {waUrl ? (
             <a href={waUrl} className="gf-btn gf-btn-primary gf-btn-full gf-btn-lg" style={{ textDecoration: 'none', marginTop: 6 }}>

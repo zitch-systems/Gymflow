@@ -1,5 +1,6 @@
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
+import { unpaidOutcome } from '@/lib/payment-return';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { createNonce, standalonePagePolicy } from '@/lib/csp';
 
@@ -36,30 +37,36 @@ function escapeHtml(s: string): string {
 // carries its own, as strict as the page allows: nothing loads, and the one
 // <style> and one <script> run only by this response's nonce. The message is
 // escaped anyway — the policy is the second line, not the first.
-function handOff(status: 'success' | 'failed', reference: string, message: string): Response {
+//
+// 'pending' is "not confirmed either way" (lib/payment-return.ts): the money
+// may still move, so the page may not say the payment failed. The app treats
+// any status but 'success' as unconfirmed and re-reads the membership.
+function handOff(status: 'success' | 'pending' | 'failed', reference: string, message: string): Response {
   const deepLink = `${APP_SCHEME}://pay/callback?status=${status}&reference=${encodeURIComponent(reference)}`;
   const ok = status === 'success';
+  const waiting = status === 'pending';
+  const title = ok ? 'Payment successful' : waiting ? 'Payment not confirmed yet' : 'Payment not completed';
   const nonce = createNonce();
   const html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${ok ? 'Payment successful' : 'Payment not completed'}</title>
+<title>${title}</title>
 <style nonce="${nonce}">
   :root { color-scheme: dark; }
   body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
          background:#0a0a12; color:#f3f3fa; font:400 16px/1.6 system-ui, -apple-system, sans-serif; padding:24px; }
   .card { max-width:360px; text-align:center; }
   .ring { width:72px; height:72px; margin:0 auto 20px; border-radius:50%; display:flex; align-items:center;
-          justify-content:center; font-size:34px; background:${ok ? 'rgba(17,209,139,0.12)' : 'rgba(255,69,96,0.12)'};
-          color:${ok ? '#11d18b' : '#ff4560'}; }
+          justify-content:center; font-size:34px; background:${ok ? 'rgba(17,209,139,0.12)' : waiting ? 'rgba(255,176,32,0.12)' : 'rgba(255,69,96,0.12)'};
+          color:${ok ? '#11d18b' : waiting ? '#ffb020' : '#ff4560'}; }
   h1 { font-size:1.25rem; margin:0 0 8px; }
   p { color:#9b9bb8; margin:0 0 24px; font-size:0.94rem; }
   a.btn { display:block; padding:14px; border-radius:12px; background:#11d18b; color:#04150e;
           font-weight:700; text-decoration:none; }
 </style></head>
 <body><div class="card">
-  <div class="ring">${ok ? '&#10003;' : '&#10005;'}</div>
-  <h1>${ok ? 'Payment successful' : 'Payment not completed'}</h1>
+  <div class="ring">${ok ? '&#10003;' : waiting ? '&#8230;' : '&#10005;'}</div>
+  <h1>${title}</h1>
   <p>${escapeHtml(message)}</p>
   <a class="btn" href="${escapeHtml(deepLink)}">Return to the app</a>
 </div>
@@ -86,13 +93,16 @@ export async function GET(req: Request) {
   // strand a member who has just paid.
   const ip = await clientIp();
   if (!(await rateLimit(`app-pay-callback:ip:${ip}`, 60, 300))) {
-    return handOff('failed', reference, 'Too many attempts. Open the app in a moment — your payment will reflect once it settles.');
+    return handOff('pending', reference, 'Too many attempts. Open the app in a moment — your payment will reflect once it settles.');
   }
 
   try {
     const v = await verifyTransaction(reference);
-    if (!v.ok) return handOff('failed', reference, v.error);
-    if (v.status !== 'success') return handOff('failed', reference, `Payment status: ${v.status}. No charge was completed.`);
+    if (!v.ok || v.status !== 'success') {
+      if (!v.ok) console.error(`[app/pay/callback] verify failed for ${reference}: ${v.error}`);
+      const outcome = unpaidOutcome(v, 'membership');
+      return handOff(outcome.kind === 'unconfirmed' ? 'pending' : 'failed', reference, outcome.message);
+    }
 
     // Confirmed at Paystack — fulfil it from the Paystack-verified metadata, the
     // same authoritative, idempotent path the webhook uses. The webhook remains
@@ -105,6 +115,6 @@ export async function GET(req: Request) {
     return handOff('success', v.reference, 'Your membership has been extended. Back to training.');
   } catch (e) {
     console.error(`[app/pay/callback] ${reference}: ${(e as Error).message}`);
-    return handOff('failed', reference, 'We couldn’t confirm this payment. If you were charged, it’ll reflect shortly.');
+    return handOff('pending', reference, 'We couldn’t confirm this payment. If you were charged, it’ll reflect shortly.');
   }
 }

@@ -73,3 +73,20 @@ describe('platform payment return', () => {
     });
   });
 });
+
+describe('platform payment return when Paystack cannot be asked', () => {
+  it('says "not confirmed yet" without leaking the provider error', async () => {
+    vi.mocked(verifyTransaction).mockResolvedValue({ ok: false, error: 'PAYSTACK_SECRET_KEY is not set', definiteFailure: false });
+    const html = renderToStaticMarkup(await BillingCallback({ searchParams: Promise.resolve({ reference: 'ref' }) }));
+    expect(html).toContain('Payment not confirmed yet');
+    expect(html).not.toContain('PAYSTACK_SECRET_KEY');
+    expect(html).not.toContain('Payment not completed');
+    expect(handlePlatformEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps "not completed" for a reference Paystack says does not exist', async () => {
+    vi.mocked(verifyTransaction).mockResolvedValue({ ok: false, error: 'Transaction reference not found', definiteFailure: true });
+    const html = renderToStaticMarkup(await BillingCallback({ searchParams: Promise.resolve({ reference: 'ref' }) }));
+    expect(html).toContain('Payment not completed');
+  });
+});

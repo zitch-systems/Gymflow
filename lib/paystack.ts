@@ -584,7 +584,13 @@ export async function getBalance(): Promise<BalanceResult> {
 
 export type VerifyResult =
   | { ok: true; status: string; amountKobo: number; currency: string; reference: string; metadata: Record<string, unknown>; channel: string | null; split: SplitRecord; memberEventData: Record<string, unknown> }
-  | { ok: false; error: string };
+  // `definiteFailure` is true only when Paystack itself answered that it has no
+  // such transaction (400/404). Everything else — a network failure, timeout,
+  // 5xx/429, a key or config problem, an unreadable body — says nothing about
+  // the payment, which may well have gone through. A return page must not tell
+  // that payer the charge failed or invite them to pay again
+  // (lib/payment-return.ts). `error` is for logs, never for display.
+  | { ok: false; error: string; definiteFailure: boolean };
 
 export async function verifyTransaction(reference: string): Promise<VerifyResult> {
   try {
@@ -594,7 +600,11 @@ export async function verifyTransaction(reference: string): Promise<VerifyResult
       signal: AbortSignal.timeout(15_000),
     });
     const json = await res.json();
-    if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Verify failed' };
+    if (!res.ok || !json.status || !json.data) {
+      // Only Paystack's own "no such reference" is definite; a 2xx without data,
+      // a 401 (our key) or a 5xx/429 leaves the payment's fate unknown.
+      return { ok: false, error: json.message ?? 'Verify failed', definiteFailure: res.status === 400 || res.status === 404 };
+    }
     const d = json.data;
     // The post-checkout callbacks fulfil from this response rather than the
     // webhook body, so the split has to survive the round trip too — otherwise
@@ -611,6 +621,8 @@ export async function verifyTransaction(reference: string): Promise<VerifyResult
     };
     return { ok: true, status: d.status, amountKobo: d.amount, currency: typeof d.currency === 'string' ? d.currency : '', reference: d.reference, metadata: d.metadata ?? {}, channel: d.channel ?? null, split: readSplit(d), memberEventData };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    // Network failure, timeout, missing key, non-JSON body: Paystack was never
+    // asked, or never answered.
+    return { ok: false, error: (e as Error).message, definiteFailure: false };
   }
 }
