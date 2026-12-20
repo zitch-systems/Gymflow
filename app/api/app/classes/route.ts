@@ -4,6 +4,7 @@ import { bookClassCore, cancelBookingCore } from '@/lib/booking-core';
 import { watDateISO, watNow } from '@/lib/format';
 import { rateLimit } from '@/lib/rate-limit';
 import { nextOccurrenceDate } from '@/lib/class-dates';
+import { loadMemberBookings } from '@/lib/member-bookings';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -14,7 +15,6 @@ export function OPTIONS() {
 
 type ClassRow = { id: string; name: string | null; instructor: string | null; max_capacity: number | null; duration_minutes: number | null; description: string | null };
 type ScheduleRow = { id: string; day_of_week: number; start_time: string; room: string | null; class_id: string | null };
-type BookingRow = { id: string; booking_date: string | null; status: string | null; class_schedule_id: string | null; class_id: string | null };
 
 // GET /api/app/classes — the gym's weekly timetable plus this member's bookings.
 //
@@ -31,12 +31,9 @@ export async function GET(req: Request) {
       supabase.from('classes').select('id, name, instructor, max_capacity, duration_minutes, description').eq('gym_id', gym.id),
       supabase.from('class_schedules').select('id, day_of_week, start_time, room, class_id')
         .eq('gym_id', gym.id).eq('is_active', true).order('start_time', { ascending: true }),
-      // gym_id as well as member_id: the classes and schedules either side of
-      // this are gym-scoped, so a member of two gyms was getting the OTHER
-      // gym's bookings mashed against this gym's schedule map — rendering as
-      // mislabelled rows or matching the wrong schedule entirely.
-      supabase.from('class_bookings').select('id, booking_date, status, class_schedule_id, class_id')
-        .eq('gym_id', gym.id).eq('member_id', user.id).neq('status', 'cancelled').order('booking_date', { ascending: true }),
+      // Upcoming first, then recent past; bounded and gym-scoped. See
+      // lib/member-bookings.ts.
+      loadMemberBookings(supabase, gym.id, user.id, watDateISO()),
     ]);
     if (results.some((result) => result.error)) return dataUnavailable();
     const [{ data: classes }, { data: schedules }, { data: bookings }] = results;
@@ -64,7 +61,7 @@ export async function GET(req: Request) {
           next_date: nextOccurrenceDate(s.day_of_week, s.start_time, now),
         };
       }),
-      bookings: ((bookings ?? []) as BookingRow[]).map((b) => {
+      bookings: bookings.map((b) => {
         const c = b.class_id ? classMap.get(b.class_id) : null;
         const sched = ((schedules ?? []) as ScheduleRow[]).find((s) => s.id === b.class_schedule_id) ?? null;
         return {

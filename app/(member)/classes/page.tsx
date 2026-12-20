@@ -4,6 +4,7 @@ import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { watNow } from '@/lib/format';
 import { nextOccurrenceDate } from '@/lib/class-dates';
+import { loadMemberBookings } from '@/lib/member-bookings';
 import { isUpcomingMemberBooking, memberScheduleDays, memberSessionKey } from '@/lib/member-schedule';
 import { BookButton, CancelButton } from '@/components/member/class-actions';
 import { AddToCalendar } from '@/components/member/add-to-calendar';
@@ -38,10 +39,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const [{ data: classes, error: classError }, { data: schedules, error: scheduleError }, { data: bookings, error: bookingError }, { count: unread }] = await Promise.all([
     supabase.from('classes').select('id, name, instructor, max_capacity, duration_minutes').eq('gym_id', gym.id),
     supabase.from('class_schedules').select('id, day_of_week, start_time, room, class_id').eq('gym_id', gym.id).eq('is_active', true).order('start_time', { ascending: true }),
-    // gym_id as well as member_id — see the same fix in app/api/app/classes:
-    // a member of two gyms otherwise sees the other gym's bookings against
-    // this gym's schedule map.
-    supabase.from('class_bookings').select('id, booking_date, status, class_schedule_id, class_id').eq('gym_id', gym.id).eq('member_id', user.id).neq('status', 'cancelled').order('booking_date', { ascending: true }),
+    // Upcoming first, then recent past; bounded. See lib/member-bookings.ts.
+    loadMemberBookings(supabase, gym.id, user.id, todayStr),
     supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
   ]);
   if (classError || scheduleError || bookingError) throw new Error('Your class schedule could not be loaded. Please try again.');
@@ -49,13 +48,13 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const classMap = new Map((classes ?? []).map((c) => [c.id, c]));
   const schedMap = new Map((schedules ?? []).map((s) => [s.id, s]));
   const hasOnDow = new Set((schedules ?? []).map((s) => s.day_of_week));
-  const upcoming = (bookings ?? []).filter((b) => (b.booking_date ?? '') >= todayStr && (b.status === 'booked' || b.status === 'waitlisted'));
+  const upcoming = bookings.filter((b) => (b.booking_date ?? '') >= todayStr && (b.status === 'booked' || b.status === 'waitlisted'));
   const bookedSessions = new Map(upcoming.filter((b) => b.class_schedule_id && b.booking_date)
     .map((b) => [memberSessionKey(b.class_schedule_id!, b.booking_date!), b]));
   const bookedDates = new Set(upcoming.map((b) => b.booking_date));
   const selSlots = (schedules ?? []).filter((s) => s.day_of_week === selDow
     && nextOccurrenceDate(s.day_of_week, s.start_time, today) === selectedDay.date);
-  const myBookings = bookings ?? [];
+  const myBookings = bookings;
   const unreadCount = unread ?? 0;
 
   return (

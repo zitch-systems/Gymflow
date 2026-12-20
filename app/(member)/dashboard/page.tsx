@@ -9,7 +9,7 @@ import { requireMember, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { fmtDate, daysLeft, firstName, fmtNaira, watNow, watDateISO, watDayStartUtc } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
-import { isUpcomingMemberBooking } from '@/lib/member-schedule';
+import { nextMemberBooking } from '@/lib/member-schedule';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ShareInvite } from '@/components/member/share-invite';
 import { PaymentSuccess, type PaidReceipt } from '@/components/member/payment-success';
@@ -54,16 +54,12 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
       .eq('member_id', user.id).eq('gym_id', gym.id).gte('checked_in_at', since).order('checked_in_at', { ascending: false }),
     supabase.from('class_bookings').select('id', { count: 'exact', head: true }).eq('member_id', user.id).eq('gym_id', gym.id).eq('status', 'attended'),
     supabase.from('class_bookings').select('booking_date, class_id, status, class_schedule_id, class_schedules(start_time)')
-      .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).in('status', ['booked', 'confirmed'])
+      .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).eq('status', 'booked')
       .order('booking_date', { ascending: true }).limit(50),
   ]);
   // A class can have several weekly time slots. The booked schedule is the
   // authority for its time, and classes already started today aren't "next".
-  const nextBooking = (futureBookings ?? []).map((booking) => ({
-    ...booking,
-    startTime: (booking.class_schedules as { start_time?: string | null } | null)?.start_time ?? null,
-  })).filter((booking) => isUpcomingMemberBooking(booking.booking_date, booking.startTime, wnow))
-    .sort((a, b) => `${a.booking_date}T${a.startTime ?? '23:59'}`.localeCompare(`${b.booking_date}T${b.startTime ?? '23:59'}`))[0];
+  const nextBooking = nextMemberBooking(futureBookings ?? [], wnow);
 
   // Resolve plan name + next-class name without relying on PostgREST embeds.
   const [{ data: plan }, { data: nextClass }] = await Promise.all([

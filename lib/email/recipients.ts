@@ -3,6 +3,7 @@ import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/lib/database.types';
 import { GYM_EMAIL_COLUMNS, type EmailGym, type EmailContact } from './columns';
+import { chunksOf } from '@/lib/paged-query';
 
 // Re-export so the many callers that import these from '@/lib/email/recipients'
 // keep working; the definitions live in the server-only-free columns.ts.
@@ -99,12 +100,17 @@ export async function getContacts(
 ): Promise<EmailContact[]> {
   const ids = [...new Set(profileIds.filter(Boolean))];
   if (ids.length === 0) return [];
-  const { data, error } = await admin
+  type Row = { id: string; email: string | null; full_name: string | null; phone: string | null; notification_email: boolean | null };
+  // In slices: the ids travel in the request URL, and the cron fan-outs pass
+  // up to 500 of them, about 18KB in one `in` list. The webhook-recovery sweep
+  // hit the API's request-line limit at a similar size. 100 ids is about 4KB.
+  const pages = await Promise.all(chunksOf(ids, 100).map((slice) => admin
     .from('profiles')
     .select('id, email, full_name, phone, notification_email')
-    .in('id', ids);
-  if (error && options.throwOnError) throw new Error(`Contact lookup failed: ${error.message}`);
-  return ((data ?? []) as Array<{ id: string; email: string | null; full_name: string | null; phone: string | null; notification_email: boolean | null }>)
+    .in('id', slice)));
+  const failed = pages.find((page) => page.error);
+  if (failed?.error && options.throwOnError) throw new Error(`Contact lookup failed: ${failed.error.message}`);
+  return pages.flatMap((page) => (page.data ?? []) as Row[])
     .map((r) => ({ id: r.id, email: r.email, fullName: r.full_name, phone: r.phone, wantsEmail: r.notification_email !== false }));
 }
 

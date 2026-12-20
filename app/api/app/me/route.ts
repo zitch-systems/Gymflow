@@ -1,6 +1,7 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight, publicGym } from '@/lib/api-app';
 import { daysLeft, watNow, watDateISO, watDayStartUtc } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
+import { nextMemberBooking } from '@/lib/member-schedule';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -45,17 +46,20 @@ export async function GET(req: Request) {
       supabase.from('check_ins').select('checked_in_at, checked_out_at, check_in_method')
         .eq('member_id', user.id).eq('gym_id', gym.id).gte('checked_in_at', since).order('checked_in_at', { ascending: false }),
       supabase.from('class_bookings').select('id', { count: 'exact', head: true }).eq('member_id', user.id).eq('gym_id', gym.id).eq('status', 'attended'),
-      supabase.from('class_bookings').select('booking_date, class_id, status')
-        .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).in('status', ['booked', 'confirmed'])
-        .order('booking_date', { ascending: true }).limit(1).maybeSingle(),
+      // Same rule as the web dashboard: the booked slot is the authority for
+      // the time, and a class that already started today is not "next".
+      supabase.from('class_bookings').select('booking_date, class_id, status, class_schedule_id, class_schedules(start_time)')
+        .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).eq('status', 'booked')
+        .order('booking_date', { ascending: true }).limit(50),
       supabase.from('profiles').select('id, email, full_name, first_name, last_name, phone').eq('id', user.id).maybeSingle(),
     ]);
     if (results.some((result) => result.error)) return dataUnavailable();
-    const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: nextBooking }, { data: profile }] = results;
+    const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: upcoming }, { data: profile }] = results;
+    const nextBooking = nextMemberBooking(upcoming ?? [], wnow);
 
     const details = await Promise.all([
       sub?.plan_id ? supabase.from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
-      nextBooking?.class_id ? supabase.from('classes').select('name, start_time').eq('id', nextBooking.class_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+      nextBooking?.class_id ? supabase.from('classes').select('name').eq('id', nextBooking.class_id).eq('gym_id', gym.id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     ]);
     if (details.some((result) => result.error)) return dataUnavailable();
     const [{ data: plan }, { data: nextClass }] = details;
@@ -145,7 +149,7 @@ export async function GET(req: Request) {
         ? {
             name: nextClass?.name ?? 'Class',
             date: nextBooking.booking_date,
-            start_time: nextClass?.start_time ? String(nextClass.start_time).slice(0, 5) : null,
+            start_time: nextBooking.startTime ? nextBooking.startTime.slice(0, 5) : null,
             status: nextBooking.status,
           }
         : null,

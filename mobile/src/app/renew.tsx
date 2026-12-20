@@ -219,7 +219,7 @@ export default function RenewScreen() {
               onPress={() => { setSelected(p.id); setWithTrainer(false); setAutoRenew(false); }}
               accessibilityRole="radio"
               accessibilityLabel={`${p.name}, ${naira(p.price)}, ${planPeriod(p)}`}
-              accessibilityState={{ selected: on, disabled: busy }}
+              accessibilityState={{ checked: on, disabled: busy || stale }}
             >
               <Card style={[styles.plan, on && { borderColor: c.brand, borderWidth: 2 }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.md }}>
@@ -256,7 +256,7 @@ export default function RenewScreen() {
                       trackColor={{ false: c.elevated, true: c.brandSoft }}
                       thumbColor={withTrainer ? c.brand : c.textMuted}
                       accessibilityLabel="Add a private trainer"
-                      accessibilityState={{ checked: withTrainer }}
+                      accessibilityState={{ checked: withTrainer, disabled: busy || stale }}
                     />
                   </View>
                 ) : null}
@@ -276,7 +276,7 @@ export default function RenewScreen() {
               </Body>
             </View>
             <Switch value={recurring} disabled={busy || stale} onValueChange={setAutoRenew}
-              accessibilityLabel="Agree to automatic renewal" accessibilityState={{ checked: recurring }}
+              accessibilityLabel="Agree to automatic renewal" accessibilityState={{ checked: recurring, disabled: busy || stale }}
               trackColor={{ false: c.elevated, true: c.brandSoft }} thumbColor={recurring ? c.brand : c.textMuted} />
           </View>
         </Card>
