@@ -179,11 +179,20 @@ export async function removePayoutAccount(_prev: PayoutState, formData: FormData
       // so removing the active account can't silently hand payouts to an
       // unverified one without ever going through setActivePayoutAccount's checks.
       let next = supabase.from('gym_payout_accounts')
-        .select('id').eq('gym_id', gym.id).order('created_at', { ascending: false }).limit(1);
+        .select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code')
+        .eq('gym_id', gym.id).order('created_at', { ascending: false }).limit(1);
       if (process.env.PAYSTACK_SECRET_KEY) next = next.eq('verified', true);
       const { data: nextRow } = await next.maybeSingle();
-      const nextId = (nextRow as unknown as { id: string } | null)?.id;
-      if (nextId) await supabase.from('gym_payout_accounts').update({ is_active: true } as never).eq('id', nextId);
+      const promoted = nextRow as unknown as Account | null;
+      if (promoted) {
+        const { error: promoteErr } = await supabase.from('gym_payout_accounts')
+          .update({ is_active: true } as never).eq('id', promoted.id).eq('gym_id', gym.id);
+        if (promoteErr) console.error('[payout] promoting the next account failed', promoteErr.message);
+        // Same as choosing it by hand: an account that never had a Paystack
+        // subaccount would otherwise be synced onto the gym with a null code,
+        // and member payments would stop splitting to the gym.
+        else await ensureSubaccount(supabase, { ...promoted, is_active: true }, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
+      }
       await syncGymFromActive(supabase, gym.id);
     }
     logAudit({ action: 'payout_account_removed', table: 'gym_payout_accounts', actorId: user.id, gymId: gym.id, recordId: account.id, values: { last4: account.account_number.slice(-4) } });

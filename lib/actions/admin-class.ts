@@ -32,22 +32,32 @@ function durationFromForm(fd: FormData): { duration_days: number | null; duratio
     : { duration_days: null, duration_months: count };
 }
 
-const BOOKING_STATUSES = new Set(['booked', 'attended', 'no_show', 'cancelled', 'waitlisted']);
+// Attendance marks only. Cancelling goes through the booking-cancellation path
+// (pack credit back, waitlist promotion) and a waitlisted seat is promoted by
+// capacity logic, so neither may be set by a bare status write from here.
+const BOOKING_STATUSES = new Set(['attended', 'no_show']);
+// Rows the attendance buttons act on (the UI shows badges, not buttons, for
+// cancelled and waitlisted bookings).
+const MARKABLE_BOOKING_STATUSES = ['booked', 'attended', 'no_show'];
+const BOOKING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // #2 — mark class attendance (staff). RLS bookings_staff_update allows it.
 export async function setBookingStatus(_prev: CState, formData: FormData): Promise<CState> {
   const bookingId = String(formData.get('bookingId') ?? '');
   const status = String(formData.get('status') ?? '');
   const scheduleId = String(formData.get('scheduleId') ?? '');
-  if (!bookingId || !BOOKING_STATUSES.has(status)) return { ok: false, error: 'Invalid request.' };
+  if (!BOOKING_ID_RE.test(bookingId) || !BOOKING_STATUSES.has(status)) return { ok: false, error: 'Invalid request.' };
   try {
     // Admin-console attendance — restrict to admin staff (front desk included),
     // not bare requireStaff() which would also let an instructor mutate bookings
     // here. Coaches mark their own classes' attendance via the /coach surface.
     const { gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();
-    const { error } = await supabase.from('class_bookings').update({ status }).eq('id', bookingId).eq('gym_id', gym.id);
+    const { data: marked, error } = await supabase.from('class_bookings').update({ status })
+      .eq('id', bookingId).eq('gym_id', gym.id).in('status', MARKABLE_BOOKING_STATUSES)
+      .select('id');
     if (error) return { ok: false, error: error.message };
+    if (!marked?.length) return { ok: false, error: 'This booking was cancelled or moved. Refresh the page.' };
     if (scheduleId) revalidatePath(`/admin/classes/${scheduleId}`);
     return { ok: true, error: null };
   } catch (e) {

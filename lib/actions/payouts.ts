@@ -203,6 +203,11 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     if (!gymHasFeature(gym, 'instructor_payouts')) return { ok: false, error: upgradeMessage('instructor_payouts') };
     const supabase = await createClient();
+    // Built BEFORE the claim: it throws when the service key is missing, and a
+    // throw after the claim would strand the row in 'approved' with no
+    // transfer behind it (and the one-open-payout index would then block the
+    // instructor from re-requesting).
+    const admin = createAdminClient();
 
     // 1 ── claim the row. status='requested' in the WHERE makes this a
     // compare-and-swap: a concurrent payer loses and gets zero rows back.
@@ -217,11 +222,11 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     if (!payout) return { ok: false, error: 'This payout is no longer open (already paid, rejected, or being processed).' };
 
     // Rollback helper: give the row back to the queue if money can't move.
-    const admin = createAdminClient();
     const unclaim = async (reason: string) => {
-      await admin.from('instructor_payouts')
+      const { error: unErr } = await admin.from('instructor_payouts')
         .update({ status: 'requested', notes: reason.slice(0, 300), processed_by: null, processed_at: null })
-        .eq('id', payout.id);
+        .eq('id', payout.id).eq('status', 'approved');
+      if (unErr) console.error(`[payout] ${payout.id} could not be returned to the queue: ${unErr.message}`);
     };
 
     // 1b ── defence in depth: never transfer more than the instructor has

@@ -84,4 +84,14 @@ describe('staff freeze writes are guarded on the status they checked', () => {
     expect((await freezeMembership(INIT, form())).ok).toBe(false);
     expect(mocks.audit).not.toHaveBeenCalled();
   });
+
+  it('refuses a backdated freeze start, which the resume credit would never honour', async () => {
+    mocks.row = { id: 'sub', status: 'active', member_id: 'member' };
+    const yesterday = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const res = await freezeMembership(INIT, form({ pauseStart: yesterday }));
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/before today/);
+    expect(mocks.updateFilters).toEqual([]);
+    expect((await approveFreeze(INIT, form({ pauseStart: yesterday }))).ok).toBe(false);
+  });
 });
