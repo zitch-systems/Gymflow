@@ -945,7 +945,7 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
 .panel-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; }
 .panel-h h2, .panel-h h3 { font-family: var(--gf-font-display); font-size: 1.0625rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
 .panel-h .sub { color: var(--gf-text-muted); font-size: 0.78rem; margin-top: 2px; }
-.link { color: var(--gf-brand); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.8125rem; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.link { color: var(--gf-brand); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.8125rem; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 .link :is(i, svg) { width: 14px; height: 14px; }
 
 /* ── Prototype role switcher (fixed) ── */
@@ -1291,6 +1291,11 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 
 /* Form panel (right) */
 .formside { display: flex; align-items: center; justify-content: center; padding: 44px; }
+/* Text-safe brand shade for the form column. Only set on a gym's own sign-in
+   page (login-client.tsx), where --gf-brand is the gym's raw accent; on the
+   GymFlow sign-in the fallback is the theme's own --gf-brand, already text-safe. */
+.formside { --gf-brand-ink: var(--gf-brand-ink-dark, var(--gf-brand)); }
+[data-theme="light"] .formside { --gf-brand-ink: var(--gf-brand-ink-light, var(--gf-brand)); }
 .formcard { width: 100%; max-width: 380px; }
 .formcard h1 { font-family: var(--gf-font-display); font-size: 1.75rem; font-weight: 800; letter-spacing: -0.02em; margin: 26px 0 6px; }
 .formcard .lede { color: var(--gf-text-secondary); font-size: 0.92rem; margin: 0 0 24px; line-height: 1.5; }
@@ -1302,7 +1307,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
    inheriting this margin. */
 .formcard .row { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 22px; }
 .formcard .row label { display: flex; align-items: center; gap: 7px; color: var(--gf-text-secondary); font-size: 0.84rem; cursor: pointer; }
-.formcard .row a { color: var(--gf-brand); font-size: 0.84rem; text-decoration: none; font-weight: 600; }
+.formcard .row a { color: var(--gf-brand-ink, var(--gf-brand)); font-size: 0.84rem; text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; min-height: 24px; }
 .divider { display: flex; align-items: center; gap: 12px; margin: 24px 0; color: var(--gf-text-muted); font-size: 0.78rem; }
 .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--gf-border); }
 /* Scoped to .formcard — the careers page has its own single-column .roles list. */
@@ -1311,10 +1316,10 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .role-btn:hover { border-color: var(--gf-brand); color: var(--gf-brand); transform: translateY(-1px); }
 .role-btn :is(i, svg) { width: 16px; height: 16px; }
 .foot-note { text-align: center; color: var(--gf-text-muted); font-size: 0.84rem; margin-top: 24px; }
-.foot-note a { color: var(--gf-brand); text-decoration: none; font-weight: 600; }
+.foot-note a { color: var(--gf-brand-ink, var(--gf-brand)); text-decoration: none; font-weight: 600; }
 
 /* ── back link ── */
-.back-link { display: inline-flex; align-items: center; gap: 7px; color: var(--gf-text-muted); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.84rem; text-decoration: none; margin-top: 22px; transition: color var(--gf-t); }
+.back-link { display: inline-flex; align-items: center; gap: 7px; min-height: 24px; color: var(--gf-text-muted); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.84rem; text-decoration: none; margin-top: 22px; transition: color var(--gf-t); }
 .back-link:hover { color: var(--gf-text); }
 .back-link :is(i, svg) { width: 15px; height: 15px; }
 
@@ -1351,7 +1356,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .auth-shell { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh; }
 @media (max-width: 860px) { .auth-shell { grid-template-columns: 1fr; } .auth-shell .brandside { display: none; } }
 /* button styled as inline link (tab switches in foot-note) */
-.linkish { background: none; border: none; padding: 0; color: var(--gf-brand); font-weight: 600; font-family: inherit; font-size: inherit; cursor: pointer; }
+.linkish { background: none; border: none; padding: 4px 2px; margin: -4px -2px; color: var(--gf-brand-ink, var(--gf-brand)); font-weight: 600; font-family: inherit; font-size: inherit; cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 
 /* ═══════════════ MEMBER PWA (member.css, namespaced under .ds-member) ═══════════════ */
@@ -1422,7 +1427,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .row .chev { width: 18px; height: 18px; color: var(--gf-text-muted); flex-shrink: 0; }
 .ds-member .row .gf-badge { flex-shrink: 0; }
 .ds-member .sect-t { font-family: var(--gf-font-display); font-weight: 800; font-size: 1rem; margin: 22px 0 12px; display: flex; justify-content: space-between; align-items: center; }
-.ds-member .sect-t a { font-size: 0.78rem; color: var(--gf-brand-ink); text-decoration: none; font-weight: 600; cursor: pointer; }
+.ds-member .sect-t a { font-size: 0.78rem; color: var(--gf-brand-ink); text-decoration: none; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; min-height: 28px; padding: 0 2px; }
 .ds-member .lc { display: flex; align-items: center; gap: 13px; padding: 14px; background: var(--gf-surface); border: 1px solid var(--gf-border); border-radius: var(--gf-radius); margin-bottom: 9px; }
 .ds-member .lc.tap { cursor: pointer; transition: border-color var(--gf-t), transform var(--gf-t); }
 .ds-member .lc.tap:hover { border-color: var(--gf-brand); transform: translateY(-1px); }
@@ -1478,7 +1483,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .qr-tap:hover { background: color-mix(in srgb, var(--gf-brand) 18%, transparent); transform: translateY(-2px); }
 .ds-member .qr-tap svg { width: 64px; height: 64px; }
 .ds-member .qr-tap span { font-family: var(--gf-font-display); font-weight: 700; font-size: 0.92rem; }
-.ds-member .ci-self { margin: 12px auto 0; display: inline-flex; align-items: center; gap: 7px; background: none; border: none; cursor: pointer; color: var(--gf-text-muted); font-size: 0.86rem; font-weight: 600; }
+.ds-member .ci-self { margin: 8px auto 0; min-height: 36px; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; background: none; border: none; cursor: pointer; color: var(--gf-text-muted); font-size: 0.86rem; font-weight: 600; }
 .ds-member .ci-self:hover { color: var(--gf-text); }
 .ds-member .ci-self:disabled { opacity: 0.6; cursor: default; }
 /* front-desk code panel — the 6 digits the member reads to reception */
@@ -2103,7 +2108,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 :where(.ds-admin) h2 { font-size: 1.17em; margin-block: 1em; }
 .ds-admin .panel-h h2, .ds-admin .panel-h h3 { font-family: var(--gf-font-display); font-size: 1.0625rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
 .ds-admin .panel-h .sub { color: var(--gf-text-muted); font-size: 0.78rem; margin-top: 2px; }
-.ds-admin .link { color: var(--gf-brand); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.8125rem; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.ds-admin .link { color: var(--gf-brand); font-family: var(--gf-font-display); font-weight: 600; font-size: 0.8125rem; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 .ds-admin .link :is(i, svg) { width: 14px; height: 14px; }
 .ds-admin .chart { display: flex; align-items: flex-end; gap: 10px; height: 180px; padding-top: 10px; }
 .ds-admin .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; justify-content: flex-end; }

@@ -336,6 +336,7 @@
 .gym-public .addr .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .gym-public .addr .ic svg { width: 19px; height: 19px; }
 .gym-public .addr strong { display: block; font-family: var(--gf-font-display); font-weight: 700; font-size: .98rem; color: var(--gf-text); }
+.gym-public .addr strong a { display: inline-flex; align-items: center; min-height: 28px; color: inherit; }
 .gym-public .addr small { display: block; color: var(--gf-text-secondary); font-size: .86rem; margin-top: 2px; line-height: 1.45; }
 .gym-public .vbtns { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
 .gym-public .hours { border: 1px solid var(--gf-border); border-radius: var(--gf-radius-lg); overflow: hidden; }
@@ -377,11 +378,11 @@
 .gym-public .f-social a:hover, .gym-public .f-social a:focus-visible { color: var(--accent-text); border-color: currentColor; }
 .gym-public .f-social svg { width: 18px; height: 18px; }
 .gym-public .f-links { display: flex; gap: 10px 26px; flex-wrap: wrap; }
-.gym-public .f-links a { color: var(--gf-text-secondary); font-size: .88rem; }
+.gym-public .f-links a { color: var(--gf-text-secondary); font-size: .88rem; display: inline-flex; align-items: center; min-height: 24px; }
 .gym-public .f-links a:hover { color: var(--accent-text); }
 .gym-public .f-base { border-top: 1px solid var(--gf-border); margin-top: 22px; padding-top: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; color: var(--gf-text-muted); font-size: .79rem; }
 /* The one and only place GymFlow appears on a tenant page. */
-.gym-public .pw { display: inline-flex; align-items: center; gap: 8px; color: var(--gf-text-muted); }
+.gym-public .pw { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; color: var(--gf-text-muted); }
 .gym-public .pw svg { width: 19px; height: 19px; color: var(--gf-brand); opacity: .85; }
 .gym-public .pw b { color: var(--gf-text-secondary); font-weight: 600; }
 
@@ -505,7 +506,8 @@
   .gym-public .cta .row { display: grid; grid-template-columns: 1fr; width: 100%; }
   .gym-public .cta .row .b { width: 100%; }
   .gym-public footer { padding-top: 26px; }
-  .gym-public .f-links { gap: 8px 20px; }
+  .gym-public .f-links { gap: 4px 20px; }
+  .gym-public .f-links a { min-height: 32px; }
 }
 
 /* Two columns only where each feature fits on one line. */

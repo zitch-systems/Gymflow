@@ -1,6 +1,6 @@
 'use client';
 
-import { inkFor, normalizeHex } from '@/lib/accent';
+import { inkFor, normalizeHex, textFor } from '@/lib/accent';
 import type { CSSProperties } from 'react';
 import { useState, useTransition, useActionState } from 'react';
 import Link from 'next/link';
@@ -87,7 +87,17 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
         '--gf-brand': gym.brand_color,
         '--gf-brand-glow': `color-mix(in srgb, ${gym.brand_color} 32%, transparent)`,
         '--gf-brand-soft': `color-mix(in srgb, ${gym.brand_color} 14%, transparent)`,
-        ...(normalizeHex(gym.brand_color) ? { '--gf-on-brand': inkFor(normalizeHex(gym.brand_color)!) } : {}),
+        ...(normalizeHex(gym.brand_color)
+          ? {
+              '--gf-on-brand': inkFor(normalizeHex(gym.brand_color)!),
+              // Bright gym accents (the default is #11d18b) read ~1.9:1 as link
+              // text on the light form. These are the nearest shades that reach
+              // 4.5:1 on each theme's form background; globals.css picks one
+              // for .formside by data-theme as --gf-brand-ink.
+              '--gf-brand-ink-light': textFor(normalizeHex(gym.brand_color)!, '#f6f6fb'),
+              '--gf-brand-ink-dark': textFor(normalizeHex(gym.brand_color)!, '#1b1b2b'),
+            }
+          : {}),
       } as CSSProperties)
     : undefined;
 
@@ -150,7 +160,7 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
               {gym!.logo_url ? (
                 <Image src={gym!.logo_url} alt="" width={30} height={30} style={{ borderRadius: 8, objectFit: 'cover' }} />
               ) : (
-                <Dumbbell strokeWidth={1.9} style={{ width: 26, height: 26, color: 'var(--gf-brand)' }} />
+                <Dumbbell strokeWidth={1.9} style={{ width: 26, height: 26, color: 'var(--gf-brand-ink, var(--gf-brand))' }} />
               )}
               <span className="brand-tx">{gym!.name}</span>
             </span>

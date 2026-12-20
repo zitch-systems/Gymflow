@@ -33,7 +33,7 @@ export default async function CoachToday() {
     // The group classes this coach teaches today. Without them a coach with two
     // classes on the timetable was told "No sessions today — free day".
     supabase.from('class_schedules')
-      .select('id, start_time, room, classes(name)')
+      .select('id, start_time, end_time, room, classes(name)')
       .eq('gym_id', gym.id).eq('instructor_id', user.id).eq('is_active', true)
       .eq('day_of_week', watNow().getUTCDay())
       .order('start_time', { ascending: true }),
@@ -58,10 +58,22 @@ export default async function CoachToday() {
   // One timeline for the day: PT sessions and group classes, in start order.
   type Slot = { key: string; time: string; tag: string; title: string; detail: string; badge: string; done: boolean };
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false });
-  const classSlots: Slot[] = ((classesToday ?? []) as unknown as { id: string; start_time: string; room: string | null; classes: { name: string | null } | null }[]).map((c) => ({
-    key: `class-${c.id}`, time: String(c.start_time).slice(0, 5), tag: 'Class',
-    title: c.classes?.name ?? 'Class', detail: c.room ?? 'Group class', badge: 'Class', done: false,
-  }));
+  // Class times are WAT wall-clock "HH:MM[:SS]" strings, so compare them as
+  // strings against WAT now: a class whose end has passed reads as finished,
+  // one under way as on now, the same way PT rows read "Completed".
+  const nowHm = watNow().toISOString().slice(11, 16);
+  const classSlots: Slot[] = ((classesToday ?? []) as unknown as { id: string; start_time: string; end_time: string | null; room: string | null; classes: { name: string | null } | null }[]).map((c) => {
+    const start = String(c.start_time).slice(0, 5);
+    const end = c.end_time ? String(c.end_time).slice(0, 5) : null;
+    const done = end !== null && end <= nowHm;
+    const live = !done && start <= nowHm && end !== null;
+    return {
+      key: `class-${c.id}`, time: start, tag: 'Class',
+      title: c.classes?.name ?? 'Group class',
+      detail: [end ? `${start}–${end}` : null, c.room].filter(Boolean).join(' · ') || 'Group class',
+      badge: done ? 'Finished' : live ? 'On now' : 'Group class', done,
+    };
+  });
   const sessionsToday = (today ?? []).length + classSlots.length;
 
   // Names for today's session rows + client list.
