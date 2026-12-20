@@ -331,7 +331,7 @@ describe('the page Paystack sends the member back to', () => {
     fetchReply = () => ({ status: true, data: { status: 'abandoned', reference: 'wa-ref-1', amount: 0, metadata: {} } });
     const text = await render();
     expect(text).toContain('Payment not completed');
-    expect(text).toContain('No charge was completed');
+    expect(text).toContain('you weren’t charged');
   });
 });
 
