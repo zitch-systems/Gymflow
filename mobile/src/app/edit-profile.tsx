@@ -2,14 +2,23 @@ import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Screen } from '@/components/screen';
-import { Body, Button, ErrorState, Field, Loading, Notice, StaleDataNotice } from '@/components/ui';
+import { Body, Button, ChoiceField, ErrorState, Field, Loading, Notice, StaleDataNotice } from '@/components/ui';
 import { useResource } from '@/hooks/use-resource';
 import { api } from '@/api/client';
 import { space } from '@/theme';
 import type { ProfilePayload } from '@/api/types';
 
+// The values the server stores; anything else is refused.
+const GENDERS = [
+  { value: 'male', label: 'Male' },
+  { value: 'female', label: 'Female' },
+  { value: 'other', label: 'Other' },
+  { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+] as const;
+type Gender = (typeof GENDERS)[number]['value'];
+
 type Form = {
-  full_name: string; phone: string; date_of_birth: string; gender: string;
+  full_name: string; phone: string; date_of_birth: string; gender: Gender | '';
   address: string; emergency_contact_name: string; emergency_contact_phone: string;
 };
 
@@ -46,7 +55,7 @@ function toForm(data: ProfilePayload): Form {
     full_name: p.full_name ?? '',
     phone: p.phone ?? '',
     date_of_birth: p.date_of_birth ?? '',
-    gender: p.gender ?? '',
+    gender: GENDERS.some((g) => g.value === p.gender) ? (p.gender as Gender) : '',
     address: p.address ?? '',
     emergency_contact_name: p.emergency_contact_name ?? '',
     emergency_contact_phone: p.emergency_contact_phone ?? '',
@@ -69,7 +78,7 @@ function ProfileForm({
   const actionLock = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const field = (key: keyof Form) => ({
+  const field = (key: Exclude<keyof Form, 'gender'>) => ({
     value: form[key],
     onChangeText: (t: string) => setForm((f) => ({ ...f, [key]: t })),
     editable: !busy,
@@ -96,10 +105,16 @@ function ProfileForm({
       {stale ? <StaleDataNotice lastRefreshedAt={lastRefreshedAt} offline={offline} onRetry={refresh} refreshing={refreshing} /> : null}
       {errorMessage ? <Notice message={errorMessage} /> : null}
 
-      <Field label="Full name" placeholder="Ada Obi" autoCapitalize="words" {...field('full_name')} />
+      <Field label="Full name" placeholder="Ada Obi" autoCapitalize="words" maxLength={120} {...field('full_name')} />
       <Field label="Phone" placeholder="0803 123 4567" keyboardType="phone-pad" {...field('phone')} />
       <Field label="Date of birth" placeholder="YYYY-MM-DD" hint="Year, month and day, for example 1990-08-24" autoCapitalize="none" autoCorrect={false} maxLength={10} {...field('date_of_birth')} />
-      <Field label="Gender" placeholder="Optional" autoCapitalize="words" {...field('gender')} />
+      <ChoiceField
+        label="Gender (optional)"
+        value={form.gender}
+        options={GENDERS}
+        onChange={(gender) => setForm((f) => ({ ...f, gender }))}
+        disabled={busy}
+      />
       <Field label="Address" placeholder="Optional" multiline {...field('address')} />
 
       <View style={{ marginTop: space.sm }}>

@@ -132,3 +132,30 @@ describe('signup does not reveal whether an email is registered', () => {
     expect(a).toMatchObject({ session: null, needs_email_confirmation: true });
   });
 });
+
+describe('app signup input limits match the web join form', () => {
+  const send = (fields: Record<string, string>) => appSignup(new Request('https://app.example/api/app/signup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'IRON', email: 'ada@example.com', password: PASSWORD, full_name: 'Ada Obi', ...fields }),
+  }));
+
+  it.each([
+    [{ full_name: 'A'.repeat(121) }, /too long/],
+    [{ email: `${'a'.repeat(250)}@x.co` }, /valid email/],
+    [{ phone: '12345' }, /valid Nigerian phone/],
+  ])('refuses %j before any account is created', async (fields, message) => {
+    const response = await send(fields);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(message);
+    expect(mocks.provisionMember).not.toHaveBeenCalled();
+  });
+
+  it('still allows a blank phone, and stores a typed one normalised', async () => {
+    mocks.signUpResult = { data: mocks.created, error: null };
+    expect((await send({ phone: '' })).status).toBe(200);
+    expect(mocks.provisionMember).toHaveBeenLastCalledWith(expect.objectContaining({ phone: null }));
+    expect((await send({ phone: '+234 803 555 1212' })).status).toBe(200);
+    expect(mocks.provisionMember).toHaveBeenLastCalledWith(expect.objectContaining({ phone: '08035551212' }));
+  });
+});

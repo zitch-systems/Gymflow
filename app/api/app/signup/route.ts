@@ -25,12 +25,20 @@ export async function POST(req: Request) {
   const code = String(body.code ?? '').trim();
   const email = String(body.email ?? '').trim().toLowerCase();
   const password = String(body.password ?? '');
-  const fullName = String(body.full_name ?? '').trim().slice(0, 120);
-  const phone = normalizeNgPhone(String(body.phone ?? ''));
+  const fullName = String(body.full_name ?? '').trim();
+  // Phone is optional in the app, but one that was typed and doesn't parse is
+  // refused rather than silently dropped: the member would otherwise believe
+  // the gym can reach them on WhatsApp. Same rule as PATCH /api/app/profile.
+  const rawPhone = String(body.phone ?? '').trim();
+  const phone = rawPhone ? normalizeNgPhone(rawPhone) : null;
 
   if (!code) return json({ error: 'Enter your gym code.' }, 400);
   if (!fullName) return json({ error: 'Enter your name.' }, 400);
-  if (!EMAIL_RE.test(email)) return json({ error: 'Enter a valid email address.' }, 400);
+  // Refused, not truncated — the same limits the web join form enforces
+  // (lib/actions/join.ts), checked before any rate-limit hit or account.
+  if (fullName.length > 120) return json({ error: 'That name is too long — 120 characters at most.' }, 400);
+  if (email.length > 254 || !EMAIL_RE.test(email)) return json({ error: 'Enter a valid email address.' }, 400);
+  if (rawPhone && !phone) return json({ error: 'Enter a valid Nigerian phone number, e.g. 0803 123 4567, or leave it blank.' }, 400);
   const pwErr = validatePassword(password);
   if (pwErr) return json({ error: pwErr }, 400);
 

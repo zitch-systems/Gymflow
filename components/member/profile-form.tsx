@@ -27,7 +27,7 @@ export function MemberProfileForm({ profile }: { profile: P }) {
         <label className="pf">Date of birth<input className="gf-input" type="date" name="date_of_birth" defaultValue={profile.date_of_birth ?? ''} /></label>
         <label className="pf">Gender
           <select className="gf-input" name="gender" defaultValue={profile.gender ?? ''}>
-            <option value="">—</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
+            <option value="">—</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option><option value="prefer_not_to_say">Prefer not to say</option>
           </select>
         </label>
       </div>

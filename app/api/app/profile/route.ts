@@ -1,6 +1,6 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight, readJson, publicGym } from '@/lib/api-app';
 import { daysLeft, normalizeNgPhone, splitName, watDateISO } from '@/lib/format';
-import { dateOfBirthError } from '@/lib/profile-validation';
+import { dateOfBirthError, emergencyPhoneError, parseGender } from '@/lib/profile-validation';
 import { membershipDisplayState } from '@/lib/membership-display';
 
 export const dynamic = 'force-dynamic';
@@ -92,8 +92,8 @@ export async function PATCH(req: Request) {
 
   // A phone that doesn't normalise is rejected, not quietly dropped: silently
   // storing null for a mis-typed number leaves the member believing the gym can
-  // reach them. The emergency contact's number is kept as typed — it may be a
-  // landline, or not Nigerian at all.
+  // reach them. The emergency contact's number is only shape-checked below — it
+  // may be a landline, or not Nigerian at all.
   const rawPhone = String(body.phone ?? '').trim();
   const phone = rawPhone ? normalizeNgPhone(rawPhone) : null;
   if (rawPhone && !phone) return json({ error: 'Enter a valid Nigerian phone number, e.g. 0803 123 4567.' }, 400);
@@ -102,6 +102,14 @@ export async function PATCH(req: Request) {
   const birthError = dateOfBirthError(dateOfBirth);
   if (birthError) return json({ error: birthError }, 400);
 
+  // Same rules as the web form: the gender must be one the database accepts,
+  // and the emergency number must look like a phone number.
+  const gender = parseGender(body.gender);
+  if (!gender.ok) return json({ error: gender.error }, 400);
+  const emergencyPhone = str(body.emergency_contact_phone, 32);
+  const emergencyError = emergencyPhoneError(emergencyPhone);
+  if (emergencyError) return json({ error: emergencyError }, 400);
+
   try {
     // full_name is GENERATED in the live DB — write the split parts, never the
     // generated column.
@@ -109,10 +117,10 @@ export async function PATCH(req: Request) {
       ...splitName(fullName),
       phone,
       date_of_birth: dateOfBirth || null,
-      gender: str(body.gender, 24),
+      gender: gender.value,
       address: str(body.address, 300),
       emergency_contact_name: str(body.emergency_contact_name, 120),
-      emergency_contact_phone: str(body.emergency_contact_phone, 32),
+      emergency_contact_phone: emergencyPhone,
       updated_at: new Date().toISOString(),
     }).eq('id', user.id).select('id').maybeSingle();
     if (error) return dataUnavailable();

@@ -86,7 +86,7 @@ export default function SignUpScreen() {
 
       {error ? <Notice message={error} /> : null}
 
-      <Field label="Full name" value={fullName} onChangeText={setFullName} placeholder="Ada Obi" autoCapitalize="words" autoComplete="name" editable={!busy} />
+      <Field label="Full name" value={fullName} onChangeText={setFullName} placeholder="Ada Obi" autoCapitalize="words" autoComplete="name" maxLength={120} editable={!busy} />
       <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" autoCorrect={false} editable={!busy} />
       <Field label="Phone (optional)" value={phone} onChangeText={setPhone} placeholder="0803 123 4567" keyboardType="phone-pad" autoComplete="tel" editable={!busy} />
       <Field label="Password" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry autoCapitalize="none" autoComplete="new-password" autoCorrect={false} returnKeyType="go" onSubmitEditing={submit} editable={!busy} />

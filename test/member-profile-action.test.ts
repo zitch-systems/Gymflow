@@ -70,4 +70,13 @@ describe('updateMemberProfile phone validation', () => {
     expect(r).toEqual({ ok: false, error: expect.stringMatching(/emergency contact/) });
     expect(m.update).not.toHaveBeenCalled();
   });
+
+  it('stores gender as the value the database accepts and refuses anything else', async () => {
+    expect(await save({ gender: 'prefer_not_to_say' })).toBe('redirected');
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ gender: 'prefer_not_to_say' }));
+    m.update.mockClear();
+    const r = await save({ gender: 'Man' });
+    expect(r).toEqual({ ok: false, error: expect.stringMatching(/gender/) });
+    expect(m.update).not.toHaveBeenCalled();
+  });
 });
