@@ -78,6 +78,19 @@ describe('native API data failures', () => {
     }
     expect(mocks.write).not.toHaveBeenCalled();
   });
+  it('refuses a gender or emergency number the database or the web form would refuse', async () => {
+    const send = (fields: Record<string, string>) => patch(new Request('https://gymflow.ng/api/app/profile', { method: 'PATCH', body: JSON.stringify({ full_name: 'Member', ...fields }) }));
+    for (const fields of [{ gender: 'Man' }, { emergency_contact_phone: 'call my mum' }] as Record<string, string>[]) {
+      const response = await send(fields);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toMatch(/gender|emergency/);
+    }
+    expect(mocks.write).not.toHaveBeenCalled();
+    // Older app builds sent typed text: a capitalised valid answer still saves.
+    mocks.saved = true;
+    expect((await send({ gender: 'Female' })).status).toBe(200);
+    expect(mocks.write).toHaveBeenLastCalledWith(expect.objectContaining({ gender: 'female' }));
+  });
   it('confirms a profile update only when the member row was actually saved', async () => {
     const request = () => new Request('https://gymflow.ng/api/app/profile', { method: 'PATCH', body: JSON.stringify({ full_name: 'Test Member' }) });
     expect((await patch(request())).status).toBe(409);

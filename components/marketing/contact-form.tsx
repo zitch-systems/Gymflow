@@ -4,6 +4,7 @@ import { useActionState } from 'react';
 import { Send, Check, AlertCircle } from 'lucide-react';
 import { submitContact, type ContactState } from '@/lib/actions/contact';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { CONTACT_TOPICS } from '@/lib/contact-topics';
 
 const initial: ContactState = { ok: false, error: null };
 
@@ -47,11 +48,7 @@ export function ContactForm() {
       <div className="gf-form-group full">
         <label className="gf-form-label" htmlFor="contact-topic">What can we help with?</label>
         <select className="gf-select" id="contact-topic" name="topic">
-          <option>Booking a demo</option>
-          <option>Pricing &amp; plans</option>
-          <option>Migrating from another system</option>
-          <option>Partnership</option>
-          <option>Something else</option>
+          {CONTACT_TOPICS.map((topic) => <option key={topic}>{topic}</option>)}
         </select>
       </div>
       <div className="gf-form-group full">

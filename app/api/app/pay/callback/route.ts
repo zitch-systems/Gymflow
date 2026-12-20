@@ -87,6 +87,12 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const reference = (url.searchParams.get('reference') ?? url.searchParams.get('trxref') ?? '').trim();
   if (!reference) return handOff('failed', '', 'No payment reference was returned. If you were charged, it’ll reflect shortly.');
+  // Paystack references are letters, digits and - . = only (ours are
+  // GYM-<uuid>). Anything else can't be a real one, so it is answered without
+  // spending a verify call, writing it to the logs or echoing it back.
+  if (reference.length > 100 || !/^[A-Za-z0-9.=-]+$/.test(reference)) {
+    return handOff('failed', '', 'That payment reference isn’t valid. If you were charged, it’ll reflect shortly.');
+  }
 
   // Each call costs a Paystack verify round-trip, so cap how fast one caller can
   // spend them. Fails open (lib/rate-limit.ts) — a limiter outage must never

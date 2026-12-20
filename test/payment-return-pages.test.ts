@@ -67,4 +67,19 @@ describe('Android app hand-off', () => {
     expect(html).toContain('status=failed');
     expect(html).toContain('Payment not completed');
   });
+
+  it.each(['<script>x</script>', 'a'.repeat(101), 'GYM ref', 'ref/../x'])('answers a malformed reference %j without verifying or echoing it', async (reference) => {
+    const html = await (await appCallback(new Request(`https://x.test/api/app/pay/callback?reference=${encodeURIComponent(reference)}`))).text();
+    expect(verifyTransaction).not.toHaveBeenCalled();
+    expect(html).toContain('status=failed');
+    expect(html).not.toContain(encodeURIComponent(reference));
+    expect(html).not.toContain(reference);
+  });
+
+  it('still verifies a real-shaped reference', async () => {
+    vi.mocked(verifyTransaction).mockResolvedValue(unreachable);
+    await appCallback(new Request('https://x.test/api/app/pay/callback?reference=GYM-0b6f3c1e-1d2a-4c55-9a3e-7f2b1c0d9e8a'));
+    expect(verifyTransaction).toHaveBeenCalledWith('GYM-0b6f3c1e-1d2a-4c55-9a3e-7f2b1c0d9e8a');
+  });
 });
+

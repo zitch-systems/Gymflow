@@ -300,7 +300,50 @@ export const Field = forwardRef<TextInput, TextInputProps & { label: string; hin
   },
 );
 
+// One of a fixed set of values, shown as tappable pills. Used where the server
+// only accepts certain values, so the member can't type one it will refuse.
+// Tapping the selected pill again clears it, for optional fields.
+export function ChoiceField<T extends string>({
+  label, value, options, onChange, disabled,
+}: {
+  label: string;
+  value: T | '';
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T | '') => void;
+  disabled?: boolean;
+}) {
+  return (
+    <View style={{ marginBottom: space.lg }}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choiceRow}>
+        {options.map((o) => {
+          const selected = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              accessibilityRole="radio"
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
+              onPress={() => onChange(selected ? '' : o.value)}
+              style={[styles.choice, selected && styles.choiceSelected, disabled && { opacity: 0.5 }]}
+            >
+              <Text style={[styles.choiceText, selected && { color: c.brand }]}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  choice: {
+    minHeight: 40, paddingHorizontal: space.md, borderRadius: radius.pill, justifyContent: 'center',
+    borderWidth: 1, borderColor: c.border, backgroundColor: c.surface,
+  },
+  choiceSelected: { borderColor: c.brand, backgroundColor: c.brandSoft },
+  choiceText: { color: c.text, fontSize: 14, fontWeight: '600' },
   title: { color: c.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.4 },
   heading: { color: c.text, fontSize: 20, fontWeight: '800', letterSpacing: -0.3 },
   sectionTitle: {

@@ -6,6 +6,7 @@ import { platformAlertRecipients } from '@/lib/email';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { contactAck, contactReceived } from '@/lib/email/templates/platform';
 import { sa } from '@/lib/superadmin-path';
+import { contactTopic } from '@/lib/contact-topics';
 
 export type ContactState = { ok: boolean; error: string | null };
 
@@ -23,7 +24,7 @@ export async function submitContact(_prev: ContactState, formData: FormData): Pr
 
   const last = String(formData.get('last') ?? '').trim().slice(0, 80);
   const gymName = String(formData.get('gym') ?? '').trim().slice(0, 120);
-  const topic = String(formData.get('topic') ?? 'Something else').trim().slice(0, 60);
+  const topic = contactTopic(formData.get('topic'));
 
   // Public + service-role write ⇒ throttle is the only server-side guard
   // beyond the honeypot. Per-IP so one bot can't flood support_tickets.
@@ -74,7 +75,11 @@ export async function submitContact(_prev: ContactState, formData: FormData): Pr
         replyTo: email,
         template: 'contact_received',
       }) : Promise.resolve(),
-      sendPlatformEmail({
+      // The acknowledgement goes to an address nobody has proved they own, so
+      // it is capped per recipient as well: the per-IP limit above can be
+      // walked around by changing IP, and this one keeps that from turning into
+      // a stream of GymFlow mail at a stranger. The ticket is still opened.
+      (await rateLimit(`contact-ack:email:${email.toLowerCase()}`, 3, 86_400)) ? sendPlatformEmail({
         to: email,
         ...contactAck({
           name: first,
@@ -83,7 +88,7 @@ export async function submitContact(_prev: ContactState, formData: FormData): Pr
           pricingUrl: platformAppUrl('/pricing'),
         }),
         template: 'contact_ack',
-      }),
+      }) : Promise.resolve(),
     ]);
   } catch { /* the ticket is already open */ }
 

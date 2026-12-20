@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireAuth } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { dateOfBirthError } from '@/lib/profile-validation';
+import { dateOfBirthError, emergencyPhoneError, parseGender } from '@/lib/profile-validation';
 import { normalizeNgPhone, splitName } from '@/lib/format';
 
 export type SaveState = { ok: boolean; error: string | null };
@@ -26,16 +26,16 @@ export async function updateMemberProfile(_prev: SaveState, formData: FormData):
   if (phoneRaw && !phone) return { ok: false, error: 'Enter a valid phone number (e.g. 0803 123 4567), or leave it blank.' };
   // An emergency contact may be abroad, so only the shape is checked.
   const emergencyPhone = String(formData.get('emergency_contact_phone') ?? '').trim().slice(0, 32) || null;
-  const emergencyDigits = (emergencyPhone ?? '').replace(/\D/g, '').length;
-  if (emergencyPhone && (emergencyDigits < 7 || emergencyDigits > 15 || /[^\d\s()+-]/.test(emergencyPhone))) {
-    return { ok: false, error: 'Enter a valid emergency contact number, or leave it blank.' };
-  }
+  const emergencyError = emergencyPhoneError(emergencyPhone);
+  if (emergencyError) return { ok: false, error: emergencyError };
+  const gender = parseGender(formData.get('gender'));
+  if (!gender.ok) return { ok: false, error: gender.error };
   // full_name is GENERATED in the live DB — update the split parts instead.
   const patch = {
     ...splitName(full_name),
     phone,
     date_of_birth: dateOfBirth || null,
-    gender: String(formData.get('gender') ?? '').trim().slice(0, 24) || null,
+    gender: gender.value,
     address: String(formData.get('address') ?? '').trim().slice(0, 300) || null,
     emergency_contact_name: String(formData.get('emergency_contact_name') ?? '').trim().slice(0, 120) || null,
     emergency_contact_phone: emergencyPhone,
@@ -43,7 +43,10 @@ export async function updateMemberProfile(_prev: SaveState, formData: FormData):
   };
   const supabase = await createClient();
   const { error } = await supabase.from('profiles').update(patch).eq('id', user.id);
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    console.error(`[profile] member update failed: ${error.message}`);
+    return { ok: false, error: 'Could not save your details. Please try again.' };
+  }
   revalidatePath('/dashboard/profile');
   revalidatePath('/dashboard');
   redirect('/dashboard/profile');
@@ -64,7 +67,10 @@ export async function updateOwnProfile(_prev: SaveState, formData: FormData): Pr
     .from('profiles')
     .update({ ...splitName(full_name), specialisation, bio, updated_at: new Date().toISOString() })
     .eq('id', user.id);
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    console.error(`[profile] own update failed: ${error.message}`);
+    return { ok: false, error: 'Could not save your profile. Please try again.' };
+  }
 
   revalidatePath('/coach/settings');
   revalidatePath('/coach');
