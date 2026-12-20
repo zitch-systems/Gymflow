@@ -11,6 +11,7 @@ import { fmtDate } from '@/lib/format';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { adminOrNull, getGymOwnerEmails } from '@/lib/email/recipients';
 import { subscriptionCancelled } from '@/lib/email/templates/platform';
+import { logAudit } from '@/lib/audit';
 
 // Platform (gym → GymFlow) subscription management. OWNER-only: the dal treats
 // 'manager' as "all but billing", so paying for GymFlow is the owner's call.
@@ -81,7 +82,7 @@ function backWithError(msg: string): never {
 
 export async function cancelPlatformSubscription(): Promise<void> {
   if (!process.env.PAYSTACK_SECRET_KEY) backWithError('Billing is not configured.');
-  const { gym } = await requireStaff(OWNER_ROLES);
+  const { user, gym } = await requireStaff(OWNER_ROLES);
   const code = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
   if (!code) backWithError('No active subscription to cancel.');
   // Read before the cancel flips the status; only the paid-through date is used.
@@ -91,6 +92,9 @@ export async function cancelPlatformSubscription(): Promise<void> {
   if (!sub.ok) backWithError(sub.error);
   const disabled = await disableSubscription(code, sub.data.emailToken);
   if (!disabled.ok) backWithError(disabled.error ?? 'Could not cancel.');
+  // Ends the gym's paid access at period end — which owner did it, and when,
+  // has to be answerable from the audit log.
+  logAudit({ action: 'platform_subscription_cancelled', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: { current_period_end: periodEnd } });
 
   // Owner-verified for this gym → reflect the cancel immediately (service role,
   // since gyms billing columns are not client-writable).

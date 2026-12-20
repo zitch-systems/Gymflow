@@ -345,13 +345,18 @@ export async function removeGymPhoto(_prev: GymSaveState, formData: FormData): P
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const supabase = await createClient();
     const existing = ((gym as { gallery_urls?: string[] }).gallery_urls ?? []);
+    // Only a photo that is actually in this gallery. The URL is client input,
+    // and the delete below would otherwise remove any object in this gym's
+    // folder it named — the logo, or an instructor's avatar.
+    if (!existing.includes(url)) return { ok: false, error: 'That photo is no longer in your gallery. Refresh the page.' };
     const next = existing.filter((u) => u !== url);
     const { error } = await supabase.from('gyms').update({ gallery_urls: next } as never).eq('id', gym.id);
     if (error) return { ok: false, error: error.message };
-    // Best-effort storage cleanup — the path is everything after the bucket name.
-    const marker = '/gym-assets/';
-    const idx = url.indexOf(marker);
-    if (idx !== -1) { try { await supabase.storage.from('gym-assets').remove([url.slice(idx + marker.length)]); } catch { /* leave the object */ } }
+    // Best-effort storage cleanup, and only under this gym's gallery folder.
+    const path = storagePathFromPublicUrl(url);
+    if (path && path.startsWith(`${gym.id}/gallery/`) && !path.includes('..')) {
+      try { await supabase.storage.from('gym-assets').remove([path]); } catch { /* leave the object */ }
+    }
     logAudit({ action: 'gym_photo_removed', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id });
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
@@ -494,6 +499,8 @@ export async function uploadLogo(_prev: GymSaveState, formData: FormData): Promi
   }
 }
 
+const CAC_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+
 /**
  * Upload (or replace) the gym's CAC certificate.
  *
@@ -516,7 +523,9 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const supabase = await createClient();
-    const ext = ((file.name.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '')) || 'pdf';
+    // Extension from the allowlisted type (cacDocError checked it), not the
+    // client's file name — a stored name should never disagree with its type.
+    const ext = CAC_EXT[file.type] ?? 'pdf';
     const path = `${gym.id}/cac-certificate-${Date.now()}.${ext}`;
     const { error: upErr } = await supabase.storage.from('gym-docs').upload(path, file, { contentType: file.type, upsert: false });
     if (upErr) return { ok: false, error: upErr.message };

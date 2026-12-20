@@ -116,6 +116,10 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
   const classId = classIntent(formData.get('class_id'));
   if (!slug) return { error: 'Missing gym link — ask your gym for a fresh invite.' };
   if (!fullName) return { error: 'Enter your name.' };
+  // Public form: an unbounded name would ride into Auth metadata, the profile
+  // and every gym-branded email. Same 120 the staff-side forms keep.
+  if (fullName.length > 120) return { error: 'That name is too long — 120 characters at most.' };
+  if (email.length > 254) return { error: 'Enter a valid email address.' };
   if (!phone) return { error: 'Enter a valid phone number (e.g. 080 1234 5678).' };
   if (!email || !password) return { error: 'Enter your email and password.' };
   const pwErr = validatePassword(password);

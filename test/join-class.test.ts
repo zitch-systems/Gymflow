@@ -95,3 +95,11 @@ describe('joinAsNew carries the chosen class', () => {
     await expect(joinAsNew({ error: null }, joinForm())).rejects.toThrow('REDIRECT /dashboard');
   });
 });
+
+describe('joinAsNew bounds public input', () => {
+  it('refuses an over-long name before any account is created', async () => {
+    const r = await joinAsNew({ error: null }, joinForm({ full_name: 'A'.repeat(121) }));
+    expect(r.error).toMatch(/too long/);
+    expect(mocks.signUp).not.toHaveBeenCalled();
+  });
+});
