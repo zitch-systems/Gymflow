@@ -104,9 +104,14 @@ export async function requestFreeze(_prev: ActionState, formData: FormData): Pro
 
 // Shared validation for the freeze date window (used by approve + direct freeze).
 function readWindow(formData: FormData): { start: string; end: string } | { error: string } {
-  const start = parseDate(formData.get('pauseStart')) ?? todayIso();
+  const today = todayIso();
+  const start = parseDate(formData.get('pauseStart')) ?? today;
   const end = parseDate(formData.get('pauseEnd'));
   if (!end) return { error: 'Choose a valid resume (to) date.' };
+  // Same floor as the pickers (min=today). resume_member_freeze credits days
+  // from max(pause_start, paused_at), so a backdated start would be recorded
+  // and announced but never credited back.
+  if (start < today) return { error: 'The freeze cannot start before today.' };
   if (daysBetween(start, end) < 1) return { error: 'The resume date must be after the freeze start date.' };
   if (daysBetween(start, end) > 366) return { error: 'A freeze can’t be longer than a year.' };
   return { start, end };

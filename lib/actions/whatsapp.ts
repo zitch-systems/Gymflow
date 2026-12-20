@@ -83,11 +83,17 @@ async function contactBelongsToGym(
     .maybeSingle();
   return Boolean(data);
 }
+const REPLY_MAX = 4096;
+
 export async function replyToContact(_prev: WhatsAppSaveState, formData: FormData): Promise<WhatsAppSaveState> {
   const contactId = String(formData.get('contact_id') ?? '').trim();
   const body = String(formData.get('body') ?? '').trim();
   if (!contactId) return { ok: false, error: 'Pick a conversation first.' };
   if (!body) return { ok: false, error: 'Write a message first.' };
+  // WhatsApp caps a text at 4096 characters and the sender truncates past it,
+  // while the log keeps the full text: staff would see a reply the member
+  // never got the end of.
+  if (body.length > REPLY_MAX) return { ok: false, error: `Keep the reply under ${REPLY_MAX.toLocaleString('en-NG')} characters.` };
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const locked = whatsappLocked(gym);

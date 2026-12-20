@@ -74,14 +74,14 @@ vi.mock('@/lib/notify', () => ({ deliverDoorEvent: vi.fn() }));
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => {
     m.adminCreated();
-    return { ...client('admin'), auth: { admin: { createUser: m.createUser, deleteUser: m.deleteUser, generateLink: m.generateLink } } };
+    return { ...client('admin'), rpc: m.rpc, auth: { admin: { createUser: m.createUser, deleteUser: m.deleteUser, generateLink: m.generateLink } } };
   },
 }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ ...client('user'), rpc: m.rpc, auth: { getUser: m.getUser } }),
 }));
 
-import { inviteStaff, revokeStaffInvite } from '@/lib/actions/admin-staff';
+import { inviteStaff, revokeStaffInvite, setStaffActive, setStaffRole } from '@/lib/actions/admin-staff';
 import { addMember } from '@/lib/actions/admin-member';
 import { acceptStaffInvite } from '@/lib/actions/staff-invite';
 
@@ -314,5 +314,47 @@ describe('invite plumbing', () => {
     const html = mail.blocks.map((b) => b(brand as never).html).join('');
     expect(html).not.toContain('<b>Iron</b>');
     expect(html).toContain('https://app.test/staff-invite/tok');
+  });
+});
+
+describe('setStaffActive / setStaffRole read every link the person holds', () => {
+  const TARGET = 'f4444444-4444-4444-4444-444444444444';
+  const links = (rows: { id: string; role: string; is_active: boolean }[]) => {
+    m.results['admin:gym_staff_links:select'] = { data: rows, error: null };
+  };
+
+  it('suspends every link of a person who holds two roles', async () => {
+    links([{ id: 'l1', role: 'instructor', is_active: true }, { id: 'l2', role: 'front_desk', is_active: true }]);
+    m.results['admin:gym_staff_links:update'] = { data: null, error: null };
+    m.rpc.mockResolvedValue({ data: null, error: null });
+    const r = await setStaffActive(INIT, form({ user_id: TARGET, active: 'false' }));
+    expect(r.ok).toBe(true);
+    const [upd] = callsTo('admin:gym_staff_links', 'update');
+    expect(upd.payload).toEqual({ is_active: false });
+    expect(upd.filters).toContainEqual(['in', 'id', ['l1', 'l2']]);
+  });
+
+  it("never touches a person who holds either owner role", async () => {
+    for (const role of ['gym_owner', 'owner']) {
+      m.calls = [];
+      links([{ id: 'l1', role, is_active: true }]);
+      expect((await setStaffActive(INIT, form({ user_id: TARGET, active: 'false' }))).ok).toBe(false);
+      expect((await setStaffRole(INIT, form({ user_id: TARGET, role: 'front_desk' }))).ok).toBe(false);
+      expect(callsTo('admin:gym_staff_links', 'update')).toEqual([]);
+    }
+  });
+
+  it('refuses an ambiguous role change instead of reporting "not staff"', async () => {
+    links([{ id: 'l1', role: 'instructor', is_active: true }, { id: 'l2', role: 'front_desk', is_active: true }]);
+    const r = await setStaffRole(INIT, form({ user_id: TARGET, role: 'manager' }));
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/more than one role/);
+    expect(callsTo('admin:gym_staff_links', 'update')).toEqual([]);
+  });
+
+  it('reports a failed read rather than "not staff"', async () => {
+    m.results['admin:gym_staff_links:select'] = { data: null, error: { message: 'boom' } };
+    const r = await setStaffActive(INIT, form({ user_id: TARGET, active: 'false' }));
+    expect(r.error).toMatch(/Could not load/);
   });
 });

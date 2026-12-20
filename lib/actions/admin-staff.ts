@@ -25,6 +25,23 @@ const STAFF_ROLES = new Set(['manager', 'front_desk', 'accountant', 'instructor'
 // instructor/member/platform_admin). front_desk & accountant map to 'staff'.
 const PROFILE_ROLE: Record<string, string> = { manager: 'manager', instructor: 'instructor', front_desk: 'staff', accountant: 'staff' };
 
+// Owner links are never managed from the Staff page. Both spellings count:
+// MANAGER_ROLES admits 'owner' as well as 'gym_owner'.
+const OWNER_LINK_ROLES = new Set(['gym_owner', 'owner']);
+
+type StaffLink = { id: string; role: string; is_active: boolean };
+
+// Every link this person holds at this gym. Read as a list, not maybeSingle():
+// links are unique on (gym, user, role), so one person can hold two, and
+// maybeSingle() turns that into an error that read as "isn't staff".
+async function staffLinksHere(
+  admin: ReturnType<typeof createAdminClient>, userId: string, gymId: string,
+): Promise<{ ok: true; links: StaffLink[] } | { ok: false; error: string }> {
+  const { data, error } = await admin.from('gym_staff_links').select('id, role, is_active').eq('user_id', userId).eq('gym_id', gymId);
+  if (error) return { ok: false, error: 'Could not load this staff member. Try again.' };
+  return { ok: true, links: (data ?? []) as StaffLink[] };
+}
+
 // Shown once and mailed, so it has to be unguessable: Math.random() is not a
 // CSPRNG and its output can be predicted from a few samples.
 function tempPassword(): string {
@@ -276,11 +293,14 @@ export async function setStaffActive(_prev: StaffState, formData: FormData): Pro
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
 
-  const { data: link } = await admin.from('gym_staff_links').select('id, role').eq('user_id', targetUserId).eq('gym_id', gymId).maybeSingle();
-  if (!link) return { ok: false, error: 'That person isn’t staff at this gym.' };
-  if ((link as { role: string }).role === 'gym_owner') return { ok: false, error: 'The gym owner’s access can’t be changed here.' };
+  const read = await staffLinksHere(admin, targetUserId, gymId);
+  if (!read.ok) return { ok: false, error: read.error };
+  if (read.links.length === 0) return { ok: false, error: 'That person isn’t staff at this gym.' };
+  if (read.links.some((l) => OWNER_LINK_ROLES.has(l.role))) return { ok: false, error: 'The gym owner’s access can’t be changed here.' };
 
-  const { error } = await admin.from('gym_staff_links').update({ is_active: active }).eq('id', (link as { id: string }).id);
+  // Every link: suspending one role while another stays active would leave
+  // the person signed in to this gym's admin anyway.
+  const { error } = await admin.from('gym_staff_links').update({ is_active: active }).in('id', read.links.map((l) => l.id));
   if (error) return { ok: false, error: error.message };
   if (!active) {
     // End every currently elevated session for the suspended account. The
@@ -327,11 +347,16 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
 
-  const { data: link } = await admin.from('gym_staff_links').select('id, role').eq('user_id', targetUserId).eq('gym_id', gymId).maybeSingle();
-  if (!link) return { ok: false, error: 'That person isn’t staff at this gym.' };
-  if ((link as { role: string }).role === 'gym_owner') return { ok: false, error: 'The gym owner’s role can’t be changed here.' };
+  const read = await staffLinksHere(admin, targetUserId, gymId);
+  if (!read.ok) return { ok: false, error: read.error };
+  if (read.links.length === 0) return { ok: false, error: 'That person isn’t staff at this gym.' };
+  if (read.links.some((l) => OWNER_LINK_ROLES.has(l.role))) return { ok: false, error: 'The gym owner’s role can’t be changed here.' };
+  // Two roles here means "change the role" has no single answer; rewriting
+  // one could also collide with the other on the (gym, user, role) key.
+  if (read.links.length > 1) return { ok: false, error: 'This person holds more than one role here. Deactivate them and re-invite with the role they should have.' };
+  const link = read.links[0];
 
-  const { error } = await admin.from('gym_staff_links').update({ role: role as never }).eq('id', (link as { id: string }).id);
+  const { error } = await admin.from('gym_staff_links').update({ role: role as never }).eq('id', link.id);
   if (error) return { ok: false, error: error.message };
   // Keep the account's profile role aligned for this gym (only if the profile
   // points at this gym — never touch a profile that belongs elsewhere).
@@ -344,7 +369,7 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   await mailStaff(contact, staffRoleChanged({
     staffName: contact?.fullName,
     gymName,
-    previousRole: (link as { role: string }).role,
+    previousRole: link.role,
     newRole: role,
     signInUrl: platformAppUrl('/launch'),
   }), 'staff_role_changed');
@@ -378,10 +403,11 @@ export async function resetStaffPassword(_prev: StaffState, formData: FormData):
 
   // Target must be ACTIVE staff at THIS gym and never the owner. A person can
   // hold more than one link here (unique on gym, user, role), so read them all.
-  const { data: links } = await admin.from('gym_staff_links').select('id, role, is_active').eq('user_id', targetUserId).eq('gym_id', gymId);
-  const here = ((links ?? []) as { role: string; is_active: boolean }[]);
+  const read = await staffLinksHere(admin, targetUserId, gymId);
+  if (!read.ok) return { ok: false, error: read.error };
+  const here = read.links;
   if (!here.some((l) => l.is_active)) return { ok: false, error: 'That person isn’t active staff at this gym.' };
-  if (here.some((l) => l.role === 'gym_owner')) return { ok: false, error: 'The gym owner’s password can’t be reset here.' };
+  if (here.some((l) => OWNER_LINK_ROLES.has(l.role))) return { ok: false, error: 'The gym owner’s password can’t be reset here.' };
 
   // One login is shared across every gym a person belongs to. Resetting it
   // hands this manager the whole account, so it is only allowed when the
