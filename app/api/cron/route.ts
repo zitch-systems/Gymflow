@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import { createClient as createSb } from '@supabase/supabase-js';
 import { deliverMembershipExpired, deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
 import { expireStaleIntents } from '@/lib/whatsapp/payments';
-import { firstName, fmt12Hr, fmtDate, watDateISO, watDayStartUtc, daysUntilDate, endsInPhrase } from '@/lib/format';
+import { firstName, fmt12Hr, fmtDate, watDateISO, watNow, watDayStartUtc, daysUntilDate, endsInPhrase } from '@/lib/format';
 import { gymBillingState } from '@/lib/platform-plans';
 import { memberAppUrl, platformAppUrl, sendGymEmail, sendPlatformEmail } from '@/lib/email/send';
 import { adminOrNull, getContacts, getGymOwnerEmails, GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
@@ -295,8 +295,13 @@ export async function GET(req: Request) {
         // 'HH:MM:SS' so lexical order is chronological, whereas the "6:00 AM"
         // the member reads sorts the afternoon above the morning.
         const startOf = (scheduleId: string): string => schedById.get(scheduleId)?.start_time ?? '';
+        // The digest goes out at 09:00 Lagos time. A 6 AM class has already
+        // happened, and listing it under "your classes today" is wrong, so only
+        // classes that haven't started are included.
+        const nowHm = watNow().toISOString().slice(11, 16);
         const ordered = held
           .filter((b) => schedById.get(b.class_schedule_id as string)?.gym_id === b.gym_id)
+          .filter((b) => startOf(b.class_schedule_id as string).slice(0, 5) > nowHm)
           .sort((a, b) => startOf(a.class_schedule_id as string).localeCompare(startOf(b.class_schedule_id as string)));
 
         // One digest per member, not one per booking: someone with three classes

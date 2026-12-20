@@ -38,4 +38,27 @@ describe('email recipient lookup errors', () => {
     ]), 'gym-1', { throwOnError: true }))
       .rejects.toThrow('Gym owner profile lookup failed: profiles unavailable');
   });
+
+  it('looks contacts up in slices of 100 ids so the request URL stays short', async () => {
+    const slices: string[][] = [];
+    const admin = {
+      from: () => {
+        let ids: string[] = [];
+        const chain: Record<string, unknown> = {
+          select: () => chain,
+          in: (_col: string, values: string[]) => { ids = values; slices.push(values); return chain; },
+          then: (resolve: (v: unknown) => void) => resolve({
+            data: ids.map((id) => ({ id, email: `${id}@test.invalid`, full_name: null, phone: null, notification_email: null })),
+            error: null,
+          }),
+        };
+        return chain;
+      },
+    } as never;
+    const ids = Array.from({ length: 250 }, (_, i) => `member-${i}`);
+    const contacts = await getContacts(admin, [...ids, 'member-0']);
+    expect(slices.map((s) => s.length)).toEqual([100, 100, 50]);
+    expect(contacts).toHaveLength(250);
+    expect(new Set(contacts.map((c) => c.id))).toEqual(new Set(ids));
+  });
 });

@@ -3,6 +3,8 @@ import { dataUnavailable, requireApiMember, json, corsPreflight, readJson } from
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function OPTIONS() {
   return corsPreflight();
 }
@@ -16,18 +18,24 @@ export async function GET(req: Request) {
   const { supabase, user } = auth.ctx;
 
   try {
-    const { data, error } = await supabase
-      .from('notifications')
-      .select('id, title, body, type, sent_at, is_read, metadata')
-      .eq('user_id', user.id)
-      .order('sent_at', { ascending: false })
-      .limit(50);
+    const [{ data, error }, { count: unread, error: unreadError }] = await Promise.all([
+      supabase
+        .from('notifications')
+        .select('id, title, body, type, sent_at, is_read, metadata')
+        .eq('user_id', user.id)
+        .order('sent_at', { ascending: false })
+        .limit(50),
+      // Exact, across the whole inbox — the same number /api/app/me puts on
+      // the home badge, not just the unread among the 50 listed.
+      supabase.from('notifications').select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id).eq('is_read', false),
+    ]);
 
-    if (error) return dataUnavailable();
+    if (error || unreadError) return dataUnavailable();
 
     const rows = data ?? [];
     return json({
-      unread: rows.filter((n) => !n.is_read).length,
+      unread: unread ?? 0,
       notifications: rows.map((n) => {
         const meta = n.metadata as Record<string, unknown> | null;
         return {
@@ -63,7 +71,7 @@ export async function POST(req: Request) {
       .eq('user_id', user.id).eq('is_read', false);
     if (action === 'read') {
       const id = String(body.id ?? '');
-      if (!id) return json({ error: 'Missing notification id.' }, 400);
+      if (!UUID.test(id)) return json({ error: 'Missing or invalid notification id.' }, 400);
       q = q.eq('id', id);
     } else if (action !== 'read_all') {
       return json({ error: 'Unknown action.' }, 400);

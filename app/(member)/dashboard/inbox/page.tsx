@@ -41,13 +41,19 @@ function timeLabel(iso: string | null, now: number): string {
 export default async function InboxPage() {
   const { user } = await requireMember();
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from('notifications')
-    .select('id, title, body, type, sent_at, is_read, metadata')
-    .eq('user_id', user.id)
-    .order('sent_at', { ascending: false })
-    .limit(50);
-  if (error) throw new Error('Your notifications could not be loaded. Please try again.');
+  const [{ data, error }, { count: unread, error: unreadError }] = await Promise.all([
+    supabase
+      .from('notifications')
+      .select('id, title, body, type, sent_at, is_read, metadata')
+      .eq('user_id', user.id)
+      .order('sent_at', { ascending: false })
+      .limit(50),
+    // Counted across the whole inbox, not the 50 shown: an older unread
+    // message still lights the badge, so "Mark all read" must still appear.
+    supabase.from('notifications').select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id).eq('is_read', false),
+  ]);
+  if (error || unreadError) throw new Error('Your notifications could not be loaded. Please try again.');
 
   const now = Date.now();
   const rows = data ?? [];
@@ -59,7 +65,7 @@ export default async function InboxPage() {
       <div className="mhead" style={{ justifyContent: 'space-between', paddingBottom: 6 }}>
         <Link href="/dashboard" className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Back"><ArrowLeft strokeWidth={1.9} /></Link>
         <h1 className="htitle">Notifications</h1>
-        <MarkNotificationsRead hasUnread={rows.some((row) => !row.is_read)} />
+        <MarkNotificationsRead hasUnread={(unread ?? 0) > 0} />
       </div>
 
       {rows.length === 0 ? (

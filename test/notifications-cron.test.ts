@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   admin: null as unknown, responder: vi.fn(), gym: vi.fn(), platform: vi.fn(), reminder: vi.fn(), expired: vi.fn(),
@@ -49,6 +49,11 @@ const request = () => new Request('https://gymflow.test/api/cron', { headers: { 
 describe('notifications cron correctness controls', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 06:00 Lagos time, before every class in the fixtures. The digest leaves
+    // out classes that have already started, so a real clock would make these
+    // tests depend on the time of day they run.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T05:00:00Z'));
     vi.stubEnv('CRON_SECRET', 'expected-secret');
     vi.stubEnv('RESEND_API_KEY', 'test-only');
     h.admin = { from: (table: string) => query(table), rpc: vi.fn(async () => ({ data: null, error: null })) };
@@ -61,6 +66,43 @@ describe('notifications cron correctness controls', () => {
     h.gym.mockResolvedValue({ ok: true });
     h.platform.mockResolvedValue({ ok: true });
     h.classesToday.mockImplementation((facts) => ({ subject: 'Classes', html: JSON.stringify(facts.classes), text: JSON.stringify(facts.classes) }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('leaves classes that have already started out of the morning digest', async () => {
+    vi.setSystemTime(new Date('2026-12-20T08:00:00Z')); // 09:00 Lagos, when the cron runs.
+    h.responder.mockImplementation((table: string) => {
+      if (table === 'class_bookings') return { data: [
+        { member_id: 'member-1', gym_id: 'gym-a', class_schedule_id: 'sched-early' },
+        { member_id: 'member-1', gym_id: 'gym-a', class_schedule_id: 'sched-late' },
+        { member_id: 'member-2', gym_id: 'gym-a', class_schedule_id: 'sched-early' },
+      ], error: null };
+      if (table === 'class_schedules') return { data: [
+        { id: 'sched-early', gym_id: 'gym-a', class_id: 'class-a', start_time: '06:00:00', room: null },
+        { id: 'sched-late', gym_id: 'gym-a', class_id: 'class-b', start_time: '18:00:00', room: null },
+      ], error: null };
+      if (table === 'classes') return { data: [
+        { id: 'class-a', gym_id: 'gym-a', name: 'Dawn Yoga', instructor: null },
+        { id: 'class-b', gym_id: 'gym-a', name: 'Evening Spin', instructor: null },
+      ], error: null };
+      if (table === 'gyms') return { data: [{ id: 'gym-a', name: 'Gym A' }], error: null };
+      return { data: [], error: null };
+    });
+    h.contacts.mockResolvedValue([
+      { id: 'member-1', email: 'one@test.invalid', fullName: 'One', wantsEmail: true },
+      { id: 'member-2', email: 'two@test.invalid', fullName: 'Two', wantsEmail: true },
+    ]);
+    const { GET } = await import('../app/api/cron/route');
+    expect((await GET(request())).status).toBe(200);
+    // member-2's only class has started, so they get no digest at all.
+    expect(h.gym).toHaveBeenCalledTimes(1);
+    const [send] = h.gym.mock.calls.map(([arg]) => arg);
+    expect(send.to.email).toBe('one@test.invalid');
+    expect(send.html).toContain('Evening Spin');
+    expect(send.html).not.toContain('Dawn Yoga');
   });
 
   it('returns 500, records failure, and does not record success for mandatory DB failure', async () => {

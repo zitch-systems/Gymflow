@@ -24,6 +24,26 @@ export function isUpcomingMemberBooking(date: string | null, startTime: string |
   return startTime.slice(0, 5) > now.toISOString().slice(11, 16);
 }
 
+type UpcomingRow = {
+  booking_date: string | null;
+  class_schedules?: unknown;
+};
+
+/**
+ * The member's next class: the earliest booking that has not started yet.
+ * The booked slot's start time is the authority (a class can run in several
+ * weekly slots), and a class that already started today is not "next".
+ * Shared by the web dashboard and the app's /api/app/me.
+ */
+export function nextMemberBooking<T extends UpcomingRow>(rows: T[], now: Date): (T & { startTime: string | null }) | undefined {
+  return rows.map((row) => ({
+    ...row,
+    startTime: (row.class_schedules as { start_time?: string | null } | null | undefined)?.start_time ?? null,
+  }))
+    .filter((row) => isUpcomingMemberBooking(row.booking_date, row.startTime, now))
+    .sort((a, b) => `${a.booking_date}T${a.startTime ?? '23:59'}`.localeCompare(`${b.booking_date}T${b.startTime ?? '23:59'}`))[0];
+}
+
 export function memberSessionKey(scheduleId: string, date: string): string {
   return `${scheduleId}:${date}`;
 }
