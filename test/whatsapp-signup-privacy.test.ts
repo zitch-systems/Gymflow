@@ -298,3 +298,19 @@ describe('WhatsApp sign-up does not reveal registered addresses', () => {
     expect(Math.abs(fresh.elapsed - existing.elapsed)).toBeLessThan(60);
   });
 });
+
+describe('WhatsApp Flow client error reports', () => {
+  it('logs only the report fields, never the form values sent with them', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { reply } = await exchange(newSession(), 'SIGN_UP', {
+      error: 'INVALID_SCREEN', error_message: 'screen failed to render', email: EMAIL, password: PASSWORD, code: '123456',
+    });
+    expect(reply.data).toEqual({ acknowledged: true });
+    const lines = JSON.stringify(logged.mock.calls);
+    expect(lines).toContain('INVALID_SCREEN');
+    expect(lines).not.toContain(PASSWORD);
+    expect(lines).not.toContain(EMAIL);
+    expect(lines).not.toContain('123456');
+    logged.mockRestore();
+  });
+});

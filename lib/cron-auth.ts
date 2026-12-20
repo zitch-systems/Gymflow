@@ -6,6 +6,8 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ha, hb);
 }
 
+// Vercel Cron sends CRON_SECRET as a Bearer token. Secrets in query strings
+// leak into access and proxy logs, so there is deliberately no ?secret= form.
 export function cronAuthorized(req: Request): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;

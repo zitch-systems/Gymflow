@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'crypto';
+import { cronAuthorized } from '@/lib/cron-auth';
 import { createClient as createSb } from '@supabase/supabase-js';
 import { deliverMembershipExpired, deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
 import { expireStaleIntents } from '@/lib/whatsapp/payments';
@@ -24,24 +24,6 @@ const RENEWAL_SCAN_MAX = 20_000;
 const RENEWAL_BATCH = 100;
 const RENEWAL_BUDGET_MS = 30_000;
 const EXPIRED_BUDGET_MS = 12_000;
-
-// Constant-time compare that doesn't leak length (hash both to a fixed width
-// first) — guards the secret comparison against timing side-channels.
-function safeEqual(a: string, b: string): boolean {
-  const ha = createHash('sha256').update(a).digest();
-  const hb = createHash('sha256').update(b).digest();
-  return timingSafeEqual(ha, hb);
-}
-
-// Authorized via CRON_SECRET — Vercel Cron sends it as a Bearer token.
-// Secrets in query strings leak into access/proxy logs and browser history, so
-// this endpoint deliberately has no ?secret= fallback.
-function authorized(req: Request): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  const auth = req.headers.get('authorization');
-  return auth != null && safeEqual(auth, `Bearer ${secret}`);
-}
 
 /** The WAT calendar date `offset` days from now. Day boundaries are Lagos ones
  *  everywhere in this route — the server clock is UTC, an hour behind. */
@@ -93,7 +75,7 @@ function trialsEndingBetween(admin: Admin, fromDay: string, toDay: string) {
 }
 
 export async function GET(req: Request) {
-  if (!authorized(req)) return new Response('Unauthorized', { status: 401 });
+  if (!cronAuthorized(req)) return new Response('Unauthorized', { status: 401 });
 
   // adminOrNull rather than createAdminClient: the service-role key is absent in
   // preview environments and this route must degrade to the keep-warm ping
@@ -148,7 +130,10 @@ export async function GET(req: Request) {
       // a single URL, which outgrew the request-line limit.
       const { data: dupes, error: dupesError } = await admin.from('notifications')
         .select('user_id, metadata->>subscription_id')
-        .eq('type', 'warning').gte('created_at', cutoff)
+        // Renewal reminders only: other warnings (payouts, expiry notices)
+        // share the type, and counting them could push an earlier reminder
+        // past the row cap and send it twice.
+        .eq('type', 'warning').eq('metadata->>kind', 'renewal_reminder').gte('created_at', cutoff)
         .in('user_id', [...new Set(batch.map((s) => s.member_id as string))])
         .limit(1000);
       if (dupesError) throw new Error(`Renewal deduplication failed: ${dupesError.message}`);

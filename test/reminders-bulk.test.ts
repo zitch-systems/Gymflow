@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   inSizes: [] as number[],
   inserted: [] as { user_id: string; body: string }[],
   dupesError: null as { message: string } | null,
+  notifEq: [] as unknown[][],
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth/dal', () => ({ ADMIN_ROLES: ['owner'], requireStaff: async () => ({ user: { id: 'staff' }, gym: { id: 'gym', name: 'Gym' } }) }));
@@ -22,7 +23,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
   from: (table: string) => {
     let ids: string[] = [];
     const q: Record<string, unknown> = {
-      select: () => q, eq: () => q, gte: () => q, lt: () => q, filter: () => q,
+      select: () => q, eq: (...a: unknown[]) => { if (table === 'notifications') mocks.notifEq.push(a); return q; }, gte: () => q, lt: () => q, filter: () => q,
       maybeSingle: async () => {
         if (table === 'member_subscriptions') return { data: mocks.subs[0] ?? null, error: null };
         if (table === 'notifications') return mocks.dupesError ? { data: null, error: mocks.dupesError } : { data: null, error: null };
@@ -50,7 +51,7 @@ import { remindAllDue, remindMember } from '@/lib/actions/reminders';
 const end = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 beforeEach(() => {
   mocks.subs = Array.from({ length: 320 }, (_, i) => ({ id: `sub-${i}`, member_id: `member-${i}`, end_date: end }));
-  mocks.reminded = new Set(); mocks.order = []; mocks.limit = 0; mocks.inSizes = []; mocks.inserted = []; mocks.dupesError = null;
+  mocks.reminded = new Set(); mocks.order = []; mocks.limit = 0; mocks.inSizes = []; mocks.inserted = []; mocks.dupesError = null; mocks.notifEq = [];
 });
 
 describe('bulk renewal reminders', () => {
@@ -88,6 +89,13 @@ describe('bulk renewal reminders', () => {
     await remindAllDue();
     expect(mocks.inSizes.length).toBeGreaterThan(1);
     expect(Math.max(...mocks.inSizes)).toBeLessThanOrEqual(150);
+  });
+
+  it('only counts earlier renewal reminders, not every warning, as already sent', async () => {
+    // Payout and expiry notices share the warning type; letting them into this
+    // lookup can push a real reminder past the row cap and send it twice.
+    await remindAllDue();
+    expect(mocks.notifEq).toContainEqual(['metadata->>kind', 'renewal_reminder']);
   });
 
   it('sends nothing when the already-reminded lookup fails', async () => {

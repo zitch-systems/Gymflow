@@ -113,7 +113,13 @@ export async function POST(request: NextRequest) {
     idempotencyKey: payload.email_data?.token_hash?.slice(0, 256),
   });
 
-  if (!result.ok && !result.skipped) {
+  if (result.skipped) {
+    // The key was checked above, so a skip here means the recipient address
+    // was unusable. Reporting success would strand the user with no link and
+    // no error, so fail loud like every other path of this route.
+    return NextResponse.json({ error: 'Recipient address is not deliverable.' }, { status: 400 });
+  }
+  if (!result.ok) {
     // Real delivery failure — 500 so Supabase retries with backoff.
     return NextResponse.json({ error: result.error ?? 'Send failed.' }, { status: 500 });
   }

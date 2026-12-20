@@ -160,8 +160,8 @@ export async function remindAllDue(): Promise<RemindResult> {
       for (const ids of chunksOf([...new Set(due.map((s) => s.member_id as string))], 150)) {
         const { data: dupes, error: dupesError } = await supabase
           .from('notifications').select('user_id, metadata->>subscription_id')
-          .eq('gym_id', gym.id).eq('type', 'warning').gte('created_at', cutoff)
-          .in('user_id', ids);
+          .eq('gym_id', gym.id).eq('type', 'warning').eq('metadata->>kind', 'renewal_reminder')
+          .gte('created_at', cutoff).in('user_id', ids);
         if (dupesError) throw new Error('Could not check which members were already reminded. Please try again.');
         for (const d of (dupes ?? []) as { user_id: string | null; subscription_id?: string | null }[]) seen.add(`${d.user_id}:${d.subscription_id}`);
       }
