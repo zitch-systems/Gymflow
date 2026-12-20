@@ -55,11 +55,14 @@ async function remind(supabase: Sb, gym: NotifyGym, sub: { id: string; member_id
   const none = { email: false, whatsapp: false };
   if (!sub.member_id || !sub.end_date) return { sent: false, outcome: none };
   const cutoff = new Date(Date.now() - 3 * 86_400_000).toISOString();
-  const { data: existing } = await supabase
+  const { data: existing, error: dupError } = await supabase
     .from('notifications').select('id')
     .eq('user_id', sub.member_id).eq('type', 'warning')
     .filter('metadata->>subscription_id', 'eq', sub.id)
     .gte('created_at', cutoff).limit(1).maybeSingle();
+  // An unreadable dedup check is not "never reminded" — same rule as the bulk
+  // run, or a flaky read sends the member a second reminder.
+  if (dupError) throw new Error('Could not check whether this member was already reminded. Please try again.');
   if (existing) return { sent: false, outcome: none };
 
   const days = daysUntil(sub.end_date);
@@ -100,7 +103,10 @@ async function log(supabase: Sb, gymId: string, sent: number, recipients: number
 }
 
 // Remind a single member from the expiring list.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function remindMember(subscriptionId: string): Promise<RemindResult> {
+  if (!UUID_RE.test(String(subscriptionId ?? ''))) return { ok: false, sent: 0, error: 'Subscription not found.' };
   try {
     const { gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();

@@ -22,11 +22,16 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
   from: (table: string) => {
     let ids: string[] = [];
     const q: Record<string, unknown> = {
-      select: () => q, eq: () => q, gte: () => q, lt: () => q,
+      select: () => q, eq: () => q, gte: () => q, lt: () => q, filter: () => q,
+      maybeSingle: async () => {
+        if (table === 'member_subscriptions') return { data: mocks.subs[0] ?? null, error: null };
+        if (table === 'notifications') return mocks.dupesError ? { data: null, error: mocks.dupesError } : { data: null, error: null };
+        return { data: null, error: null };
+      },
       order: (...a: unknown[]) => { if (table === 'member_subscriptions') mocks.order.push(a); return q; },
       limit: (n: number) => { mocks.limit = n; return q; },
       in: (_c: string, v: string[]) => { ids = v; if (table === 'notifications') mocks.inSizes.push(v.length); return q; },
-      insert: (rows: unknown) => { if (table === 'notifications') mocks.inserted.push(...(rows as { user_id: string; body: string }[])); return Promise.resolve({ error: null }); },
+      insert: (rows: unknown) => { if (table === 'notifications') mocks.inserted.push(...([rows].flat() as { user_id: string; body: string }[])); return Promise.resolve({ error: null }); },
       then: (resolve: (v: unknown) => unknown) => {
         if (table === 'member_subscriptions') return resolve({ data: mocks.subs.slice(0, mocks.limit || mocks.subs.length), error: null });
         if (table === 'notifications') {
@@ -40,7 +45,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
   },
 }) }));
 
-import { remindAllDue } from '@/lib/actions/reminders';
+import { remindAllDue, remindMember } from '@/lib/actions/reminders';
 
 const end = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 beforeEach(() => {
@@ -96,5 +101,28 @@ describe('bulk renewal reminders', () => {
     mocks.subs = [{ id: 'sub-0', member_id: 'member-0', end_date: new Date().toISOString().slice(0, 10) }];
     await remindAllDue();
     expect(mocks.inserted[0].body).not.toMatch(/in 0 days/);
+  });
+});
+
+describe('single renewal reminder', () => {
+  const SUB = '44444444-4444-4444-8444-444444444444';
+
+  it('does not send when the already-reminded check cannot be read', async () => {
+    mocks.dupesError = { message: 'timeout' };
+    const r = await remindMember(SUB);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/already reminded/);
+    expect(mocks.inserted).toEqual([]);
+  });
+
+  it('sends when the check reads cleanly', async () => {
+    const r = await remindMember(SUB);
+    expect(r).toMatchObject({ ok: true, sent: 1 });
+    expect(mocks.inserted).toHaveLength(1);
+  });
+
+  it('refuses a malformed subscription id', async () => {
+    expect((await remindMember('nope')).ok).toBe(false);
+    expect(mocks.inserted).toEqual([]);
   });
 });

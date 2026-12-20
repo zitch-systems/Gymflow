@@ -100,7 +100,7 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, 
                 <label className="gf-form-label" htmlFor="join-full-name">Your name</label>
                 <div className="gf-input-group">
                   <User className="gf-input-icon" strokeWidth={1.75} />
-                  <input className="gf-input" id="join-full-name" name="full_name" placeholder="Tunde Adeyemi" autoComplete="name" required />
+                  <input className="gf-input" id="join-full-name" name="full_name" placeholder="Tunde Adeyemi" autoComplete="name" maxLength={120} required />
                 </div>
               </div>
               <div className="field gf-form-group">

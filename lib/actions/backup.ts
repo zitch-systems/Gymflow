@@ -102,7 +102,7 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!UUID_RE.test(backupId)) return { ok: false, error: 'Backup not found.' };
   try {
-    const { gym } = await requireStaff(MANAGER_ROLES);
+    const { user, gym } = await requireStaff(MANAGER_ROLES);
     const admin = createAdminClient();
     const { data } = await admin.from('gym_backups')
       .select('id, gym_id, storage_path')
@@ -114,6 +114,9 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
     if (!row?.storage_path) return { ok: false, error: 'Backup not found.' };
     const { data: signed, error } = await admin.storage.from('gym-backups').createSignedUrl(row.storage_path, 60);
     if (error || !signed?.signedUrl) return { ok: false, error: error?.message ?? 'Could not open that backup.' };
+    // A backup is every member's data in one file: who took a copy, and when,
+    // belongs in the audit trail as much as who changed the schedule.
+    logAudit({ action: 'backup_downloaded', table: 'gym_backups', actorId: user.id, gymId: gym.id, recordId: backupId });
     return { ok: true, url: signed.signedUrl };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
