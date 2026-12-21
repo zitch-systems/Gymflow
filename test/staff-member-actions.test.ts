@@ -56,7 +56,7 @@ function client(name: string) {
 }
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }));
-vi.mock('next/navigation', () => ({ redirect: m.redirect }));
+vi.mock('next/navigation', () => ({ redirect: m.redirect, unstable_rethrow: () => undefined }));
 vi.mock('@/lib/auth/dal', () => ({
   requireStaff: m.requireStaff,
   ADMIN_ROLES: ['gym_owner', 'owner', 'manager', 'front_desk', 'accountant'],

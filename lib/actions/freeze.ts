@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireMember, requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -165,6 +166,7 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: `Frozen ${win.start} → ${win.end}.` };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -218,6 +220,7 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: 'Membership frozen.' };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -268,6 +271,7 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: 'Freeze request denied.' };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -312,6 +316,7 @@ export async function resumeFreeze(_prev: ActionState, formData: FormData): Prom
         : 'Resumed. No paid days were available to restore.',
     };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

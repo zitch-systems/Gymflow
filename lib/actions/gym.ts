@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -160,6 +161,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -237,6 +239,7 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -283,6 +286,7 @@ export async function updateMarketing(_prev: GymSaveState, formData: FormData): 
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -333,6 +337,7 @@ export async function uploadGymPhotos(_prev: GymSaveState, formData: FormData): 
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -361,6 +366,7 @@ export async function removeGymPhoto(_prev: GymSaveState, formData: FormData): P
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -430,6 +436,7 @@ export async function saveBusinessHours(_prev: GymSaveState, formData: FormData)
     revalidatePath(`/g/${gym.slug}`);
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -455,6 +462,7 @@ export async function updateNotifications(_prev: GymSaveState, formData: FormDat
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -495,6 +503,7 @@ export async function uploadLogo(_prev: GymSaveState, formData: FormData): Promi
     try { revalidatePath('/dashboard', 'layout'); } catch { /* member-app cache is idempotent */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -549,6 +558,7 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -591,6 +601,7 @@ export async function updateFreezePolicy(_prev: GymSaveState, formData: FormData
     revalidatePath('/dashboard/profile');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -611,6 +622,7 @@ export async function updateBranding(_prev: GymSaveState, formData: FormData): P
     try { revalidatePath('/dashboard', 'layout'); } catch { /* member-app cache is idempotent */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

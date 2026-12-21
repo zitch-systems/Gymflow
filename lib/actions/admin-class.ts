@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireStaff, MANAGER_ROLES, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { logAudit } from '@/lib/audit';
@@ -61,6 +61,7 @@ export async function setBookingStatus(_prev: CState, formData: FormData): Promi
     if (scheduleId) revalidatePath(`/admin/classes/${scheduleId}`);
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -153,6 +154,7 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
     revalidatePath('/dashboard/renew');
     revalidatePath('/dashboard/wallet');
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/pricing');
@@ -205,6 +207,7 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/classes');
@@ -247,6 +250,7 @@ export async function updateClass(_prev: CState, formData: FormData): Promise<CS
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/classes');
@@ -374,6 +378,7 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
       }));
     } catch { /* bonus channel */ }
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/classes');

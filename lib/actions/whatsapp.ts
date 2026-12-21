@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { gymCanUse, upgradeMessage } from '@/lib/entitlements';
@@ -58,6 +59,7 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -112,6 +114,7 @@ export async function replyToContact(_prev: WhatsAppSaveState, formData: FormDat
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -155,6 +158,7 @@ export async function loadContactMessages(contactId: string): Promise<{ ok: bool
     if (error) return { ok: false, error: error.message, messages: [] };
     return { ok: true, error: null, messages: (data ?? []).slice().reverse() };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message, messages: [] };
   }
 }
@@ -226,6 +230,7 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -248,6 +253,7 @@ export async function clearAiKey(_prev: WhatsAppSaveState, _formData: FormData):
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

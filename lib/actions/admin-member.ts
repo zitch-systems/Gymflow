@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -252,6 +252,7 @@ export async function redeemCheckinCode(_prev: ActionState, formData: FormData):
     revalidatePath(`/admin/members/${memberId}`);
     return { ok: true, error: null, message: `${name} checked in.` };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -481,6 +482,7 @@ export async function addMember(_prev: ActionState, formData: FormData): Promise
       }
     } catch { /* bonus channel — the member is already created */ }
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect(`/admin/members/${memberId}`);
