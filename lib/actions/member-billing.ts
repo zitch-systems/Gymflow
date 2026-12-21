@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { disableMemberSubscription } from '@/lib/member-billing-core';
 import { startAutoRenewalCore, type StartResult as CoreStartResult } from '@/lib/member-auto-renew-core';
@@ -39,6 +40,7 @@ export async function cancelAutoRenewSelf(_prev: ActionState, formData: FormData
     }
     return result;
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -58,6 +60,7 @@ export async function cancelAutoRenewByStaff(_prev: ActionState, formData: FormD
     }
     return result;
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

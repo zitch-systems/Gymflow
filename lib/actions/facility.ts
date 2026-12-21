@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -100,6 +100,7 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
     }
     logAudit({ action: id ? 'equipment_updated' : 'equipment_created', table: 'equipment', actorId: user.id, gymId: gym.id, recordId: id, values: { name, status } });
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/operations');
@@ -116,6 +117,7 @@ export async function deleteEquipment(_prev: FState, fd: FormData): Promise<FSta
     if (error) return { ok: false, error: error.message };
     logAudit({ action: 'equipment_deleted', table: 'equipment', actorId: user.id, gymId: gym.id, recordId: id });
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   redirect('/admin/operations');
@@ -143,6 +145,7 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
     if (error) return { ok: false, error: error.message };
     logAudit({ action: 'expense_logged', table: 'expenses', actorId: user.id, gymId: gym.id, values: { category, amount } });
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
   revalidatePath('/admin/operations');

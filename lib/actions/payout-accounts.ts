@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
 
@@ -78,6 +79,7 @@ export async function addPayoutAccount(_prev: PayoutState, formData: FormData): 
     revalidatePath('/admin/settings');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -148,6 +150,7 @@ export async function setActivePayoutAccount(_prev: PayoutState, formData: FormD
     revalidatePath('/admin/settings');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -200,6 +203,7 @@ export async function removePayoutAccount(_prev: PayoutState, formData: FormData
     revalidatePath('/admin/settings');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

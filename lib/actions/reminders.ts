@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -121,6 +122,7 @@ export async function remindMember(subscriptionId: string): Promise<RemindResult
     revalidatePath('/admin/reminders');
     return { ok: true, sent: sent ? 1 : 0, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, sent: 0, error: (e as Error).message };
   }
 }
@@ -204,6 +206,7 @@ export async function remindAllDue(): Promise<RemindResult> {
     revalidatePath('/admin/reminders');
     return { ok: true, sent, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, sent: 0, error: (e as Error).message };
   }
 }

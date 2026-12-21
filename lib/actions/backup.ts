@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -42,6 +43,7 @@ export async function saveBackupSettings(_prev: BackupState, formData: FormData)
       message: frequency === 'off' ? 'Automatic backups turned off.' : `Backing up ${frequency}.`,
     };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -83,6 +85,7 @@ export async function runBackupNow(_prev: BackupState, _formData: FormData): Pro
       message: `${res.emailed ? 'Backup created and emailed.' : 'Backup created.'}${problems}`,
     };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -119,6 +122,7 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
     logAudit({ action: 'backup_downloaded', table: 'gym_backups', actorId: user.id, gymId: gym.id, recordId: backupId });
     return { ok: true, url: signed.signedUrl };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

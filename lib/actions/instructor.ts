@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor } from '@/lib/auth/dal';
 import { verifyPassword } from '@/lib/auth/actions';
@@ -89,6 +90,7 @@ export async function saveBankDetails(_prev: MarkResult, formData: FormData): Pr
     revalidatePath('/coach/payouts');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -123,6 +125,7 @@ export async function savePrefs(_prev: MarkResult, formData: FormData): Promise<
     revalidatePath('/coach/settings');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -156,6 +159,7 @@ export async function uploadAvatar(_prev: MarkResult, formData: FormData): Promi
     revalidatePath('/coach');
     return { ok: true, error: null };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }

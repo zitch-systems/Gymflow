@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -133,6 +134,7 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
     revalidatePath('/coach/payouts');
     return { ok: true, error: null, message: 'Payout requested — the gym will review it shortly.' };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -186,6 +188,7 @@ export async function rejectPayout(_prev: ActionState, formData: FormData): Prom
     revalidatePath('/admin/instructors');
     return { ok: true, error: null, message: 'Payout rejected.' };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
@@ -341,6 +344,7 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     revalidatePath('/admin/instructors');
     return { ok: true, error: null, message: paidNow ? 'Paid — transfer completed.' : 'Transfer initiated — Paystack will confirm shortly.' };
   } catch (e) {
+    unstable_rethrow(e);
     return { ok: false, error: (e as Error).message };
   }
 }
