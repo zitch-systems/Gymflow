@@ -257,7 +257,12 @@ const action = vi.hoisted(() => ({
   initPromise: Promise.resolve({
     ok: true,
     authorization_url: 'https://checkout.paystack.com/member-auto-test',
-  }),
+  } as { ok: boolean; authorization_url?: string; error?: string; definiteFailure?: boolean }),
+  settlement: null as null | Record<string, unknown>,
+  intentCancelError: null as null | { message: string },
+  order: [] as string[],
+  gymUpdates: [] as Array<Record<string, unknown>>,
+  events: [] as Array<{ message: string; extra?: Record<string, unknown> }>,
 }));
 
 vi.mock('@/lib/auth/dal', () => ({
@@ -268,10 +273,15 @@ vi.mock('@/lib/auth/dal', () => ({
   }),
   requireStaff: async () => { throw new Error('not used'); },
 }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/audit', () => ({ logAudit: async () => undefined }));
 vi.mock('@/lib/gym-status', () => ({ isOfflineGym: () => false }));
 vi.mock('@/lib/entitlements', () => ({ gymCanUse: () => true, memberLockedMessage: () => 'locked' }));
 vi.mock('@/lib/request-origin', () => ({ requestOrigin: async () => 'https://gymflow.test' }));
-vi.mock('@/lib/server-error', () => ({ captureServerEvent: async () => undefined }));
+vi.mock('@/lib/server-error', () => ({
+  captureServerEvent: async (message: string, extra?: Record<string, unknown>) => { action.events.push({ message, extra }); },
+}));
+vi.mock('@/lib/gym-settlement', () => ({ loadGymSettlement: async () => action.settlement }));
 vi.mock('@/lib/paystack', () => ({
   planIntervalFor: () => 'monthly',
   createPlan: async () => ({ ok: false, error: 'must use cached plan code' }),
@@ -317,6 +327,7 @@ function fakeActionAdmin() {
           },
           update: (values: Record<string, unknown>) => ({
             eq: async () => {
+              action.order.push('membership');
               action.subscriptionUpdateCalls.push(values);
               return { data: null, error: action.subscriptionUpdateError };
             },
@@ -347,12 +358,16 @@ function fakeActionAdmin() {
       if (table === 'member_auto_renewal_intents') {
         const updateChain = {
           eq: () => updateChain,
-          then: <T>(resolve: (value: { data: null; error: null }) => T) => {
+          then: <T>(resolve: (value: { data: null; error: { message: string } | null }) => T) => {
+            action.order.push('checkout');
             action.intentCancelCalls += 1;
-            return Promise.resolve({ data: null, error: null }).then(resolve);
+            return Promise.resolve({ data: null, error: action.intentCancelError }).then(resolve);
           },
         };
         return { update: () => updateChain };
+      }
+      if (table === 'gyms') {
+        return { update: (values: Record<string, unknown>) => { action.gymUpdates.push(values); return { eq: async () => ({ error: null }) }; } };
       }
       throw new Error(`unexpected action table ${table}`);
     },
@@ -377,6 +392,11 @@ describe('startAutoRenewal reservation ordering', () => {
     action.intentCancelCalls = 0;
     action.disableCalls = [];
     action.disableResult = { ok: true };
+    action.settlement = { paystack_subaccount_code: 'ACCT_gym', platform_commission_pct: 3 };
+    action.intentCancelError = null;
+    action.order = [];
+    action.gymUpdates = [];
+    action.events = [];
     action.initPromise = Promise.resolve({ ok: true, authorization_url: CHECKOUT_URL });
     process.env.PAYSTACK_SECRET_KEY = 'sk_test_member_auto';
   });
@@ -402,6 +422,29 @@ describe('startAutoRenewal reservation ordering', () => {
 
     await expect(startAutoRenewal(IDS.planA)).resolves.toEqual({ ok: true, url: CHECKOUT_URL, reference: 'action-auto-ref' });
     expect(action.initCalls).toHaveLength(1);
+  });
+
+  it('sends every charge to the gym’s own bank', async () => {
+    action.settlement = { ...action.settlement, platform_commission_mode: 'fixed', platform_commission_fixed_amount: 250 };
+    await startAutoRenewal(IDS.planA);
+    expect(action.initCalls[0]).toMatchObject({ planCode: 'PLN_member_a', subaccount: 'ACCT_gym', commission: { mode: 'fixed', fixedNaira: 250 } });
+  });
+
+  it('starts nothing when where the money goes can’t be read', async () => {
+    action.settlement = null;
+    expect(await startAutoRenewal(IDS.planA)).toEqual({ ok: false, error: 'Payments are temporarily unavailable. Please try again shortly.' });
+    expect(action.reserveCalls).toBe(0);
+    expect(action.initCalls).toHaveLength(0);
+  });
+
+  it('never falls back to GymFlow’s account when Paystack refuses the gym’s', async () => {
+    action.initPromise = Promise.resolve({ ok: false, error: 'Invalid Subaccount code', definiteFailure: true });
+    const result = await startAutoRenewal(IDS.planA);
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('You haven’t been charged') });
+    expect(action.initCalls).toHaveLength(1);
+    // The next 15-minute check reconnects it, and the operators know.
+    expect(action.gymUpdates).toEqual([{ paystack_sync_error: expect.any(String) }]);
+    expect(action.events).toEqual([expect.objectContaining({ extra: expect.objectContaining({ gymId: IDS.gymA, error: 'Invalid Subaccount code' }) })]);
   });
 
   it('does not expose an authorization URL when persisting ready state fails', async () => {
@@ -454,7 +497,38 @@ describe('startAutoRenewal reservation ordering', () => {
     expect(action.disableCalls).toEqual([{ code: 'SUB_member_a', token: 'TOKEN_member_a' }]);
     expect(action.subscriptionUpdateCalls).toEqual([{ auto_debit_enabled: false }]);
     expect(result).toMatchObject({ ok: false });
-    expect(result.error).toMatch(/saved setting could not be confirmed/i);
+    expect(result.error).toMatch(/Paystack has stopped the automatic payments.*press it once more/);
     expect(action.intentCancelCalls).toBe(0);
+  });
+
+  describe('when Paystack no longer has the mandate', () => {
+    const cancel = () => {
+      const form = new FormData();
+      form.set('subId', 'd1111111-1111-1111-1111-111111111111');
+      return cancelAutoRenewSelf({ ok: false, error: null }, form);
+    };
+    beforeEach(() => {
+      action.cancelSub = {
+        id: 'd1111111-1111-1111-1111-111111111111', gym_id: IDS.gymA, member_id: IDS.memberA, end_date: '2026-12-31', plan_id: IDS.planA,
+        paystack_subscription_code: 'SUB_gone', paystack_email_token: 'TOKEN', auto_debit_enabled: true,
+      };
+      action.disableResult = { ok: false, status: 404, error: 'Subscription not found' };
+    });
+
+    it('closes its checkout first, then turns it off', async () => {
+      expect(await cancel()).toMatchObject({ ok: true });
+      expect(action.order).toEqual(['checkout', 'membership']);
+    });
+
+    // While the checkout counts as in use auto-renew can't be turned on again,
+    // and Paystack has nothing left to send that would close it.
+    it('leaves it on, to try again, when the checkout can’t be closed', async () => {
+      action.intentCancelError = { message: 'write failed' };
+      expect(await cancel()).toMatchObject({ ok: false, error: expect.stringContaining('may still be on') });
+      expect(action.order).toEqual(['checkout']);
+
+      action.intentCancelError = null;
+      expect(await cancel()).toMatchObject({ ok: true });
+    });
   });
 });

@@ -1,6 +1,5 @@
 'use client';
 
-import { useActionState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Mail, Lock, User, Phone, ArrowRight, AlertCircle, Dumbbell, UserRoundCheck } from 'lucide-react';
@@ -10,6 +9,7 @@ import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import { PasswordInput } from '@/components/ui/password-input';
 import { planPeriodLabel } from '@/lib/plan-duration';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const initial: JoinState = { error: null };
 
@@ -24,9 +24,9 @@ export type JoinPlan = {
 export type JoinClass = { id: string; name: string; when: string };
 
 export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, joinClass = null }: { slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null; joinClass?: JoinClass | null }) {
-  const [newState, newAction, newPending] = useActionState(joinAsNew, initial);
+  const [newState, newAction, newPending] = useServerAction(joinAsNew, initial);
   const newKeep = useKeepFormValues(newState);
-  const [curState, curAction, curPending] = useActionState(joinAsCurrent, initial);
+  const [curState, curAction, curPending] = useServerAction(joinAsCurrent, initial);
   const curKeep = useKeepFormValues(curState);
 
   return (

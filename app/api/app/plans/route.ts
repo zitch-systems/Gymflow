@@ -2,7 +2,7 @@ import { dataUnavailable, requireApiMember, json, corsPreflight } from '@/lib/ap
 import { daysLeft, watDateISO } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { offersTrainer, trainerAddonPrice, planTotalPrice } from '@/lib/plan-addon';
-import { planIntervalFor } from '@/lib/paystack';
+import { planIntervalFor } from '@/lib/plan-duration';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
         .eq('member_id', user.id).eq('gym_id', gym.id).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
         .order('end_date', { ascending: false }).limit(1).maybeSingle(),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: plans }, { data: sub }] = results;
 
     const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
@@ -52,7 +52,9 @@ export async function GET(req: Request) {
         price: Number(p.price ?? 0),
         description: p.description,
         duration_days: p.duration_days,
-        duration_months: p.duration_months,
+        // A plan sold by the day still has a 1 in its months column. Apps already
+        // installed look at the months first, and called a week "1 month".
+        duration_months: p.duration_days ? null : p.duration_months,
         auto_renew_available: Boolean(planIntervalFor(p.duration_days, p.duration_months)),
         trainer_addon: offersTrainer(p)
           ? { available: true, price: trainerAddonPrice(p), total_with_trainer: planTotalPrice(p, true) }
@@ -71,7 +73,7 @@ export async function GET(req: Request) {
           }
         : null,
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

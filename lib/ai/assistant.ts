@@ -28,7 +28,7 @@ const MAX_TOOL_ROUNDS = 3;
 
 export type AssistantResult =
   | { ok: true; text: string; usedTools: string[] }
-  | { ok: false; reason: 'unavailable' | 'error' | 'handoff'; detail: string };
+  | { ok: false; reason: 'unavailable' | 'error'; detail: string };
 
 const TOOLS: ToolSpec[] = [
   {
@@ -205,10 +205,24 @@ export async function askAssistant(
 }
 
 /**
- * Execute a tool. Unknown names return an error object rather than throwing —
- * a model that hallucinates a tool should be told so and allowed to recover.
+ * Execute a tool. It never throws: a model that names a tool that doesn't exist,
+ * or asks for something that can't be read just now, is told so. Otherwise it
+ * would have to guess, or the member would lose the whole answer.
  */
 async function runTool(
+  admin: Admin,
+  name: string,
+  params: { gym: WhatsAppGym; memberId: string | null },
+): Promise<unknown> {
+  try {
+    return await lookUp(admin, name, params);
+  } catch (e) {
+    console.error(`[ai] ${name} failed:`, (e as Error).message);
+    return { error: 'This could not be looked up just now. Say so, and suggest asking again in a few minutes or at the front desk.' };
+  }
+}
+
+async function lookUp(
   admin: Admin,
   name: string,
   params: { gym: WhatsAppGym; memberId: string | null },
@@ -225,6 +239,7 @@ async function runTool(
             expires_on: snap.endDate,
             days_remaining: snap.daysRemaining,
             in_grace_period: snap.inGracePeriod,
+            renews_automatically: snap.autoRenews,
           }
         : { active: false, note: 'No membership on record at this gym.' };
     }

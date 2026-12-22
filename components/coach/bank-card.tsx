@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { ArrowRight, Check, AlertCircle } from 'lucide-react';
 import { saveBankDetails, verifyInstructorBankAccount } from '@/lib/actions/instructor';
 import { PasswordInput } from '@/components/ui/password-input';
+import { callAction } from '@/lib/use-server-action';
 
 type Bank = { bank_name: string; account_number: string; account_name: string; bank_code: string } | null;
 
@@ -32,7 +33,7 @@ export function BankCard({ bank, payoutsAvailable }: { bank: Bank; payoutsAvaila
 
   async function verify() {
     setVerifying(true); setVerifyError(null);
-    const r = await verifyInstructorBankAccount(accountNumber, bankCode);
+    const r = await callAction(() => verifyInstructorBankAccount(accountNumber, bankCode));
     setVerifying(false);
     if (r.ok) { setAccountName(r.accountName); setVerified(true); }
     else { setVerifyError(r.error); setVerified(false); }
@@ -40,7 +41,7 @@ export function BankCard({ bank, payoutsAvailable }: { bank: Bank; payoutsAvaila
 
   function submit(fd: FormData) {
     start(async () => {
-      const res = await saveBankDetails({ ok: false, error: null }, fd);
+      const res = await callAction(() => saveBankDetails({ ok: false, error: null }, fd));
       if (res.ok) { setSaved(true); setError(null); setEditing(false); }
       else setError(res.error);
     });

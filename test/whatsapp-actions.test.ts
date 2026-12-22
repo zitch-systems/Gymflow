@@ -266,8 +266,11 @@ describe('paying from WhatsApp for a gym you are not a member of', () => {
     for (const file of readdirSync(dir)) {
       const src = readFileSync(resolve(dir, file), 'utf8');
       if (file === 'payments.ts') {
-        expect(src.indexOf("from('gym_member_links')")).toBeLessThan(src.indexOf('initTransaction('));
-        continue;
+        const door = src.indexOf('openGymCheckout({');
+        expect(door).toBeGreaterThan(0);
+        expect(src.indexOf("from('gym_member_links')")).toBeLessThan(door);
+      } else {
+        expect(src, `${file} must go through startWhatsAppCheckout`).not.toContain('openGymCheckout');
       }
       expect(src, `${file} must go through startWhatsAppCheckout`).not.toContain('initTransaction');
     }

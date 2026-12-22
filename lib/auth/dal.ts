@@ -1,7 +1,10 @@
 import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { UserError } from '@/lib/action-error';
+import { accountUnavailable, authUnreachable, tryTwice } from '@/lib/auth/unreachable';
 import { createClient } from '@/lib/supabase/server';
+import { loadExtra } from '@/lib/load';
 import { gymLaunchUrl, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { sa } from '@/lib/superadmin-path';
 import type { Database } from '@/lib/database.types';
@@ -24,24 +27,40 @@ async function readActiveGymCookie(): Promise<string | null> {
 // AND its page (the common case) shares one resolution instead of running the
 // auth + link + gym round-trips twice.
 
-export const getUser = cache(async () => {
+const readUser = cache(async () => {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  return user;
+  const { data: { user }, error } = await tryTwice(() => supabase.auth.getUser());
+  return { user, error };
 });
 
+/** The signed-in user, or null. For public pages that merely adapt to who is
+ *  looking: null can also mean Auth is down. Anything that sends people away
+ *  when they are signed out must use the gates below. */
+export const getUser = cache(async () => (await readUser()).user);
+
+// What the gates ask. Throws when Auth is down, because bouncing someone with a
+// good session to the sign-in form tells them they were signed out.
+async function currentUser() {
+  const { user, error } = await readUser();
+  if (!user && authUnreachable(error)) throw accountUnavailable('reading the session', error);
+  return user;
+}
+
 export const getProfile = cache(async (): Promise<Profile | null> => {
-  const user = await getUser();
+  const user = await currentUser();
   if (!user) return null;
   const supabase = await createClient();
   // select('*') stays: getProfile returns the whole Profile row wholesale (typed
   // Profile) to callers across the app, which read a wide, varying set of columns.
-  const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const { data, error } = await tryTwice(() => supabase.from('profiles').select('*').eq('id', user.id).maybeSingle());
+  // Not null on a failed read: the edit forms are filled in from this, so they
+  // would open blank and saving one would erase what is on file.
+  if (error) throw accountUnavailable('reading the profile', error);
   return data;
 });
 
 export async function requireAuth() {
-  const user = await getUser();
+  const user = await currentUser();
   if (!user) redirect('/login');
   return user;
 }
@@ -51,13 +70,16 @@ export async function requireAuth() {
  * members must not receive staff challenges merely for visiting a wrong URL. */
 export const requirePrivilegedSession = cache(async (user: NonNullable<Awaited<ReturnType<typeof getUser>>>) => {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('privileged_session_verified');
-  if (!error && data === true) return;
+  const { data, error } = await tryTwice(() => supabase.rpc('privileged_session_verified'));
+  // Unknown is not "unverified": issuing a challenge here mailed a sign-in code
+  // to someone who had already entered one.
+  if (error) throw accountUnavailable('checking the second factor', error);
+  if (data === true) return;
 
   const pending = await readPendingChallenge();
   if (!pending || pending.userId !== user.id) {
     const issued = await issueChallenge({ userId: user.id, email: user.email ?? '' });
-    if (!issued.ok) throw new Error(issued.error ?? 'Two-factor verification is unavailable.');
+    if (!issued.ok) throw new UserError(issued.error ?? 'We couldn’t send your verification code. Please try again shortly.');
   }
   redirect('/verify');
 });
@@ -83,7 +105,7 @@ export const ADMIN_ROLES = ['gym_owner', 'owner', 'manager', 'front_desk', 'acco
 export const MANAGER_ROLES = ['gym_owner', 'owner', 'manager'] as const;
 
 export const requireMember = cache(async (): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getUser>>>; gym: Gym; link: Database['public']['Tables']['gym_member_links']['Row'] }> => {
-  const user = await getUser();
+  const user = await currentUser();
   if (!user) redirect('/login');
   const supabase = await createClient();
   // One round-trip: the membership link with its gym embedded via the
@@ -92,21 +114,23 @@ export const requireMember = cache(async (): Promise<{ user: NonNullable<Awaited
   // The link row is returned wholesale; the gym carries every column an
   // end-user session may read (GYM_COLUMNS — the private settlement/billing
   // columns are not granted, so gyms(*) would fail).
-  const { data: link } = await supabase
+  const { data: link, error: linkError } = await tryTwice(() => supabase
     .from('gym_member_links')
     .select(`*, gyms(${GYM_COLUMNS})`)
     .eq('user_id', user.id)
     .eq('is_active', true)
     .order('joined_at', { ascending: false })
     .limit(1)
-    .maybeSingle();
+    .maybeSingle());
+  if (linkError) throw accountUnavailable('reading the membership', linkError);
   // Signed-in but not a member here → /launch routes them to their own surface
   // (staff → /admin, instructor → /coach) instead of a /login dead-end.
   if (!link) redirect('/launch');
   const { gyms: embeddedGym, ...linkRow } = link as unknown as Database['public']['Tables']['gym_member_links']['Row'] & { gyms: Gym | null };
   let gym: Gym | null = embeddedGym ?? null;
   if (!gym && linkRow.gym_id) {
-    const { data } = await supabase.from('gyms').select(GYM_COLUMNS).eq('id', linkRow.gym_id).maybeSingle();
+    const { data, error } = await supabase.from('gyms').select(GYM_COLUMNS).eq('id', linkRow.gym_id).maybeSingle();
+    if (error) throw accountUnavailable('reading the gym', error);
     gym = (data as unknown as Gym) ?? null;
   }
   if (!gym) redirect('/launch');
@@ -130,10 +154,10 @@ export const requireMember = cache(async (): Promise<{ user: NonNullable<Awaited
 // the role-restricted variants each get a cache slot, and all dedupe the
 // layout/page double-call.
 const resolveStaff = cache(async (roles?: readonly string[]): Promise<{ user: NonNullable<Awaited<ReturnType<typeof getUser>>>; gym: Gym; role: string }> => {
-  const user = await getUser();
+  const user = await currentUser();
   if (!user) redirect('/login');
   const supabase = await createClient();
-  const { data: links } = await supabase
+  const { data: links, error: linksError } = await tryTwice(() => supabase
     .from('gym_staff_links')
     // Only gym_id + role are read below (eligibility filter + active-gym pick);
     // the gym row itself is fetched separately, so narrow instead of select('*').
@@ -141,7 +165,8 @@ const resolveStaff = cache(async (roles?: readonly string[]): Promise<{ user: No
     .eq('user_id', user.id)
     .eq('is_active', true)
     // Stable order so the default pick (first eligible) is deterministic.
-    .order('created_at', { ascending: true });
+    .order('created_at', { ascending: true }));
+  if (linksError) throw accountUnavailable('reading the staff role', linksError);
   // Only links whose role is valid for THIS surface are eligible (e.g. an
   // instructor link is ineligible on /admin even if the user also owns a gym).
   const all = (links ?? []) as Array<{ gym_id: string | null; role: string | null }>;
@@ -156,11 +181,12 @@ const resolveStaff = cache(async (roles?: readonly string[]): Promise<{ user: No
   const role = chosen.role ?? '';
   // The end-user view of the gym (GYM_COLUMNS). Owner/manager surfaces that
   // need the settlement/billing columns call getGymPrivateSettings().
-  const { data: gym } = await supabase
+  const { data: gym, error: gymError } = await tryTwice(() => supabase
     .from('gyms')
     .select(GYM_COLUMNS)
     .eq('id', chosen.gym_id as string)
-    .maybeSingle();
+    .maybeSingle());
+  if (gymError) throw accountUnavailable('reading the gym', gymError);
   if (!gym) redirect('/launch');
   return { user, gym: gym as unknown as Gym, role };
 });
@@ -172,19 +198,19 @@ export const getStaffGyms = cache(async (roles?: readonly string[]): Promise<{ g
   const user = await getUser();
   if (!user) return { gyms: [], activeId: '' };
   const supabase = await createClient();
-  const { data: links } = await supabase
+  const links = await loadExtra('the gyms to switch between', supabase
     .from('gym_staff_links')
     .select('gym_id, role')
     .eq('user_id', user.id)
     .eq('is_active', true)
-    .order('created_at', { ascending: true });
-  const all = (links ?? []) as Array<{ gym_id: string | null; role: string | null }>;
+    .order('created_at', { ascending: true }));
+  const all = (links?.data ?? []) as Array<{ gym_id: string | null; role: string | null }>;
   const ids = (roles ? all.filter((l) => roles.includes(l.role ?? '')) : all)
     .map((l) => l.gym_id).filter((id): id is string => !!id);
   if (ids.length === 0) return { gyms: [], activeId: '' };
   await requirePrivilegedSession(user);
-  const { data: gymRows } = await supabase.from('gyms').select('id, name').in('id', ids);
-  const nameById = new Map((gymRows ?? []).map((g) => [g.id, g.name]));
+  const gymRows = await loadExtra('the names of the gyms to switch between', supabase.from('gyms').select('id, name').in('id', ids));
+  const nameById = new Map((gymRows?.data ?? []).map((g) => [g.id, g.name]));
   const gyms = ids.map((id) => ({ id, name: nameById.get(id) ?? 'Gym' }));
   const activeId = await readActiveGymCookie();
   return { gyms, activeId: gyms.find((g) => g.id === activeId)?.id ?? gyms[0].id };
@@ -193,7 +219,8 @@ export const getStaffGyms = cache(async (roles?: readonly string[]): Promise<{ g
 /** The gym's private settlement / commission / CAC columns, for owner and
  *  manager surfaces. Read through the gym_private_settings RPC, which returns
  *  nothing unless the caller is an owner/manager of this gym (or a platform
- *  admin) on a verified session — so a null here means "not yours to see". */
+ *  admin) on a verified session. Throws if the RPC fails; null means "not
+ *  yours to see". */
 export const getGymPrivateSettings = cache(async (gymId: string): Promise<GymPrivateSettings | null> => {
   const supabase = await createClient();
   return (await readGymPrivateSettings(supabase, [gymId])).get(gymId) ?? null;
@@ -227,31 +254,19 @@ export async function requireInstructor() {
   return resolveStaff(INSTRUCTOR_ROLES);
 }
 
-export const isPlatformAdmin = cache(async (): Promise<boolean> => {
-  const user = await getUser();
-  if (!user) return false;
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from('platform_admins')
-    .select('id')
-    .eq('user_id', user.id)
-    .eq('is_active', true)
-    .maybeSingle();
-  return Boolean(data);
-});
-
 export const requirePlatformAdmin = cache(async () => {
-  const user = await getUser();
+  const user = await currentUser();
   // Signed out at the console door → the console's own sign-in, which keeps
   // them on the secret path instead of dumping them on the public site.
   if (!user) redirect(sa('/login'));
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await tryTwice(() => supabase
     .from('platform_admins')
     .select('id')
     .eq('user_id', user.id)
     .eq('is_active', true)
-    .maybeSingle();
+    .maybeSingle());
+  if (error) throw accountUnavailable('reading the platform role', error);
   // Signed in, but not on the platform-admin list. Sending them to `/` dropped
   // them on the marketing landing page with no explanation — indistinguishable
   // from a broken link, and the usual cause is simply being signed in on a gym

@@ -1,13 +1,16 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fmtDate, fmtNaira } from '@/lib/format';
-import { logOutbound, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText, uploadWhatsAppMedia } from '@/lib/whatsapp/cloud-api';
+import { endsInPhrase, fmtDate, fmtNaira } from '@/lib/format';
+import { load, loadExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
+import { logOutbound, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText, uploadWhatsAppMedia, type WhatsAppSendResult } from '@/lib/whatsapp/cloud-api';
 import { renderReceiptPng } from '@/lib/whatsapp/receipt-image';
 import { contactForProfile } from '@/lib/whatsapp/contacts';
 import { gymById, loadGymWhatsAppSettings } from '@/lib/whatsapp/settings';
-import { intentByReference, markIntent } from '@/lib/whatsapp/payments';
+import { intentByReference, markIntentPaid } from '@/lib/whatsapp/payments';
 import { TEMPLATES } from '@/lib/whatsapp/templates';
 import type { Database } from '@/lib/database.types';
+import { reportProviderProblem } from '@/lib/provider-problem';
 
 type Admin = SupabaseClient<Database>;
 
@@ -41,23 +44,24 @@ type SubscriptionFacts = { planName: string | null; startDate: string | null; en
  * app will show them. The plan name lives on membership_plans, one hop from
  * member_subscriptions.plan_id, which is nullable — a subscription created
  * before the plan was deleted has none, and that has to read as "no plan line",
- * never as "undefined".
+ * never as "undefined". The same goes for a detail that can't be read: the member
+ * is still told their payment arrived.
  */
 async function subscriptionFacts(admin: Admin, memberId: string, gymId: string): Promise<SubscriptionFacts> {
-  const { data: subRow } = await admin
+  const found = await loadExtra('the dates for a WhatsApp receipt', admin
     .from('member_subscriptions')
     .select('start_date, end_date, plan_id')
     .eq('member_id', memberId).eq('gym_id', gymId)
     .order('end_date', { ascending: false })
-    .limit(1).maybeSingle();
-  const sub = subRow as { start_date: string | null; end_date: string | null; plan_id: string | null } | null;
+    .limit(1).maybeSingle());
+  const sub = (found?.data ?? null) as { start_date: string | null; end_date: string | null; plan_id: string | null } | null;
   if (!sub) return { planName: null, startDate: null, endDate: null };
 
   let planName: string | null = null;
   if (sub.plan_id) {
-    const { data: planRow } = await admin
-      .from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle();
-    planName = (planRow as { name: string | null } | null)?.name ?? null;
+    const plan = await loadExtra('the plan name for a WhatsApp receipt', admin
+      .from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle());
+    planName = (plan?.data as { name: string | null } | null | undefined)?.name ?? null;
   }
   return { planName, startDate: sub.start_date, endDate: sub.end_date };
 }
@@ -97,9 +101,9 @@ export function paymentConfirmationBody(
 /**
  * Tell a member their payment went through, in the thread they started it in.
  *
- * Called from the Paystack webhook AFTER fulfilment has already extended the
- * subscription. Never throws and never blocks acknowledgement of the webhook: a
- * missing confirmation message is an annoyance, a retried charge is not.
+ * Called by whichever side recorded the payment (lib/paystack-fulfill.ts), after
+ * the subscription has been extended. Never throws: a missing confirmation
+ * message is an annoyance, a retried charge is not.
  */
 export async function confirmWhatsAppPayment(
   admin: Admin,
@@ -115,20 +119,20 @@ export async function confirmWhatsAppPayment(
     // this only adds the members it never covered.
     if (!intent) {
       if (!params.memberId || !params.gymId) return;
-      return confirmForMember(admin, {
+      return await confirmForMember(admin, {
         memberId: params.memberId, gymId: params.gymId, amountKobo: params.amountKobo,
         reference: params.reference, channel: params.channel,
       });
     }
 
-    await markIntent(admin, params.reference, 'paid');
+    await markIntentPaid(admin, params.reference);
 
     const facts = await subscriptionFacts(admin, intent.member_id, intent.gym_id);
     const endDate = facts.endDate;
 
-    const { data } = await admin
+    const { data } = await load(admin
       .from('whatsapp_contacts').select('id, wa_id, last_inbound_at, active_gym_id, blocked')
-      .eq('id', intent.contact_id).maybeSingle();
+      .eq('id', intent.contact_id).maybeSingle());
     const contact = data as { id: string; wa_id: string; last_inbound_at: string | null; active_gym_id: string | null; blocked: boolean } | null;
     // The same two stops confirmForMember applies: a contact the gym blocked,
     // and a gym that has switched the channel off since the link was issued.
@@ -182,8 +186,8 @@ async function confirmForMember(
   admin: Admin,
   params: { memberId: string; gymId: string; amountKobo: number; reference?: string | null; channel?: string | null },
 ): Promise<void> {
-  const { data: profile } = await admin
-    .from('profiles').select('phone').eq('id', params.memberId).maybeSingle();
+  const { data: profile } = await load(admin
+    .from('profiles').select('phone').eq('id', params.memberId).maybeSingle());
   const contact = await contactForProfile(admin, params.memberId, (profile as { phone: string | null } | null)?.phone ?? null);
   if (!contact || contact.blocked) return;
 
@@ -254,17 +258,17 @@ async function receiptImageId(
 ): Promise<string | null> {
   try {
     return await withTimeout((async () => {
-      const [{ data: prof }, { data: gymRow }] = await Promise.all([
-        admin.from('profiles').select('full_name').eq('id', p.memberId).maybeSingle(),
-        admin.from('gyms').select('city, brand_color').eq('id', p.gymId).maybeSingle(),
+      const [prof, gymRow] = await Promise.all([
+        loadExtra('the member’s name for a receipt picture', admin.from('profiles').select('full_name').eq('id', p.memberId).maybeSingle()),
+        loadExtra('the gym’s town and colour for a receipt picture', admin.from('gyms').select('city, brand_color').eq('id', p.gymId).maybeSingle()),
       ]);
-      const g = gymRow as { city: string | null; brand_color: string | null } | null;
+      const g = (gymRow?.data ?? null) as { city: string | null; brand_color: string | null } | null;
       const png = await renderReceiptPng({
         gymName: p.gymName,
         gymPlace: g?.city ?? null,
         gymPhone: p.gymPhone,
         brandColor: g?.brand_color ?? null,
-        memberName: (prof as { full_name: string | null } | null)?.full_name ?? null,
+        memberName: (prof?.data as { full_name: string | null } | null | undefined)?.full_name ?? null,
         amountNaira: p.amountKobo / 100,
         planName: p.facts.planName,
         startDate: p.facts.startDate,
@@ -361,8 +365,8 @@ export async function notifyDoorEvent(
   },
 ): Promise<{ sent: boolean; skipped: string | null }> {
   try {
-    const { data: profile } = await admin
-      .from('profiles').select('phone').eq('id', params.memberId).maybeSingle();
+    const { data: profile } = await load(admin
+      .from('profiles').select('phone').eq('id', params.memberId).maybeSingle());
     const phone = (profile as { phone: string | null } | null)?.phone ?? null;
 
     const contact = await contactForProfile(admin, params.memberId, phone);
@@ -424,6 +428,7 @@ export async function notifyDoorEvent(
     });
     return { sent: res.ok, skipped: res.ok ? null : res.error };
   } catch (e) {
+    console.error('[whatsapp/notify] door event not sent:', redactOperationalText((e as Error).message, 300));
     return { sent: false, skipped: (e as Error).message };
   }
 }
@@ -435,7 +440,24 @@ function formatSession(minutes: number): string {
   return m === 0 ? `${h} hour${h === 1 ? '' : 's'}` : `${h}h ${m}m`;
 }
 
-export type ReminderOutcome = { sent: boolean; skipped: string | null };
+export type ReminderOutcome = {
+  sent: boolean;
+  skipped: string | null;
+  /** Nothing else may be sent in its place: they said "stop", we couldn't find out
+   *  whether they did, or this may have reached them. */
+  final?: true;
+};
+
+function reminderOutcome(res: WhatsAppSendResult): ReminderOutcome {
+  if (res.ok) return { sent: true, skipped: null };
+  return { sent: false, skipped: res.error, ...(res.unconfirmed ? { final: true as const } : {}) };
+}
+
+function reminderFailed(what: string, e: unknown): ReminderOutcome {
+  const reason = redactOperationalText((e as Error).message, 300);
+  console.error(`[whatsapp/notify] ${what} not sent:`, reason);
+  return { sent: false, skipped: reason, final: true };
+}
 
 /**
  * A renewal reminder over WhatsApp.
@@ -457,8 +479,8 @@ export async function sendRenewalReminder(
   try {
     const contact = await contactForProfile(admin, params.memberId, params.memberPhone);
     if (!contact) return { sent: false, skipped: 'no whatsapp contact' };
-    if (!contact.opted_in) return { sent: false, skipped: 'opted out' };
-    if (contact.blocked) return { sent: false, skipped: 'blocked' };
+    if (!contact.opted_in) return { sent: false, skipped: 'opted out', final: true };
+    if (contact.blocked) return { sent: false, skipped: 'blocked', final: true };
 
     const gym = await gymById(admin, params.gymId);
     if (!gym) return { sent: false, skipped: 'gym missing' };
@@ -466,14 +488,13 @@ export async function sendRenewalReminder(
     if (!settings.enabled) return { sent: false, skipped: 'channel disabled' };
 
     const name = params.memberFirstName ?? 'there';
-    const dayWord = params.daysLeft === 1 ? 'tomorrow' : `in ${params.daysLeft} days`;
     // The cron hands us an ISO date; members read "12 Dec 2026", not "2026-12-12".
     const endDate = fmtDate(params.endDate) || params.endDate;
 
     if (insideWindow(contact.last_inbound_at)) {
       const res = await sendWhatsAppButtons({
         to: contact.wa_id,
-        body: `Hi ${name} 👋\n\nYour *${gym.name}* membership ends ${dayWord} (${endDate}).\n\nRenew now to keep training without a break.`,
+        body: `Hi ${name} 👋\n\nYour *${gym.name}* membership ends ${endsInPhrase(params.daysLeft)} (${endDate}).\n\nRenew now to keep training without a break.`,
         buttons: [
           { id: 'menu:renew', title: 'Renew now' },
           { id: 'menu:status', title: 'My membership' },
@@ -483,7 +504,7 @@ export async function sendRenewalReminder(
         contactId: contact.id, gymId: params.gymId, kind: 'buttons',
         body: `Renewal reminder — ${params.daysLeft}d`, authoredBy: 'system', result: res,
       });
-      return { sent: res.ok, skipped: res.ok ? null : res.error };
+      return reminderOutcome(res);
     }
 
     const res = await sendWhatsAppTemplate({
@@ -508,9 +529,9 @@ export async function sendRenewalReminder(
       contactId: contact.id, gymId: params.gymId, kind: 'template',
       body: `Renewal reminder — ${params.daysLeft}d`, authoredBy: 'system', result: res,
     });
-    return { sent: res.ok, skipped: res.ok ? null : res.error };
+    return reminderOutcome(res);
   } catch (e) {
-    return { sent: false, skipped: (e as Error).message };
+    return reminderFailed('renewal reminder', e);
   }
 }
 
@@ -558,7 +579,7 @@ export async function sendMembershipExpired(
         contactId: contact.id, gymId: params.gymId, kind: 'buttons',
         body: 'Membership expired notice', authoredBy: 'system', result: res,
       });
-      return { sent: res.ok, skipped: res.ok ? null : res.error };
+      return reminderOutcome(res);
     }
 
     const res = await sendWhatsAppTemplate({
@@ -580,9 +601,9 @@ export async function sendMembershipExpired(
       contactId: contact.id, gymId: params.gymId, kind: 'template',
       body: 'Membership expired notice', authoredBy: 'system', result: res,
     });
-    return { sent: res.ok, skipped: res.ok ? null : res.error };
+    return reminderOutcome(res);
   } catch (e) {
-    return { sent: false, skipped: (e as Error).message };
+    return reminderFailed('membership expired notice', e);
   }
 }
 
@@ -591,8 +612,12 @@ export async function sendStaffReply(
   admin: Admin,
   params: { contactId: string; gymId: string; body: string },
 ): Promise<{ ok: boolean; error?: string }> {
-  const { data } = await admin
+  const { data, error } = await admin
     .from('whatsapp_contacts').select('id, wa_id, last_inbound_at').eq('id', params.contactId).maybeSingle();
+  if (error) {
+    console.error('[whatsapp/notify] contact for a staff reply could not be read:', error.message);
+    return { ok: false, error: 'We couldn’t load this contact just now, so nothing was sent. Please try again.' };
+  }
   const contact = data as { id: string; wa_id: string; last_inbound_at: string | null } | null;
   if (!contact) return { ok: false, error: 'That contact no longer exists.' };
 
@@ -610,5 +635,10 @@ export async function sendStaffReply(
   await logOutbound(admin, {
     contactId: contact.id, gymId: params.gymId, kind: 'text', body: params.body, authoredBy: 'staff', result: res,
   });
-  return res.ok ? { ok: true } : { ok: false, error: res.error };
+  if (res.ok) return { ok: true };
+  await reportProviderProblem('a staff WhatsApp reply was not sent', res.error, { gymId: params.gymId, source: 'staff-reply' });
+  if (res.skipped) return { ok: false, error: 'WhatsApp replies aren’t available right now. Please contact GymFlow support.' };
+  // Asking them to "try again" here could send the member the same thing twice.
+  if (res.unconfirmed) return { ok: false, error: 'We couldn’t confirm that WhatsApp sent this. Ask the member before you send it again.' };
+  return { ok: false, error: 'WhatsApp didn’t accept this message, so the member hasn’t received it. Please try again.' };
 }

@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, Mail, Phone, Dumbbell, CalendarCheck, CalendarClock, Banknote, ScanLine } from 'lucide-react';
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
+import { isUuid } from '@/lib/uuid';
 import { fmtNaira, fmtDate, fmtDateTime, daysLeft, watDateISO } from '@/lib/format';
 
 export const metadata = { title: 'Client · Instructor' };
@@ -21,9 +23,10 @@ function sessionBadge(status: string): [string, string] {
 export default async function CoachClientDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { user, gym } = await requireInstructor();
+  if (!isUuid(id)) notFound();
   const supabase = await createClient();
 
-  const [{ data: profile }, { data: subs }, { data: sessions }] = await Promise.all([
+  const [{ data: profile }, { data: subs }, { data: sessions }] = await loadAll([
     supabase.from('profiles').select('id, full_name, first_name, last_name, email, phone').eq('id', id).maybeSingle(),
     supabase.from('instructor_subscriptions').select('id, status, start_date, end_date, amount_paid, auto_renew').eq('instructor_id', user.id).eq('gym_id', gym.id).eq('member_id', id).order('end_date', { ascending: false }),
     supabase.from('instructor_sessions').select('id, status, scheduled_at, duration_minutes').eq('instructor_id', user.id).eq('gym_id', gym.id).eq('member_id', id).order('scheduled_at', { ascending: false }),

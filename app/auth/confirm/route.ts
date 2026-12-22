@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { afterConfirming } from '@/lib/auth/repeat-signup';
+import { authUnreachable } from '@/lib/auth/unreachable';
 import { confirmationHandoff } from '@/lib/auth/confirmation';
 
 // Supabase password-reset (and email-confirmation) callback.
@@ -37,22 +39,27 @@ export async function GET(request: NextRequest) {
   // link can still finish at /launch after this deployment.
   const next = confirmationHandoff(rawNext, '/');
 
+  // Set when Auth never answered. The link has not been used, so it still
+  // works: "that link has expired" would send them off to request another.
+  let noAnswer = false;
   try {
     const supabase = await createClient();
 
     if (code) {
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
-      if (!error) return NextResponse.redirect(`${origin}${next}`);
+      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+      if (!error) return NextResponse.redirect(`${origin}${afterConfirming(data.user, next)}`);
+      noAnswer = authUnreachable(error);
     } else if (tokenHash && type) {
-      const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
-      if (!error) return NextResponse.redirect(`${origin}${next}`);
+      const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
+      if (!error) return NextResponse.redirect(`${origin}${afterConfirming(data.user, next)}`);
+      noAnswer = authUnreachable(error);
     }
-  } catch {
-    // Network error or Supabase unreachable — fall through to the error redirect
-    // so the member sees a recoverable message instead of an infinite spinner.
+  } catch (e) {
+    console.error('[auth-confirm] link could not be checked:', (e as Error).name);
+    noAnswer = true;
   }
 
-  // Exchange failed — redirect to login with an error hint so the user can
-  // request a new link rather than seeing a blank error page.
-  return NextResponse.redirect(`${origin}/login?error=link_expired`);
+  // Redirect to login with a hint, so the person knows what to do next instead
+  // of seeing a blank error page.
+  return NextResponse.redirect(`${origin}/login?error=${noAnswer ? 'link_unchecked' : 'link_expired'}`);
 }

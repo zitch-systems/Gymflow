@@ -9,7 +9,10 @@ import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, autoRenewEnabled, autoRenewEnded } from '@/lib/email/templates/member';
 import { planTotalKobo, resolveTrainerOptIn } from '@/lib/plan-addon';
 import { captureServerEvent } from '@/lib/server-error';
-import { readSplit } from '@/lib/paystack-split';
+import { redactOperationalText } from '@/lib/operational-core';
+import { load, loadAll, loadExtra, saveExtra } from '@/lib/load';
+import { loadGymSettlement } from '@/lib/gym-settlement';
+import { readSplit, type SplitRecord } from '@/lib/paystack-split';
 import type { Database } from '@/lib/database.types';
 
 // Fulfillment for the MEMBER auto-billing flow (member → gym recurring
@@ -29,6 +32,12 @@ import type { Database } from '@/lib/database.types';
 // A member SUBSCRIPTION event is told apart from a platform one by
 // lib/paystack-routing.ts: metadata.kind, then plan code, then mandate code,
 // and the customer code only when it belongs to one flow alone.
+//
+// A database read that fails throws (lib/load.ts), and the dispatcher at the end
+// of this file answers "not done". Reading a failure as "no such subscription"
+// had the event marked as done, and it never came back: the member was not told
+// their card had failed, or the app went on showing auto-renew as on after
+// Paystack had ended it.
 
 type Json = Record<string, unknown>;
 type Admin = ReturnType<typeof createAdminClient>;
@@ -45,7 +54,7 @@ function str(v: unknown): string | null {
 async function findSub(admin: Admin, subCode: string | null, custCode: string | null, metaMemberId: string | null, metaGymId: string | null) {
   // A subscription code identifies one mandate and is always the strongest key.
   if (subCode) {
-    const { data } = await admin.from('member_subscriptions').select('*').eq('paystack_subscription_code', subCode).limit(1).maybeSingle();
+    const { data } = await load(admin.from('member_subscriptions').select('*').eq('paystack_subscription_code', subCode).limit(1).maybeSingle());
     if (data) return data;
   }
 
@@ -55,10 +64,10 @@ async function findSub(admin: Admin, subCode: string | null, custCode: string | 
   // for several gyms, so "latest row for this customer" can credit the wrong
   // tenant.
   if (metaMemberId && metaGymId) {
-    const { data } = await admin
+    const { data } = await load(admin
       .from('member_subscriptions').select('*')
       .eq('member_id', metaMemberId).eq('gym_id', metaGymId)
-      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      .order('created_at', { ascending: false }).limit(1).maybeSingle());
     if (data) return data;
   }
 
@@ -66,9 +75,9 @@ async function findSub(admin: Admin, subCode: string | null, custCode: string | 
     // Customer code is only safe when it resolves to exactly one local row.
     // Ambiguity is a retryable reconciliation problem, not permission to pick
     // whichever subscription happened to be created last.
-    const { data } = await admin.from('member_subscriptions')
+    const { data } = await load(admin.from('member_subscriptions')
       .select('*').eq('paystack_customer_code', custCode)
-      .order('created_at', { ascending: false }).limit(2);
+      .order('created_at', { ascending: false }).limit(2));
     if (data?.length === 1) return data[0];
   }
   return null;
@@ -86,7 +95,7 @@ async function emailMember(
   // when the sender is going to skip anyway.
   if (!process.env.RESEND_API_KEY) return;
   try {
-    const [{ data: contact }, { data: gym }] = await Promise.all([
+    const [{ data: contact }, { data: gym }] = await loadAll([
       admin.from('profiles').select('email, phone, full_name').eq('id', memberId).maybeSingle(),
       // GYM_EMAIL_COLUMNS rather than just the toggles: these messages carry the
       // gym's logo, colour and subdomain, and a narrow select quietly sends them
@@ -95,7 +104,32 @@ async function emailMember(
     ]);
     if (!contact || !gym) return;
     await send(gym as unknown as NotifyGym, { email: contact.email, phone: contact.phone, fullName: contact.full_name });
-  } catch { /* bonus channel */ }
+  } catch (e) {
+    console.error(`[member-sub] email about ${gymId}'s member not sent:`, redactOperationalText((e as Error).message, 300));
+  }
+}
+
+/** The notice in the member's own inbox. */
+async function tellMember(admin: Admin, sub: { gym_id: string; member_id: string }, type: 'payment' | 'warning', title: string, body: string): Promise<void> {
+  await saveExtra(`the notice “${title}”`, admin.from('notifications').insert({
+    gym_id: sub.gym_id, user_id: sub.member_id, type, channel: 'in_app', title, body,
+  }));
+}
+
+// Renewals are set up to pay straight into the gym's bank account (the
+// subaccount lib/member-auto-renew-core.ts sends). Paystack doesn't document
+// whether that holds for the charges after the first one, so every charge is
+// checked. Money that came to GymFlow instead is owed to the gym, and nothing
+// else would notice.
+async function flagMissedSplit(gymId: string, reference: string, split: SplitRecord): Promise<void> {
+  if (split.settlement !== 'platform_only') return;
+  const gym = await loadGymSettlement(gymId);
+  // Not connected yet: GymFlow holds the money until they are, as designed.
+  if (!(gym?.paystack_subaccount_code ?? '').trim()) return;
+  await captureServerEvent('automatic renewal was paid to GymFlow instead of the gym', {
+    gymId, reference, source: 'auto-renew',
+    error: 'The gym has a payout account, but Paystack reported no split on this charge. The gym is owed its share.',
+  });
 }
 
 // Did this mandate include the private-trainer add-on? Only the events that
@@ -118,27 +152,29 @@ async function emailMember(
 // one they didn't.
 type AgreedCheckout = { trainer_addon: boolean; amount_kobo: number; trainer_addon_price_kobo: number };
 
-async function trainerOptInFromMeta(
-  admin: Admin,
-  gymId: string,
-  planId: string | null,
-  requested: unknown,
-  paidKobo: number | null,
-  agreed: AgreedCheckout | null = null,
-): Promise<boolean | null> {
+async function trainerOptInFromMeta(admin: Admin, { gymId, planId, requested, paidKobo, agreed, reference }: {
+  gymId: string;
+  planId: string | null;
+  requested: unknown;
+  paidKobo: number | null;
+  agreed?: AgreedCheckout | null;
+  /** What to name this by when it needs looking at: a charge or a mandate. */
+  reference: string | null;
+}): Promise<boolean | null> {
   if (requested === undefined) return null;
   if (agreed && paidKobo !== null && Number.isSafeInteger(paidKobo) && paidKobo === Number(agreed.amount_kobo)) {
     return agreed.trainer_addon;
   }
   if (!planId) return null;
-  const { data: plan } = await admin.from('membership_plans')
-    .select('price, trainer_addon_enabled, trainer_addon_price').eq('id', planId).eq('gym_id', gymId).maybeSingle();
+  const { data: plan } = await load(admin.from('membership_plans')
+    .select('price, trainer_addon_enabled, trainer_addon_price').eq('id', planId).eq('gym_id', gymId).maybeSingle());
   if (!plan) return null;
   if (!resolveTrainerOptIn(plan, requested)) return false;
   if (paidKobo === null || !Number.isSafeInteger(paidKobo) || paidKobo <= 0) return null;
   if (paidKobo < planTotalKobo(plan, true)) {
     void captureServerEvent('member auto-renew trainer add-on not covered by settled amount', {
-      gym_id: gymId, plan_id: planId, paid_kobo: paidKobo, expected_kobo: planTotalKobo(plan, true),
+      gymId, reference: reference ?? undefined, source: 'auto-renew',
+      error: `Plan ${planId} with a trainer costs ${planTotalKobo(plan, true) / 100} naira; ${paidKobo / 100} was paid.`,
     });
     return false;
   }
@@ -157,12 +193,12 @@ async function mandateCheckout(
   amountKobo: number | null,
 ): Promise<AgreedCheckout | null> {
   if (!planCode || amountKobo === null || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) return null;
-  const { data: intent } = await admin.from('member_auto_renewal_intents')
-    .select('reference').eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
+  const { data: intent } = await load(admin.from('member_auto_renewal_intents')
+    .select('reference').eq('gym_id', gymId).eq('member_id', memberId).maybeSingle());
   const reference = (intent as unknown as { reference?: unknown } | null)?.reference;
   if (typeof reference !== 'string') return null;
-  const { data: checkout } = await admin.from('member_payment_checkouts')
-    .select('*').eq('reference', reference).eq('gym_id', gymId).eq('member_id', memberId).maybeSingle();
+  const { data: checkout } = await load(admin.from('member_payment_checkouts')
+    .select('*').eq('reference', reference).eq('gym_id', gymId).eq('member_id', memberId).maybeSingle());
   const row = checkout as unknown as (AgreedCheckout & { provider_plan_code: string | null }) | null;
   if (!row || row.provider_plan_code !== planCode || Number(row.amount_kobo) !== amountKobo) return null;
   return { trainer_addon: row.trainer_addon, amount_kobo: Number(row.amount_kobo), trainer_addon_price_kobo: Number(row.trainer_addon_price_kobo) };
@@ -173,8 +209,9 @@ async function mandateCheckout(
 // which is our plumbing showing through in a message they read.
 async function planNameOf(admin: Admin, planId: string | null): Promise<string | null> {
   if (!planId) return null;
-  const { data } = await admin.from('membership_plans').select('name').eq('id', planId).maybeSingle();
-  return data?.name ?? null;
+  // The email is still worth sending without it.
+  const read = await loadExtra('a plan’s name', admin.from('membership_plans').select('name').eq('id', planId).maybeSingle());
+  return read?.data?.name ?? null;
 }
 
 // Paystack's billing intervals in the house voice. An unknown interval yields
@@ -226,9 +263,10 @@ async function onSubscriptionCreate(admin: Admin, data: Json): Promise<Result> {
   const paidKobo = Number.isSafeInteger(createdKobo) ? createdKobo : null;
   const agreed = await mandateCheckout(admin, sub.gym_id, sub.member_id,
     str((data.plan as Json | undefined)?.plan_code), paidKobo);
-  const trainer = await trainerOptInFromMeta(
-    admin, sub.gym_id, str(meta.plan_id) ?? sub.plan_id, meta.trainer_addon, paidKobo, agreed,
-  );
+  const trainer = await trainerOptInFromMeta(admin, {
+    gymId: sub.gym_id, planId: str(meta.plan_id) ?? sub.plan_id, requested: meta.trainer_addon,
+    paidKobo, agreed, reference: subCode,
+  });
   if (trainer !== null) patch.trainer_addon = trainer;
 
   const { error } = await admin.from('member_subscriptions').update(patch).eq('id', sub.id);
@@ -314,7 +352,7 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   // Paystack to redeliver.
   if (data.currency !== 'NGN') return { ok: false, handled: true, error: 'unexpected recurring currency', permanent: true };
   if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0) {
-    return { ok: false, handled: true, error: `recurring charge has a non-positive amount (${data.amount})` };
+    return { ok: false, handled: true, error: `recurring charge has a non-positive amount (${data.amount})`, permanent: true };
   }
 
   // Load the plan's duration to extend end_date correctly. We prefer the sub's
@@ -323,8 +361,8 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   const planId = checkout?.plan_id ?? sub?.plan_id ?? str(meta.plan_id);
   let extendBy = { duration_days: null as number | null, duration_months: 1 as number | null };
   if (planId) {
-    const { data: plan } = await admin.from('membership_plans')
-      .select('duration_days, duration_months, paystack_plan_code, paystack_plan_code_trainer').eq('id', planId).eq('gym_id', boundGymId).maybeSingle();
+    const { data: plan } = await load(admin.from('membership_plans')
+      .select('duration_days, duration_months, paystack_plan_code, paystack_plan_code_trainer').eq('id', planId).eq('gym_id', boundGymId).maybeSingle());
     if (!plan) return { ok: false, handled: true, error: 'recurring plan is missing' };
     const providerPlan = (data.plan as Json) ?? {};
     const providerCode = str(providerPlan.plan_code);
@@ -358,7 +396,9 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   const codePatch: MemberSubUpdate = { auto_debit_enabled: true, updated_at: new Date().toISOString() };
   if (subCode) codePatch.paystack_subscription_code = subCode;
   if (custCode) codePatch.paystack_customer_code = custCode;
-  const trainer = checkout?.trainer_addon ?? await trainerOptInFromMeta(admin, boundGymId, planId, meta.trainer_addon, amountKobo);
+  const trainer = checkout?.trainer_addon ?? await trainerOptInFromMeta(admin, {
+    gymId: boundGymId, planId, requested: meta.trainer_addon, paidKobo: amountKobo, reference,
+  });
   if (trainer !== null) codePatch.trainer_addon = trainer;
   if (!planId) return { ok: false, handled: true, error: 'recurring plan is missing' };
   const settled = await settleMemberCharge(admin, {
@@ -367,6 +407,16 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
     method: 'auto_debit', split: readSplit(data), subscriptionId: sub?.id,
   });
   if (!settled.ok) return { ok: false, handled: true, error: settled.error };
+  // Said now rather than after the codes are stored below. If that step fails the
+  // event comes back, and by then the payment is no longer new: the member would
+  // never have heard that they were charged.
+  if (settled.created && !settled.refunded) {
+    await flagMissedSplit(boundGymId, reference, readSplit(data));
+    await tellMember(admin, { gym_id: boundGymId, member_id: boundMemberId }, 'payment',
+      'Membership renewed', `₦${(amountKobo / 100).toLocaleString('en-NG')} auto-debited — access extended to ${settled.endDate}.`);
+    await emailMember(admin, boundGymId, boundMemberId, (gym, contact) =>
+      deliverReceipt(gym, contact, { amountNaira: amountKobo / 100, endDate: settled.endDate! }));
+  }
   const { data: paidSub, error: paidSubError } = await admin.from('member_subscriptions').select('id')
     .eq('gym_id', boundGymId).eq('member_id', boundMemberId)
     .in('status', ['active', 'past_due', 'paused', 'pause_requested']).limit(1).maybeSingle();
@@ -374,17 +424,6 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   const { error: codeErr } = await admin.from('member_subscriptions').update(codePatch).eq('id', paidSub.id);
   if (codeErr) return { ok: false, handled: true, error: `subscription code bind failed: ${codeErr.message}` };
   if (settled.refunded) return { ok: false, handled: true, permanent: true, error: 'Charge was already refunded; verify and stop the provider mandate before resuming renewal' };
-  if (!settled.created) return { ok: true, handled: true };
-  const newEnd = settled.endDate!;
-
-  // Best-effort receipt notification.
-  await admin.from('notifications').insert({
-    gym_id: boundGymId, user_id: boundMemberId, type: 'payment', channel: 'in_app',
-    title: 'Membership renewed', body: `₦${(amountKobo / 100).toLocaleString('en-NG')} auto-debited — access extended to ${newEnd}.`,
-  });
-  await emailMember(admin, boundGymId, boundMemberId, (gym, contact) =>
-    deliverReceipt(gym, contact, { amountNaira: amountKobo / 100, endDate: newEnd }));
-
   return { ok: true, handled: true };
 }
 
@@ -402,10 +441,8 @@ async function onPaymentFailed(admin: Admin, data: Json): Promise<Result> {
   }).eq('id', sub.id).in('status', ['active', 'past_due']);
   if (statusErr) return { ok: false, handled: true, error: statusErr.message };
 
-  await admin.from('notifications').insert({
-    gym_id: sub.gym_id, user_id: sub.member_id, type: 'warning', channel: 'in_app',
-    title: 'Payment failed', body: 'Your auto-renew charge didn\'t go through. Update your card in the app to keep access.',
-  });
+  await tellMember(admin, sub, 'warning',
+    'Payment failed', 'Your auto-renew charge didn\'t go through. Update your card in the app to keep access.');
   await emailMember(admin, sub.gym_id, sub.member_id, (gym, contact) => deliverPaymentFailed(gym, contact));
 
   void logAudit({
@@ -440,6 +477,13 @@ async function onSubscriptionEnd(admin: Admin, data: Json): Promise<Result> {
     auto_debit_enabled: false, updated_at: new Date().toISOString(),
   }).eq('id', sub.id);
   if (statusErr) return { ok: false, handled: true, error: statusErr.message };
+  // Only when it was still on: a member (or their gym) who turned it off knows,
+  // and Paystack can report the same ending twice.
+  if (sub.auto_debit_enabled) {
+    await tellMember(admin, sub, 'warning', 'Auto-renew has ended', stillPaid
+      ? `Your card won’t be charged again. Your membership ends on ${fmtDate(sub.end_date)}. Renew before then to keep training.`
+      : 'Your card won’t be charged again, and your membership has ended. Renew to keep training.');
+  }
   const { error: endErr } = await admin.from('member_subscriptions').update({
     status: newStatus, updated_at: new Date().toISOString(),
   }).eq('id', sub.id).eq('status', sub.status ?? '');
@@ -487,12 +531,18 @@ export async function handleMemberSubEvent(event: Json): Promise<Result> {
   const name = str(event.event) ?? '';
   const data = (event.data as Json) ?? {};
 
-  switch (name) {
-    case 'subscription.create': return onSubscriptionCreate(admin, data);
-    case 'charge.success': return onRecurringCharge(admin, data);
-    case 'invoice.payment_failed': return onPaymentFailed(admin, data);
-    case 'subscription.disable':
-    case 'subscription.not_renew': return onSubscriptionEnd(admin, data);
-    default: return { ok: true, handled: true }; // invoice.create/update — ack, no-op
+  try {
+    switch (name) {
+      case 'subscription.create': return await onSubscriptionCreate(admin, data);
+      case 'charge.success': return await onRecurringCharge(admin, data);
+      case 'invoice.payment_failed': return await onPaymentFailed(admin, data);
+      case 'subscription.disable':
+      case 'subscription.not_renew': return await onSubscriptionEnd(admin, data);
+      default: return { ok: true, handled: true }; // invoice.create/update — ack, no-op
+    }
+  } catch (e) {
+    // A read failed, so what this event needs is still unknown. "Not done" has
+    // it delivered again.
+    return { ok: false, handled: true, error: (e as Error).message };
   }
 }

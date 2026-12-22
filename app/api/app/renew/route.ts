@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     return res.ok
       ? json({ ok: true, authorization_url: res.url, reference: res.reference ?? null })
       : json({ ok: false, error: res.error }, 422);
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

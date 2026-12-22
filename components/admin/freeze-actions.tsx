@@ -1,9 +1,10 @@
 'use client';
 
-import { useActionState } from 'react';
 import { AlertCircle, Check, Pause, Play, ThumbsDown, Snowflake } from 'lucide-react';
 import { approveFreeze, denyFreeze, resumeFreeze, freezeMembership, type ActionState } from '@/lib/actions/freeze';
 import { watDateISO } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -52,10 +53,14 @@ function DateWindow({ start, end }: { start?: string | null; end?: string | null
 //   • paused           — frozen window + resume
 //   • other/none       — nothing
 export function FreezeActions({ sub }: { sub: FreezeState | null }) {
-  const [freeze, freezeAction, freezePending] = useActionState(freezeMembership, INIT);
-  const [approve, approveAction, approvePending] = useActionState(approveFreeze, INIT);
-  const [deny, denyAction, denyPending] = useActionState(denyFreeze, INIT);
-  const [resume, resumeAction, resumePending] = useActionState(resumeFreeze, INIT);
+  const [freeze, freezeAction, freezePending] = useServerAction(freezeMembership, INIT);
+  const [approve, approveAction, approvePending] = useServerAction(approveFreeze, INIT);
+  const [deny, denyAction, denyPending] = useServerAction(denyFreeze, INIT);
+  const [resume, resumeAction, resumePending] = useServerAction(resumeFreeze, INIT);
+
+  const freezeKeep = useKeepFormValues(freeze);
+  const approveKeep = useKeepFormValues(approve);
+  const denyKeep = useKeepFormValues(deny);
 
   if (!sub || (sub.status !== 'active' && sub.status !== 'pause_requested' && sub.status !== 'paused')) return null;
 
@@ -69,7 +74,7 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
       <div className="panel-h"><h2>Membership freeze</h2></div>
 
       {sub.status === 'active' && (
-        <form action={freezeAction}>
+        <form {...freezeKeep} action={freezeAction}>
           <input type="hidden" name="subId" value={sub.id} />
           <p style={{ margin: '0 0 12px', color: 'var(--gf-muted)' }}>
             Pause this membership for a set period. The frozen days are credited back to the end date when you resume.
@@ -92,14 +97,14 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
             {sub.pause_start && sub.pause_end ? <> They asked for <strong>{fmtDate(sub.pause_start)} → {fmtDate(sub.pause_end)}</strong>.</> : null}
             {' '}Confirm or adjust the window to approve.
           </p>
-          <form action={approveAction} style={{ marginBottom: 10 }}>
+          <form {...approveKeep} action={approveAction} style={{ marginBottom: 10 }}>
             <input type="hidden" name="subId" value={sub.id} />
             <DateWindow start={sub.pause_start} end={sub.pause_end} />
             <button className="gf-btn gf-btn-primary gf-btn-sm" disabled={approvePending}>
               <Pause strokeWidth={1.9} size={15} /> {approvePending ? 'Approving…' : 'Approve freeze'}
             </button>
           </form>
-          <form action={denyAction}>
+          <form {...denyKeep} action={denyAction}>
             <input type="hidden" name="subId" value={sub.id} />
             <button className="gf-btn gf-btn-secondary gf-btn-sm" disabled={denyPending}>
               <ThumbsDown strokeWidth={1.9} size={15} /> {denyPending ? 'Denying…' : 'Deny request'}

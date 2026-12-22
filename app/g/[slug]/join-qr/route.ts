@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { adminOrNull } from '@/lib/email/recipients';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { isOfflineGym } from '@/lib/gym-status';
 
@@ -33,15 +33,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   // rather than minting a code that leads nowhere.
   if (!SLUG_RE.test(slug)) return new Response('Not found', { status: 404 });
 
-  let gym: { status: string | null } | null = null;
-  try {
-    const admin = createAdminClient();
-    const { data } = await admin.from('gyms').select('status').eq('slug', slug).maybeSingle();
-    gym = data ?? null;
-  } catch {
-    const supabase = await createClient();
-    const { data } = await supabase.from('gyms').select('status').eq('slug', slug).maybeSingle();
-    gym = data ?? null;
+  const db = adminOrNull() ?? await createClient();
+  const { data: gym, error } = await db.from('gyms').select('status').eq('slug', slug).maybeSingle();
+  if (error) {
+    // Not "no such gym": the code would vanish from a page, or from a poster
+    // someone is having printed, and nothing would ask again.
+    console.error('[join-qr] gym could not be read:', error.code, error.message);
+    return new Response('Try again in a moment', { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } });
   }
   if (!gym || isOfflineGym(gym)) return new Response('Not found', { status: 404 });
 

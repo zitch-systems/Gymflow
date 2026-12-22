@@ -1,11 +1,12 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Check, AlertCircle, PauseCircle, PlayCircle, Hourglass, Repeat } from 'lucide-react';
 import {
   setGymStatus, extendGymTrial, setGymSubscription, type CommissionState,
 } from '@/lib/actions/platform-gym';
 import { PLATFORM_PLANS, PLAN_TIERS } from '@/lib/platform-plans';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: CommissionState = { ok: false, error: null };
 
@@ -30,9 +31,11 @@ export function GymControls({
   plan: string | null;
   subscriptionStatus: string;
 }) {
-  const [statusState, statusAction, statusPending] = useActionState(setGymStatus, INIT);
-  const [trialState, trialAction, trialPending] = useActionState(extendGymTrial, INIT);
-  const [subState, subAction, subPending] = useActionState(setGymSubscription, INIT);
+  const [statusState, statusAction, statusPending] = useServerAction(setGymStatus, INIT);
+  const [trialState, trialAction, trialPending] = useServerAction(extendGymTrial, INIT, { notTwice: true });
+  const [subState, subAction, subPending] = useServerAction(setGymSubscription, INIT);
+  const trialKeep = useKeepFormValues(trialState);
+  const subKeep = useKeepFormValues(subState);
 
   return (
     <div className="panel actions-panel">
@@ -77,7 +80,7 @@ export function GymControls({
       <Feedback state={statusState} />
 
       {/* Extend trial */}
-      <form action={trialAction} className="act-form">
+      <form {...trialKeep} action={trialAction} className="act-form">
         {/* maxWidth: .af-grid is auto-fit/1fr, so a lone field stretches the
             whole panel — a 1000px-wide box for a two-digit day count. */}
         <div className="af-grid" style={{ maxWidth: 220 }}>
@@ -94,7 +97,7 @@ export function GymControls({
       </form>
 
       {/* Subscription override */}
-      <form action={subAction} className="act-form">
+      <form {...subKeep} action={subAction} className="act-form">
         <div className="af-grid">
           <label>
             Plan

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Users, GraduationCap, Banknote, Crown, Shield, ScanLine, UserPlus } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll, loadExtra } from '@/lib/load';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PayoutQueue, type QueuedPayout } from '@/components/admin/payout-queue';
 import { StaffManager, type StaffRow } from '@/components/admin/staff-manager';
@@ -24,7 +25,7 @@ export default async function AdminStaff() {
   const { user: me, gym } = await requireStaff(MANAGER_ROLES);
   const supabase = await createClient();
 
-  const [{ data: staff, error: staffError }, { data: openPayouts, error: openPayoutsError }, { data: invites }] = await Promise.all([
+  const [{ data: staff }, { data: openPayouts }, openInvites] = await loadAll([
     // All staff — active AND deactivated — so managers can reactivate.
     supabase.from('gym_staff_links')
       .select('user_id, role, is_active, joined_at')
@@ -35,13 +36,11 @@ export default async function AdminStaff() {
       .order('requested_at', { ascending: true }),
     // Open invites to existing accounts (staff_invites RLS: owner/manager of
     // this gym). A failure here hides the panel rather than the page.
-    supabase.from('staff_invites')
+    loadExtra('the open staff invites', supabase.from('staff_invites')
       .select('id, email, full_name, role, created_at, expires_at')
       .eq('gym_id', gym.id).is('accepted_at', null).is('revoked_at', null)
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })),
   ]);
-
-  if (staffError || openPayoutsError) throw new Error('Could not load this page. Please retry.');
 
   const ids = [...new Set([
     ...(staff ?? []).map((s) => s.user_id),
@@ -54,7 +53,7 @@ export default async function AdminStaff() {
   // client where no service-role key is set.
   const profileReader = (() => { try { return createAdminClient(); } catch { return supabase; } })();
   const { data: profiles } = ids.length
-    ? await profileReader.from('profiles').select('id, full_name, email').in('id', ids)
+    ? await load(profileReader.from('profiles').select('id, full_name, email').in('id', ids))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const pById = new Map((profiles ?? []).map((p) => [p.id, p]));
 
@@ -77,7 +76,7 @@ export default async function AdminStaff() {
     return { id: s.user_id, name, email: p?.email ?? null, initial: name.charAt(0).toUpperCase(), role: s.role as string, isActive: s.is_active !== false };
   });
   const activeRows = rows.filter((r) => r.isActive);
-  const pendingInvites: PendingInviteRow[] = ((invites ?? []) as {
+  const pendingInvites: PendingInviteRow[] = ((openInvites?.data ?? []) as {
     id: string; email: string; full_name: string | null; role: string; created_at: string; expires_at: string;
   }[]).map((i) => ({ id: i.id, email: i.email, name: i.full_name, role: i.role, createdAt: i.created_at, expiresAt: i.expires_at }));
 

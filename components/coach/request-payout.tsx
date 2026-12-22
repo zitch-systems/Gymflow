@@ -1,8 +1,10 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { AlertCircle, Check, HandCoins } from 'lucide-react';
 import { requestPayout, type ActionState } from '@/lib/actions/payouts';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -10,8 +12,9 @@ const INIT: ActionState = { ok: false, error: null };
 // server re-validates everything (available balance, bank details, one open
 // request at a time); `available`/`hasBank`/`hasOpen` here only shape the UI.
 export function RequestPayout({ available, hasBank, hasOpen }: { available: number; hasBank: boolean; hasOpen: boolean }) {
-  const [state, action, pending] = useActionState(requestPayout, INIT);
+  const [state, action, pending] = useServerAction(requestPayout, INIT);
   const [open, setOpen] = useState(false);
+  const keep = useKeepFormValues(state);
 
   if (state.ok) {
     return (
@@ -37,7 +40,7 @@ export function RequestPayout({ available, hasBank, hasOpen }: { available: numb
           <HandCoins strokeWidth={1.9} size={15} /> Request payout
         </button>
       ) : (
-        <form action={action} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <form {...keep} action={action} aria-busy={pending} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <input
             name="amount" type="number" min="1" max={available} step="1" required
             defaultValue={available} className="gf-input" style={{ width: 140 }}
@@ -50,7 +53,7 @@ export function RequestPayout({ available, hasBank, hasOpen }: { available: numb
         </form>
       )}
       {state.error && (
-        <p className="act-fb err" style={{ marginTop: 8 }} aria-live="polite">
+        <p className="act-fb err" role="alert" style={{ marginTop: 8 }}>
           <AlertCircle size={15} strokeWidth={2} /> {state.error}
         </p>
       )}

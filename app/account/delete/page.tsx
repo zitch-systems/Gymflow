@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { LogoMark } from '@/components/ui/logo';
+import { actionError } from '@/lib/action-error';
 import { getUser } from '@/lib/auth/dal';
 import { ACCOUNT_DELETION_MESSAGE, getAccountDeletionRequest } from '@/lib/account-deletion';
 import { AccountDeletionForm } from './deletion-form';
@@ -13,7 +14,7 @@ export default async function AccountDeletionPage() {
   let initial: DeletionState = { ok: false, error: null };
   if (user) {
     try { initial = { ok: false, error: null, request: await getAccountDeletionRequest(user.id) }; }
-    catch { initial = { ok: false, error: 'We could not load request status. You can retry below.' }; }
+    catch (e) { initial = { ok: false, error: actionError(e, 'We could not load request status. You can retry below.') }; }
   }
   return (
     <main id="main-content" className="formside" style={{ minHeight: '100vh' }}>

@@ -1,7 +1,7 @@
 'use server';
 
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import { actionError } from '@/lib/action-error';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { gymCanUse, gymHasFeature, memberLockedMessage } from '@/lib/entitlements';
@@ -44,8 +44,7 @@ export async function bookClass(_prev: BookState, formData: FormData): Promise<B
     if (res.ok) { revalidatePath('/classes'); revalidatePath('/dashboard'); }
     return res;
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -59,7 +58,6 @@ export async function cancelBooking(_prev: BookState, formData: FormData): Promi
     if (res.ok) { revalidatePath('/classes'); revalidatePath('/dashboard'); }
     return res;
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

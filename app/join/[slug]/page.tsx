@@ -1,15 +1,14 @@
 import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadExtra } from '@/lib/load';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { adminOrNull } from '@/lib/email/recipients';
+import { isUuid } from '@/lib/uuid';
 import { isOfflineGym } from '@/lib/gym-status';
 import { fmt12Hr } from '@/lib/format';
 import { classIntent } from '@/lib/join-class';
 import { JoinClient, type JoinClass } from './join-client';
-
-// Plan ids arrive from a query string — validate the shape before it reaches a
-// query, the same guard the admin member actions use.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -27,11 +26,11 @@ const loadGym = cache(async (slug: string) => {
   // works if that RLS ever tightens.
   try {
     const admin = createAdminClient();
-    const { data } = await admin.from('gyms').select(cols).eq('slug', slug).maybeSingle();
+    const { data } = await load(admin.from('gyms').select(cols).eq('slug', slug).maybeSingle());
     return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
   } catch {
     const supabase = await createClient();
-    const { data } = await supabase.from('gyms').select(cols).eq('slug', slug).maybeSingle();
+    const { data } = await load(supabase.from('gyms').select(cols).eq('slug', slug).maybeSingle());
     return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
   }
 });
@@ -65,18 +64,16 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   // way here, so every plan button led to an identical screen. Look it up and
   // show it back — scoped to THIS gym and to active plans, so a hand-edited id
   // can't surface another gym's pricing.
-  let plan: { name: string; price: number | null; duration_months: number | null; duration_days: number | null; trainer_addon_enabled: boolean | null; trainer_addon_price: number | null } | null = null;
-  if (planId && UUID_RE.test(planId)) {
-    try {
-      const admin = createAdminClient();
-      const { data } = await admin
+  // The form works without the label, so not finding it stops nothing.
+  const admin = adminOrNull();
+  const chosen = admin && isUuid(planId)
+    ? await loadExtra('the chosen plan', admin
         .from('membership_plans')
         .select('name, price, duration_months, duration_days, trainer_addon_enabled, trainer_addon_price')
         .eq('id', planId).eq('gym_id', gym.id).eq('is_active', true)
-        .maybeSingle();
-      plan = (data as typeof plan) ?? null;
-    } catch { /* no service key — the join still works, just without the label */ }
-  }
+        .maybeSingle())
+    : null;
+  const plan = chosen?.data ?? null;
 
   // "Book" on the landing page's timetable sends the class along. Same rules as
   // the plan: this gym's active slots only, so a hand-edited id can't surface
@@ -84,20 +81,17 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   // still joins, they just land on the dashboard.
   let joinClass: JoinClass | null = null;
   const classId = classIntent(sp.class);
-  if (classId) {
-    try {
-      const admin = createAdminClient();
-      const { data } = await admin
-        .from('class_schedules')
-        .select('id, day_of_week, start_time, classes(name)')
-        .eq('id', classId).eq('gym_id', gym.id).eq('is_active', true)
-        .maybeSingle();
-      const row = data as { id: string; day_of_week: number | null; start_time: string | null; classes: { name: string | null } | null } | null;
-      if (row?.classes?.name) {
-        const day = row.day_of_week != null ? DAYS[row.day_of_week] ?? null : null;
-        joinClass = { id: row.id, name: row.classes.name, when: [day, row.start_time ? fmt12Hr(row.start_time.slice(0, 5)) : null].filter(Boolean).join(' · ') };
-      }
-    } catch { /* no service key — the join still works, just without the class */ }
+  if (admin && classId) {
+    const slot = await loadExtra('the chosen class', admin
+      .from('class_schedules')
+      .select('id, day_of_week, start_time, classes(name)')
+      .eq('id', classId).eq('gym_id', gym.id).eq('is_active', true)
+      .maybeSingle());
+    const row = slot?.data as { id: string; day_of_week: number | null; start_time: string | null; classes: { name: string | null } | null } | null | undefined;
+    if (row?.classes?.name) {
+      const day = row.day_of_week != null ? DAYS[row.day_of_week] ?? null : null;
+      joinClass = { id: row.id, name: row.classes.name, when: [day, row.start_time ? fmt12Hr(row.start_time.slice(0, 5)) : null].filter(Boolean).join(' · ') };
+    }
   }
 
   return <JoinClient slug={slug} gymName={gym.name} logoUrl={gym.logo_url} currentEmail={user?.email ?? null} plan={plan} joinClass={joinClass} />;

@@ -27,6 +27,13 @@ describe('coach attendance requests', () => {
     expect(mark).toHaveBeenCalledTimes(2);
   });
 
+  it('lets a redirect to sign in through, and tries no more sessions', async () => {
+    const signIn = Object.assign(new Error('NEXT_REDIRECT'), { digest: 'NEXT_REDIRECT;replace;/login;307;' });
+    const mark = vi.fn().mockRejectedValue(signIn);
+    await expect(saveAttendance(sessions.slice(0, 2), 'completed', mark)).rejects.toBe(signIn);
+    expect(mark).toHaveBeenCalledTimes(1);
+  });
+
   it('turns a transport error into retry feedback without claiming success', async () => {
     const mark = vi.fn().mockRejectedValue(new Error('Network failed'));
     const result = await saveAttendance([sessions[0]], 'no_show', mark);

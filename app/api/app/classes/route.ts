@@ -35,7 +35,7 @@ export async function GET(req: Request) {
       // lib/member-bookings.ts.
       loadMemberBookings(supabase, gym.id, user.id, watDateISO()),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: classes }, { data: schedules }, { data: bookings }] = results;
 
     const classMap = new Map(((classes ?? []) as ClassRow[]).map((c) => [c.id, c]));
@@ -77,8 +77,8 @@ export async function GET(req: Request) {
         };
       }),
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }
 
@@ -120,7 +120,6 @@ export async function POST(req: Request) {
 
     return json({ error: 'Unknown action.' }, 400);
   } catch (e) {
-    console.error(`[app/classes] ${(e as Error).message}`);
-    return dataUnavailable();
+    return dataUnavailable(e);
   }
 }

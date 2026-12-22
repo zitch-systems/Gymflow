@@ -6,6 +6,7 @@ import { requireAdminStaff, getProfile, getStaffGyms, getGymBillingStatus, ADMIN
 import { gymBillingState, isBlocked, isPlanTier, isBillingCycle, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
 import { initialsOf, roleLabel } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
+import { loadExtra } from '@/lib/load';
 import { isOfflineGym } from '@/lib/gym-status';
 
 // The gate hits Supabase on every /admin/* request; allow headroom for a
@@ -49,15 +50,15 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const supabase = await createClient();
   // Pending freeze requests — surfaced as a badge on the Members nav item so
   // staff can see "there's a request waiting" without opening every profile.
-  const [profile, staffGyms, freezeCountRes] = await Promise.all([
+  const [profile, staffGyms, freezes] = await Promise.all([
     getProfile(),
     getStaffGyms(ADMIN_ROLES),
-    supabase.from('member_subscriptions').select('id', { head: true, count: 'exact' })
-      .eq('gym_id', gym.id).eq('status', 'pause_requested'),
+    loadExtra('the freeze request count', supabase.from('member_subscriptions').select('id', { head: true, count: 'exact' })
+      .eq('gym_id', gym.id).eq('status', 'pause_requested')),
   ]);
   const name = profile?.full_name?.trim() || user.email?.split('@')[0] || roleLabel(role);
   const meta = `${gym.city ? `${gym.city} · ` : ''}${gym.slug}.gymflow.ng`;
-  const pendingFreezes = freezeCountRes.count ?? 0;
+  const pendingFreezes = freezes?.count ?? 0;
 
   return (
     <AdminShell

@@ -1,10 +1,12 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireMember, requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { requestMemberFreeze } from '@/lib/member-freeze-core';
 import { logAudit } from '@/lib/audit';
 import { firstName, fmtDate, watDateISO } from '@/lib/format';
@@ -60,9 +62,9 @@ type StaffGym = Awaited<ReturnType<typeof requireStaff>>['gym'];
  * every freeze. Staff read their own members' profiles under the existing RLS
  * policy, so no service role is involved.
  *
- * Swallows everything by design. A freeze is already written by the time this
- * runs, and a Resend outage must not turn a completed action into an error the
- * member's membership state doesn't match.
+ * Never fails the action: the freeze is already written by the time this runs,
+ * and a Resend outage must not turn a completed action into an error the
+ * member's membership state doesn't match. What went wrong is logged.
  */
 async function mailMember(
   supabase: Sb,
@@ -73,8 +75,8 @@ async function mailMember(
 ): Promise<void> {
   if (!memberId || !process.env.RESEND_API_KEY) return;
   try {
-    const { data } = await supabase
-      .from('profiles').select('email, full_name, notification_email').eq('id', memberId).maybeSingle();
+    const { data } = await load(supabase
+      .from('profiles').select('email, full_name, notification_email').eq('id', memberId).maybeSingle());
     const email = (data?.email ?? '').trim();
     if (!email) return;
     await sendGymEmail({
@@ -84,7 +86,9 @@ async function mailMember(
       category: spec.category,
       ...build(firstName(data?.full_name)),
     });
-  } catch { /* bonus channel */ }
+  } catch (e) {
+    console.error('[freeze] member could not be told by email:', redactOperationalText((e as Error).message, 300));
+  }
 }
 
 // Web and native requests use the same scoped, concurrency-checked write.
@@ -99,8 +103,8 @@ export async function requestFreeze(_prev: ActionState, formData: FormData): Pro
       revalidatePath('/dashboard/profile');
     }
     return result;
-  } catch {
-    return { ok: false, error: 'Your freeze request could not be saved. Please try again.' };
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'Your freeze request could not be saved. Please try again.') };
   }
 }
 
@@ -129,9 +133,9 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
   try {
     const { user, gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();
-    const { data: sub } = await supabase
+    const { data: sub } = await load(supabase
       .from('member_subscriptions').select('id, status, member_id')
-      .eq('id', subId).eq('gym_id', gym.id).maybeSingle();
+      .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'active') return { ok: false, error: 'Only an active membership can be frozen.' };
 
@@ -167,8 +171,7 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: `Frozen ${win.start} → ${win.end}.` };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -185,9 +188,9 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     // status to sanity-check the transition. pause_reason is the member's own
     // words from the request — the approval mail quotes it back so the member
     // can see which request was approved.
-    const { data: sub } = await supabase
+    const { data: sub } = await load(supabase
       .from('member_subscriptions').select('id, status, member_id, pause_reason')
-      .eq('id', subId).eq('gym_id', gym.id).maybeSingle();
+      .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'pause_requested') return { ok: false, error: 'No pending freeze request on this membership.' };
 
@@ -221,8 +224,7 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: 'Membership frozen.' };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -234,9 +236,9 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
     const supabase = await createClient();
     // end_date comes along because the refusal mail's whole reassurance is that
     // it hasn't moved.
-    const { data: sub } = await supabase
+    const { data: sub } = await load(supabase
       .from('member_subscriptions').select('id, status, member_id, end_date')
-      .eq('id', subId).eq('gym_id', gym.id).maybeSingle();
+      .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'pause_requested') return { ok: false, error: 'No pending freeze request on this membership.' };
 
@@ -272,8 +274,7 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: 'Freeze request denied.' };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -317,7 +318,6 @@ export async function resumeFreeze(_prev: ActionState, formData: FormData): Prom
         : 'Resumed. No paid days were available to restore.',
     };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

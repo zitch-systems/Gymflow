@@ -1,7 +1,7 @@
 import { LogOut } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { PlanCards } from '@/components/admin/plan-cards';
 import type { BillingState, BillingCycle, PlanTier } from '@/lib/platform-plans';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 // Full-screen access wall rendered by the admin layout when the gym's GymFlow
 // subscription is lapsed (trial_expired) or cancelled. Nothing else in /admin is
@@ -26,11 +26,11 @@ export function BillingWall({ state, gymName, currentTier, currentCycle, canMana
         </div>
         {canManageBilling && <PlanCards currentTier={currentTier} currentCycle={currentCycle} allowCurrentPlan />}
         <div style={{ textAlign: 'center', marginTop: 20 }}>
-          <form action={signOut}>
+          <SignOutForm>
             <button type="submit" className="gf-btn gf-btn-ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <LogOut size={15} strokeWidth={1.8} /> Sign out
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </div>

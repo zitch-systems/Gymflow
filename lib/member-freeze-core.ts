@@ -1,7 +1,9 @@
 import 'server-only';
+import { UserError } from '@/lib/action-error';
 import type { AppSupabase } from '@/lib/api-app';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { redactOperationalText } from '@/lib/operational-core';
 import { fmtDate, watDateISO } from '@/lib/format';
 import { getContact, getGymStaffEmails } from '@/lib/email/recipients';
 import { platformAppUrl, sendPlatformEmail } from '@/lib/email/send';
@@ -36,7 +38,7 @@ export async function memberMembershipState(supabase: AppSupabase, userId: strin
     .eq('member_id', userId).eq('gym_id', gym.id)
     .in('status', ['active', 'pause_requested', 'paused', 'past_due'])
     .order('end_date', { ascending: false }).limit(1).maybeSingle();
-  if (error) throw new Error('Membership could not be loaded. Please try again.');
+  if (error) throw new UserError('Membership could not be loaded. Please try again.');
   const today = watDateISO();
   const enabled = gym.member_freeze_enabled !== false;
   let unavailable: string | null = null;
@@ -91,7 +93,10 @@ export async function requestMemberFreeze(
         ...freezeRequested({ gymName: gym.name, memberName: me?.fullName?.trim() || me?.email || 'A member',
           startDate: fmtDate(win.start), endDate: fmtDate(win.end), reason: reason || null,
           reviewUrl: platformAppUrl(`/admin/members/${userId}`) }) });
-    } catch { /* A notice failure must not undo a saved request. */ }
+    } catch (e) {
+      // A notice failure must not undo a saved request.
+      console.error('[freeze] staff could not be told by email:', redactOperationalText((e as Error).message, 300));
+    }
   }
   return { ok: true, error: null, message: 'Freeze requested. Staff will review shortly.' };
 }

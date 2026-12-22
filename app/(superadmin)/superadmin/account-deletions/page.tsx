@@ -1,5 +1,6 @@
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { load, loadAll } from '@/lib/load';
 import type { AccountDeletionQueueRow } from '@/lib/account-deletion';
 import { fmtDateTime } from '@/lib/format';
 import { DeletionReviewForm } from './review-form';
@@ -11,15 +12,13 @@ export default async function AccountDeletionsPage() {
   await requirePlatformAdmin();
   const admin = createAdminClient();
   const columns = 'id, subject_id, status, requested_at, due_at, completed_at, updated_at';
-  const [open, recent] = await Promise.all([
+  const [open, recent] = await loadAll([
     admin.from('account_deletion_requests').select(columns).neq('status', 'completed').order('due_at').limit(100),
     admin.from('account_deletion_requests').select(columns).eq('status', 'completed').order('completed_at', { ascending: false }).limit(20),
   ]);
-  if (open.error || recent.error) throw new Error('Account deletion requests could not be loaded. Please retry.');
   const requests = [...(open.data ?? []), ...(recent.data ?? [])] as unknown as AccountDeletionQueueRow[];
   const ids = [...new Set(requests.map((row) => row.subject_id))];
-  const profiles = ids.length ? await admin.from('profiles').select('id, full_name, email').in('id', ids) : { data: [], error: null };
-  if (profiles.error) throw new Error('Account identities could not be loaded. Please retry.');
+  const profiles = ids.length ? await load(admin.from('profiles').select('id, full_name, email').in('id', ids)) : { data: [] };
   const identities = new Map((profiles.data ?? []).map((profile) => [profile.id, profile]));
   return <>
     <div className="hdr"><div><span className="pill-plat">Privacy operations</span><h1>Account deletion requests</h1><p>Review daily. Process within the displayed 30-day target, including all gyms and processors.</p></div></div>

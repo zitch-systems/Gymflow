@@ -6,7 +6,7 @@
     // (fetch's RequestInit in lib/paystack.ts and lib/whatsapp/cloud-api.ts).
     // Nothing here runs in a browser; this only stops the test program from
     // type-checking app code against a narrower lib than the app build does.
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "preserve",
     "types": ["node", "vitest/globals"],
     "plugins": []

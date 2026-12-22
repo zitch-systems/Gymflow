@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { unstable_rethrow } from 'next/navigation';
+import Link from 'next/link';
 import { CreditCard, Lock, AlertCircle, Repeat, CalendarClock, UserRoundCheck } from 'lucide-react';
 import { fmtNaira, fmtDate, daysLeft } from '@/lib/format';
 import { startRenewal } from '@/lib/actions/renew';
 import { startAutoRenewal } from '@/lib/actions/member-billing';
-import { planPeriodLabel, planCadenceLabel, monthlyEquivalent, projectRenewalEnd, renewalBase } from '@/lib/plan-duration';
+import { planPeriodLabel, planCadenceLabel, monthlyEquivalent, projectRenewalEnd, renewalBase, renewsEvery } from '@/lib/plan-duration';
 import { offersTrainer, trainerAddonPrice, planTotalPrice } from '@/lib/plan-addon';
+import { callAction } from '@/lib/use-server-action';
 
 export type Plan = {
   id: string; name: string; price: number; duration_days: number | null; duration_months: number; description: string | null;
@@ -33,6 +34,7 @@ export function RenewPicker({
   currentStart = null,
   scheduled = false,
   currentPlanId = null,
+  autoRenewOn = false,
 }: {
   plans: Plan[];
   currentEnd?: string | null;
@@ -40,6 +42,7 @@ export function RenewPicker({
   scheduled?: boolean;
   /** The plan the member is on now — preselected so a renewal doesn't silently switch plans. */
   currentPlanId?: string | null;
+  autoRenewOn?: boolean;
 }) {
   const [picked, setPicked] = useState((plans.find((p) => p.id === currentPlanId) ?? plans[0])?.id ?? '');
   const [autoRenew, setAutoRenew] = useState(false);
@@ -56,6 +59,11 @@ export function RenewPicker({
   const addonPrice = trainerAddonPrice(sel);
   const total = sel ? planTotalPrice(sel, withTrainer) : 0;
 
+  // Only for a plan whose length Paystack can charge for by itself, and not when
+  // it is on already: both are refused at checkout.
+  const renews = sel && !autoRenewOn ? renewsEvery(sel) : null;
+  const recurring = autoRenew && renews !== null;
+
   const activeUntil = currentEnd && daysLeft(currentEnd) > 0 ? currentEnd : null;
   const projectedStart = sel ? renewalBase(currentEnd) : null;
   const projectedEnd = sel ? projectRenewalEnd(currentEnd, sel) : null;
@@ -64,16 +72,9 @@ export function RenewPicker({
     if (!sel) return;
     setErr(null);
     start(async () => {
-      try {
-      const res = autoRenew
-        ? await startAutoRenewal(sel.id, withTrainer)
-        : await startRenewal(sel.id, withTrainer);
+      const res = await callAction(() => (recurring ? startAutoRenewal : startRenewal)(sel.id, withTrainer));
       if (res.ok) window.location.href = res.url; // → Paystack checkout
       else setErr(res.error);
-      } catch (error) {
-        unstable_rethrow(error);
-        setErr('We could not start checkout. Check your connection and try again.');
-      }
     });
   }
 
@@ -123,11 +124,18 @@ export function RenewPicker({
           <span className="rtrainer-pr">{addonPrice > 0 ? `+${fmtNaira(addonPrice)}` : 'Included'}</span>
         </label>
       )}
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', cursor: 'pointer', fontSize: '0.86rem' }}>
-        <input type="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} style={{ margin: 0 }} />
-        <Repeat strokeWidth={1.9} size={15} />
-        <span>Auto-renew every period (cancel anytime from your profile)</span>
-      </label>
+      {autoRenewOn ? (
+        <p style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', fontSize: '0.86rem' }}>
+          <Repeat strokeWidth={1.9} size={15} style={{ flexShrink: 0 }} />
+          <span>Auto-renew is on. You can turn it off in <Link href="/dashboard/profile">your profile</Link>.</span>
+        </p>
+      ) : renews && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', cursor: 'pointer', fontSize: '0.86rem' }}>
+          <input type="checkbox" checked={recurring} onChange={(e) => setAutoRenew(e.target.checked)} style={{ margin: 0 }} />
+          <Repeat strokeWidth={1.9} size={15} style={{ flexShrink: 0 }} />
+          <span>Auto-renew: pay {fmtNaira(total)} now and {renews}, until you turn it off in your profile</span>
+        </label>
+      )}
       {withTrainer && addonPrice > 0 && sel && (
         // Two numbers went into this total; showing only the sum leaves the
         // member checking our arithmetic against the plan price they just read.

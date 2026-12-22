@@ -1,8 +1,8 @@
 'use client';
 
-import { useActionState } from 'react';
 import { AlertCircle, Check, Send, X } from 'lucide-react';
 import { payPayout, rejectPayout, type ActionState } from '@/lib/actions/payouts';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -17,8 +17,8 @@ export type QueuedPayout = {
 };
 
 function Row({ p }: { p: QueuedPayout }) {
-  const [pay, payAction, payPending] = useActionState(payPayout, INIT);
-  const [rej, rejAction, rejPending] = useActionState(rejectPayout, INIT);
+  const [pay, payAction, payPending] = useServerAction(payPayout, INIT);
+  const [rej, rejAction, rejPending] = useServerAction(rejectPayout, INIT);
   const fb = [pay, rej].find((s) => s.error) ?? [pay, rej].find((s) => s.message);
   const inTransit = p.status === 'approved';
 

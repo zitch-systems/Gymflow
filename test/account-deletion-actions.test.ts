@@ -75,8 +75,17 @@ describe('public web account deletion', () => {
     expect((await submitAccountDeletion(initial, form(credentials))).ok).toBe(false);
     expect(mocks.signIn).not.toHaveBeenCalled();
   });
+  it('says to try again when the password could not be checked, not that it is wrong', async () => {
+    mocks.signIn.mockResolvedValue({ data: { user: null, session: null }, error: { message: 'fetch failed', status: 0 } });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const result = await submitAccountDeletion(initial, form(credentials));
+    expect(result.error).toBe('Account deletion requests are temporarily unavailable. Please retry.');
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    log.mockRestore();
+  });
   it('returns a generic credential error and never creates a request', async () => {
-    mocks.signIn.mockResolvedValue({ data: { user: null, session: null }, error: { message: 'unknown email' } });
+    mocks.signIn.mockResolvedValue({ data: { user: null, session: null }, error: { message: 'unknown email', code: 'invalid_credentials', status: 400 } });
     const result = await submitAccountDeletion(initial, form(credentials));
     expect(result.error).toBe('We could not verify that email and password.');
     expect(mocks.request).not.toHaveBeenCalled();

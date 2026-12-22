@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { publicSocialLinks, type SocialPlatform } from '@/lib/social-links';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll, loadExtra } from '@/lib/load';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fmtNaira, fmt12Hr, watNow } from '@/lib/format';
 import { openStateFor, todayHoursLabel } from '@/lib/opening-hours';
@@ -17,7 +18,7 @@ import { ROOT_DOMAIN } from '@/lib/tenant';
 import { ldJson } from '@/lib/ld-json';
 import { accentVars } from '@/lib/accent';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
-import { monthlyEquivalent, planPeriodLabel } from '@/lib/plan-duration';
+import { monthlyEquivalent, planPeriodLabel, renewsEvery } from '@/lib/plan-duration';
 import { LogoMark } from '@/components/ui/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { InstallCards } from '@/components/gym/install-cards';
@@ -85,7 +86,7 @@ const initial = (s: string) => (s.trim()[0] ?? '?').toUpperCase();
 /** `as never` on an rpc NAME collapses the whole builder to `never`, so the two
  *  aggregate functions (which also postdate the generated types) go through this
  *  narrow wrapper instead. */
-type RpcClient = { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown }> };
+type RpcClient = { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }> };
 
 /** Monthly-equivalent price, so "from ₦X/mo" compares a 12-month plan against a
  *  monthly one honestly (§3: lowest PER MONTH, not the cheapest total). */
@@ -103,7 +104,7 @@ const loadGym = cache(async (slug: string) => {
   const { db, privileged } = await getClient();
   // Explicit columns: the public page never needs the private settlement /
   // billing columns, and the signed-in fallback client can't select('*').
-  const { data: gymRow } = await db.from('gyms').select(GYM_COLUMNS).eq('slug', slug).maybeSingle();
+  const { data: gymRow } = await load(db.from('gyms').select(GYM_COLUMNS).eq('slug', slug).maybeSingle());
   if (!gymRow) return null;
   const gym = gymRow as unknown as Gym;
   // A gym GymFlow has switched off has no public page — 404 rather than
@@ -113,50 +114,52 @@ const loadGym = cache(async (slug: string) => {
   const now = watNow();
   const todayDow = now.getUTCDay();
 
-  const [plansRes, hoursRes, zonesRes, schedRes, staffRes, occRes, trafficRes] = await Promise.all([
+  // Prices, opening hours and the timetable are what the page is for: without
+  // one of them it would tell a visitor the gym has no plans, or no classes
+  // today. The rest is left out when it can't be read.
+  const [plansRes, hoursRes, schedRes, zonesRes, staffRes, occRes, trafficRes] = await loadAll([
     db.from('membership_plans').select('id, name, price, duration_months, duration_days, description, features, trainer_addon_enabled, trainer_addon_price')
       .eq('gym_id', gym.id).eq('is_active', true).order('price', { ascending: true }),
     db.from('business_hours').select('day_of_week, open_time, close_time, is_closed')
       .eq('gym_id', gym.id).order('day_of_week', { ascending: true }).order('open_time', { ascending: true }),
-    // `as never` on gym_zones and the two rpcs: all three postdate the generated
-    // lib/database.types.ts, the same pattern webhook_events uses in the Paystack
-    // route. Results are cast to the local row types below.
-    db.from('gym_zones').select('id, name, blurb, photo_path').eq('gym_id', gym.id)
-      .order('sort_order', { ascending: true }).limit(8),
     // Today's timetable, in the order it runs.
     db.from('class_schedules')
       .select('id, start_time, room, class_id, instructor_id, classes(name, duration_minutes, max_capacity, category, instructor)')
       .eq('gym_id', gym.id).eq('is_active', true).eq('day_of_week', todayDow)
       .order('start_time', { ascending: true }),
-    db.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true).limit(6),
-    (db as unknown as RpcClient).rpc('gym_live_occupancy', { p_gym: gym.id }),
-    (db as unknown as RpcClient).rpc('gym_hourly_traffic', { p_gym: gym.id, p_days: 30 }),
+    loadExtra('the gym’s zones', db.from('gym_zones').select('id, name, blurb, photo_path').eq('gym_id', gym.id)
+      .order('sort_order', { ascending: true }).limit(8)),
+    loadExtra('the gym’s coaches', db.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true).limit(6)),
+    loadExtra('the live occupancy', (db as unknown as RpcClient).rpc('gym_live_occupancy', { p_gym: gym.id })),
+    loadExtra('the hourly traffic', (db as unknown as RpcClient).rpc('gym_hourly_traffic', { p_gym: gym.id, p_days: 30 })),
   ]);
 
   // Coach profiles are only readable with the service role (profiles is gated by
   // can_see_profile), so this section is absent rather than empty on the anon path.
-  const coachIds = ((staffRes.data as { user_id: string }[] | null) ?? []).map((s) => s.user_id);
-  const coaches = coachIds.length
-    ? (((await db.from('profiles').select('id, full_name, photo_url, avatar_url, specialisation, bio').in('user_id', coachIds)).data as Coach[] | null) ?? [])
-    : [];
+  const coachIds = (staffRes?.data ?? []).map((s) => s.user_id);
+  const profilesRes = coachIds.length
+    ? await loadExtra('the coaches’ profiles', db.from('profiles').select('id, full_name, photo_url, avatar_url, specialisation, bio').in('id', coachIds))
+    : null;
+  const coaches = (profilesRes?.data ?? []) as Coach[];
 
   // Spot counts need to see other members' bookings — privileged only. Without
-  // it we render the class with no count rather than an inflated one.
+  // it, or when the bookings can't be read, the class is shown with no count
+  // rather than one that calls a full class empty.
   const rawSlots = (schedRes.data ?? []) as unknown as {
     id: string; start_time: string; room: string | null; instructor_id: string | null;
     classes: { name: string; duration_minutes: number | null; max_capacity: number | null; category: string | null; instructor: string | null } | null;
   }[];
-  let bookedBySchedule = new Map<string, number>();
+  let bookedBySchedule: Map<string, number> | null = null;
   if (privileged && rawSlots.length) {
     const todayIso = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
-    const { data: bk } = await db.from('class_bookings')
+    const bookings = await loadExtra('today’s bookings', db.from('class_bookings')
       .select('class_schedule_id')
       .eq('gym_id', gym.id).eq('booking_date', todayIso).eq('status', 'booked')
-      .in('class_schedule_id', rawSlots.map((s) => s.id));
-    bookedBySchedule = ((bk ?? []) as { class_schedule_id: string | null }[]).reduce((m, r) => {
-      if (r.class_schedule_id) m.set(r.class_schedule_id, (m.get(r.class_schedule_id) ?? 0) + 1);
-      return m;
-    }, new Map<string, number>());
+      .in('class_schedule_id', rawSlots.map((s) => s.id)));
+    if (bookings) {
+      bookedBySchedule = new Map();
+      for (const { class_schedule_id: id } of bookings.data ?? []) if (id) bookedBySchedule.set(id, (bookedBySchedule.get(id) ?? 0) + 1);
+    }
   }
 
   const slots: Slot[] = rawSlots
@@ -170,18 +173,18 @@ const loadGym = cache(async (slug: string) => {
       capacity: s.classes!.max_capacity,
       category: s.classes!.category,
       coach: s.classes!.instructor,
-      booked: privileged ? (bookedBySchedule.get(s.id) ?? 0) : null,
+      booked: bookedBySchedule ? (bookedBySchedule.get(s.id) ?? 0) : null,
     }));
 
   return {
     gym,
     plans: (plansRes.data as Plan[] | null) ?? [],
     hours: (hoursRes.data as Hours[] | null) ?? [],
-    zones: (zonesRes.data as unknown as Zone[] | null) ?? [],
+    zones: (zonesRes?.data ?? []) as Zone[],
     coaches: coaches.filter((c) => (c.full_name ?? '').trim()),
     slots,
-    inNow: typeof occRes.data === 'number' ? (occRes.data as number) : null,
-    traffic: (trafficRes.data as unknown as { hour_of_day: number; visits: number }[] | null) ?? [],
+    inNow: typeof occRes?.data === 'number' ? occRes.data : null,
+    traffic: (trafficRes?.data as { hour_of_day: number; visits: number }[] | null | undefined) ?? [],
     now,
   };
 });
@@ -519,9 +522,9 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                     {best && <span className="tag">Best value</span>}
                     <div className="pn">{p.name}</div>
                     <div className="amt">{p.price != null ? fmtNaira(Number(p.price)) : '—'}<small>{planPeriod(p)}</small></div>
-                    {pm != null && (p.duration_months ?? 0) > 1
+                    {pm != null && (p.duration_days ? p.duration_days > 31 : (p.duration_months ?? 0) > 1)
                       ? <div className="save">{fmtNaira(Math.round(pm))}/mo</div>
-                      : <div className="save plain">Rolling · cancel anytime</div>}
+                      : <div className="save plain">{renewsEvery(p) ? 'Auto-renew is optional' : 'One-off payment'}</div>}
                     {p.description && <p className="pd">{p.description}</p>}
                     {feats.length > 0 && (
                       <ul>{feats.map((f, i) => <li key={i}><Check strokeWidth={1.75} /> {f}</li>)}</ul>
@@ -547,8 +550,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
               })}
             </div>
             {/* "Instant activation" and "cancel from your phone" are already in the
-                hero, and each rolling plan says it can be cancelled, so this
-                line only adds what the cards don't: how payment works. */}
+                hero, so this line only adds what isn't said yet: how payment works. */}
             <p className="paynote">
               <ShieldCheck strokeWidth={1.75} /> Payments secured by Paystack, in Naira
               {gym.joining_fee != null && Number(gym.joining_fee) === 0 && <><span aria-hidden="true">·</span> No joining fee</>}

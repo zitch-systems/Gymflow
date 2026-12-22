@@ -1,6 +1,6 @@
 import { LogOut, ShieldAlert, Mail } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { supportAddress } from '@/lib/email/brand';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 // Full-screen wall for a gym GymFlow has switched off (gyms.status =
 // 'suspended' | 'terminated', set from /superadmin/gyms/[id]).
@@ -59,11 +59,11 @@ export function SuspendedWall({ gymName, audience = 'staff' }: { gymName: string
               <Mail size={15} strokeWidth={1.9} /> Contact support
             </a>
           )}
-          <form action={signOut}>
+          <SignOutForm>
             <button type="submit" className="gf-btn gf-btn-ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <LogOut size={15} strokeWidth={1.8} /> Sign out
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </div>

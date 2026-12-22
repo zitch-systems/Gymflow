@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const { supabase, user, gym } = auth.ctx;
   try {
     return json({ gym: { id: gym.id, name: gym.name }, ...await getWaiverState(supabase, user.id, gym) });
-  } catch { return dataUnavailable(); }
+  } catch (e) { return dataUnavailable(e); }
 }
 
 export async function POST(req: Request) {
@@ -28,6 +28,6 @@ export async function POST(req: Request) {
     return json({ gym: { id: gym.id, name: gym.name }, ...state });
   } catch (error) {
     if (error instanceof WaiverChangedError) return json({ error: error.message, code: error.code }, 409);
-    return dataUnavailable();
+    return dataUnavailable(error);
   }
 }

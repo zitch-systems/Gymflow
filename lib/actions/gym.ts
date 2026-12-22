@@ -1,15 +1,18 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { loadAll, loadExtra, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { createSubaccount, resolveAccount, DEFAULT_PLATFORM_COMMISSION_PCT } from '@/lib/paystack';
 import { rateLimit } from '@/lib/rate-limit';
 import { storagePathFromPublicUrl } from '@/lib/format';
+import { GYM_NAME_MAX } from '@/lib/tenant';
 import { checkImage } from '@/lib/upload-image';
 import { cacDocError, parseCacNumber } from '@/lib/cac';
 import { normalizeWebsite } from '@/lib/website-url';
@@ -35,14 +38,17 @@ export async function verifyBankAccount(accountNumber: string, bankCode: string)
   if (!/^\d{10}$/.test(accountNumber) || !/^\d{3,6}$/.test(bankCode)) {
     return { ok: false, error: 'Enter a 10-digit account number and pick a bank.' };
   }
-  if (!process.env.PAYSTACK_SECRET_KEY) return { ok: false, error: 'Payments are not configured yet.' };
-  const { user } = await requireStaff(MANAGER_ROLES);
-  // Each call resolves a real account name at Paystack — throttle per user so
-  // the endpoint can't be scripted into an account-name enumeration oracle.
-  if (!(await rateLimit(`verify-bank:user:${user.id}`, 10, 600))) {
-    return { ok: false, error: 'Too many lookups — wait a few minutes and try again.' };
+  try {
+    const { user } = await requireStaff(MANAGER_ROLES);
+    // Each call resolves a real account name at Paystack — throttle per user so
+    // the endpoint can't be scripted into an account-name enumeration oracle.
+    if (!(await rateLimit(`verify-bank:user:${user.id}`, 10, 600))) {
+      return { ok: false, error: 'Too many lookups — wait a few minutes and try again.' };
+    }
+    return await resolveAccount(accountNumber, bankCode);
+  } catch (e) {
+    return { ok: false, error: actionError(e) };
   }
-  return resolveAccount(accountNumber, bankCode);
 }
 
 // NOTE: the old savePayout action (single bank-on-file + locked change-request
@@ -69,7 +75,7 @@ async function mailPayoutReview(
 ): Promise<void> {
   if (!process.env.RESEND_API_KEY) return;
   try {
-    const [{ data: gym }, owners] = await Promise.all([
+    const [{ data: gym }, owners] = await loadAll([
       db.from('gyms').select('name').eq('id', req.gym_id).maybeSingle(),
       getGymOwnerEmails(db, req.gym_id),
     ]);
@@ -86,7 +92,10 @@ async function mailPayoutReview(
       }),
       template: 'payout_account_reviewed',
     });
-  } catch { /* the decision is recorded either way */ }
+  } catch (e) {
+    // The decision is recorded either way.
+    console.error('[payout-review] owners could not be told by email:', redactOperationalText((e as Error).message, 300));
+  }
 }
 
 export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: FormData): Promise<ReviewPayoutState> {
@@ -103,7 +112,8 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     const db = createAdminClient();
 
     const { data: req, error: rErr } = await db.from('payout_change_requests').select('*').eq('id', requestId).maybeSingle();
-    if (rErr || !req) return { ok: false, error: rErr?.message ?? 'Request not found.' };
+    if (rErr) return { ok: false, error: friendlyDbError(rErr) };
+    if (!req) return { ok: false, error: 'Request not found.' };
     const r = req as unknown as {
       id: string; gym_id: string; bank_name: string; bank_code: string;
       account_number: string; account_name: string; name_matches: boolean; status: string;
@@ -128,7 +138,8 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
       return { ok: false, error: 'Account name doesn’t match the business name. Tick "allow name mismatch" to approve anyway.' };
     }
     const { data: gymRow, error: gErr } = await db.from('gyms').select('name, platform_commission_pct').eq('id', r.gym_id).maybeSingle();
-    if (gErr || !gymRow) return { ok: false, error: gErr?.message ?? 'Gym not found.' };
+    if (gErr) return { ok: false, error: friendlyDbError(gErr) };
+    if (!gymRow) return { ok: false, error: 'Gym not found.' };
     const commission = (gymRow as { platform_commission_pct: number | null }).platform_commission_pct;
     const gymName = (gymRow as { name: string }).name;
 
@@ -162,8 +173,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -172,7 +182,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
 export async function updateGym(_prev: GymSaveState, formData: FormData): Promise<GymSaveState> {
   const name = String(formData.get('name') ?? '').trim();
   if (!name) return { ok: false, error: 'Gym name is required.' };
-  if (name.length > 80) return { ok: false, error: 'Gym name must be 80 characters or fewer.' };
+  if (name.length > GYM_NAME_MAX) return { ok: false, error: `Gym name must be ${GYM_NAME_MAX} characters or fewer.` };
   // Amenities post as a comma-separated string; store as a trimmed, de-duped array.
   const amenities = Array.from(new Set(
     String(formData.get('amenities') ?? '').split(',').map((a) => a.trim().slice(0, 40)).filter(Boolean),
@@ -240,8 +250,7 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -287,8 +296,7 @@ export async function updateMarketing(_prev: GymSaveState, formData: FormData): 
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -338,8 +346,7 @@ export async function uploadGymPhotos(_prev: GymSaveState, formData: FormData): 
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -361,14 +368,13 @@ export async function removeGymPhoto(_prev: GymSaveState, formData: FormData): P
     // Best-effort storage cleanup, and only under this gym's gallery folder.
     const path = storagePathFromPublicUrl(url);
     if (path && path.startsWith(`${gym.id}/gallery/`) && !path.includes('..')) {
-      try { await supabase.storage.from('gym-assets').remove([path]); } catch { /* leave the object */ }
+      await saveExtra('the removal of a gallery photo', supabase.storage.from('gym-assets').remove([path]));
     }
     logAudit({ action: 'gym_photo_removed', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id });
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -437,8 +443,7 @@ export async function saveBusinessHours(_prev: GymSaveState, formData: FormData)
     revalidatePath(`/g/${gym.slug}`);
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -463,8 +468,7 @@ export async function updateNotifications(_prev: GymSaveState, formData: FormDat
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -498,14 +502,13 @@ export async function uploadLogo(_prev: GymSaveState, formData: FormData): Promi
     // replaces so re-uploads don't accumulate orphans. Best-effort.
     const oldPath = storagePathFromPublicUrl((gym as { logo_url?: string | null }).logo_url);
     if (oldPath && oldPath !== path) {
-      try { await storage.storage.from('gym-assets').remove([oldPath]); } catch { /* orphan tolerable */ }
+      await saveExtra('the removal of a replaced logo', storage.storage.from('gym-assets').remove([oldPath]));
     }
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     try { revalidatePath('/dashboard', 'layout'); } catch { /* member-app cache is idempotent */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -537,20 +540,20 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
     // client's file name — a stored name should never disagree with its type.
     const ext = CAC_EXT[file.type] ?? 'pdf';
     const path = `${gym.id}/cac-certificate-${Date.now()}.${ext}`;
+    // The document this one replaces. A private gym column, so it comes from
+    // the owner/manager-only RPC and not the session's gym row; read before
+    // anything is stored, so a failed read leaves nothing behind.
+    const oldPath = (await getGymPrivateSettings(gym.id))?.cac_certificate_path ?? null;
     const { error: upErr } = await supabase.storage.from('gym-docs').upload(path, file, { contentType: file.type, upsert: false });
     if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
 
-    const prevPath = (await getGymPrivateSettings(gym.id))?.cac_certificate_path ?? null;
     const { error } = await supabase.from('gyms').update({ cac_certificate_path: path } as never).eq('id', gym.id);
     if (error) return { ok: false, error: friendlyDbError(error) };
 
     // Drop the document this one replaces — a superseded certificate is a
     // liability to keep, not an asset. Best-effort.
-    // The previous path was read before this write: it's a private gym column,
-    // so it comes from the owner/manager-only RPC, not the session's gym row.
-    const oldPath = prevPath;
     if (oldPath && oldPath !== path) {
-      try { await supabase.storage.from('gym-docs').remove([oldPath]); } catch { /* orphan tolerable */ }
+      await saveExtra('the removal of a replaced CAC certificate', supabase.storage.from('gym-docs').remove([oldPath]));
     }
 
     // Values, not the file: the audit log records that the certificate changed
@@ -559,13 +562,13 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
 /**
- * A short-lived link to a stored certificate, or null if there isn't one.
+ * A short-lived link to a stored certificate, or null when there isn't one or a
+ * link couldn't be made.
  *
  * Signed per view rather than stored: the URL is the capability, so it should
  * outlive the page that shows it by as little as possible. Ten minutes covers
@@ -581,8 +584,8 @@ export async function cacCertificateUrl(path: string | null | undefined): Promis
     const { gym } = await requireStaff();
     if (path.split('/')[0] !== gym.id) return null;
     const supabase = await createClient();
-    const { data } = await supabase.storage.from('gym-docs').createSignedUrl(path, 600);
-    return data?.signedUrl ?? null;
+    const link = await loadExtra('a link to the CAC certificate', supabase.storage.from('gym-docs').createSignedUrl(path, 600));
+    return link?.data?.signedUrl ?? null;
   } catch {
     return null;
   }
@@ -602,8 +605,7 @@ export async function updateFreezePolicy(_prev: GymSaveState, formData: FormData
     revalidatePath('/dashboard/profile');
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -623,7 +625,6 @@ export async function updateBranding(_prev: GymSaveState, formData: FormData): P
     try { revalidatePath('/dashboard', 'layout'); } catch { /* member-app cache is idempotent */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

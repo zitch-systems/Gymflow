@@ -1,12 +1,12 @@
 'use client';
 
-import { useActionState } from 'react';
 import { setBookingStatus, type CState } from '@/lib/actions/admin-class';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: CState = { ok: false, error: null };
 
 export function AttendanceButtons({ bookingId, scheduleId, status }: { bookingId: string; scheduleId: string; status: string }) {
-  const [state, action, pending] = useActionState(setBookingStatus, INIT);
+  const [state, action, pending] = useServerAction(setBookingStatus, INIT);
   if (status === 'cancelled') return <span className="gf-badge">Cancelled</span>;
   if (status === 'waitlisted') return <span className="gf-badge gf-badge-warning">Waitlisted</span>;
   return (

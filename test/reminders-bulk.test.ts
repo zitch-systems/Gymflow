@@ -12,11 +12,15 @@ const mocks = vi.hoisted(() => ({
   inserted: [] as { user_id: string; body: string }[],
   dupesError: null as { message: string } | null,
   notifEq: [] as unknown[][],
+  not: [] as unknown[][],
+  contactsError: null as { message: string } | null,
+  insertError: null as { message: string } | null,
+  delivered: vi.fn(async () => ({ email: false, whatsapp: false })),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth/dal', () => ({ ADMIN_ROLES: ['owner'], requireStaff: async () => ({ user: { id: 'staff' }, gym: { id: 'gym', name: 'Gym' } }) }));
 vi.mock('@/lib/notify', () => ({
-  deliverRenewalReminder: vi.fn(async () => ({ email: false, whatsapp: false })),
+  deliverRenewalReminder: mocks.delivered,
   inSlices: async <T,>(rows: T[], _n: number, fn: (r: T) => Promise<void>) => { for (const r of rows) await fn(r); },
 }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
@@ -24,22 +28,23 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
     let ids: string[] = [];
     const q: Record<string, unknown> = {
       select: () => q, eq: (...a: unknown[]) => { if (table === 'notifications') mocks.notifEq.push(a); return q; }, gte: () => q, lt: () => q, filter: () => q,
+      not: (...a: unknown[]) => { if (table === 'member_subscriptions') mocks.not.push(a); return q; },
       maybeSingle: async () => {
         if (table === 'member_subscriptions') return { data: mocks.subs[0] ?? null, error: null };
         if (table === 'notifications') return mocks.dupesError ? { data: null, error: mocks.dupesError } : { data: null, error: null };
-        return { data: null, error: null };
+        return { data: null, error: mocks.contactsError };
       },
       order: (...a: unknown[]) => { if (table === 'member_subscriptions') mocks.order.push(a); return q; },
       limit: (n: number) => { mocks.limit = n; return q; },
       in: (_c: string, v: string[]) => { ids = v; if (table === 'notifications') mocks.inSizes.push(v.length); return q; },
-      insert: (rows: unknown) => { if (table === 'notifications') mocks.inserted.push(...([rows].flat() as { user_id: string; body: string }[])); return Promise.resolve({ error: null }); },
+      insert: (rows: unknown) => { if (table === 'notifications' && mocks.insertError) return Promise.resolve({ error: mocks.insertError }); if (table === 'notifications') mocks.inserted.push(...([rows].flat() as { user_id: string; body: string }[])); return Promise.resolve({ error: null }); },
       then: (resolve: (v: unknown) => unknown) => {
         if (table === 'member_subscriptions') return resolve({ data: mocks.subs.slice(0, mocks.limit || mocks.subs.length), error: null });
         if (table === 'notifications') {
           if (mocks.dupesError) return resolve({ data: null, error: mocks.dupesError });
           return resolve({ data: mocks.subs.filter((s) => ids.includes(s.member_id) && mocks.reminded.has(s.id)).map((s) => ({ user_id: s.member_id, subscription_id: s.id })), error: null });
         }
-        return resolve({ data: [], error: null });
+        return resolve(mocks.contactsError ? { data: null, error: mocks.contactsError } : { data: ids.map((id) => ({ id, email: `${id}@test.invalid`, phone: null, full_name: null, notification_email: true })), error: null });
       },
     };
     return q;
@@ -52,6 +57,7 @@ const end = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 beforeEach(() => {
   mocks.subs = Array.from({ length: 320 }, (_, i) => ({ id: `sub-${i}`, member_id: `member-${i}`, end_date: end }));
   mocks.reminded = new Set(); mocks.order = []; mocks.limit = 0; mocks.inSizes = []; mocks.inserted = []; mocks.dupesError = null; mocks.notifEq = [];
+  mocks.not = []; mocks.contactsError = null; mocks.insertError = null; mocks.delivered.mockClear();
 });
 
 describe('bulk renewal reminders', () => {
@@ -105,6 +111,27 @@ describe('bulk renewal reminders', () => {
     expect(mocks.inserted).toEqual([]);
   });
 
+  it('leaves out members whose card renews it automatically', async () => {
+    await remindAllDue();
+    expect(mocks.not).toEqual([['auto_debit_enabled', 'is', true]]);
+  });
+
+  it('records nothing when the contact details can’t be read, so the next try still sends', async () => {
+    mocks.contactsError = { message: 'boom' };
+    const res = await remindAllDue();
+    expect(res).toMatchObject({ ok: false, error: expect.stringContaining('no reminders were sent') });
+    expect(mocks.inserted).toEqual([]);
+    mocks.contactsError = null;
+    expect(await remindAllDue()).toMatchObject({ ok: true, sent: 100 });
+    expect(mocks.delivered).toHaveBeenCalledTimes(100);
+  });
+
+  it('says so when the reminders can’t be saved, and sends none', async () => {
+    mocks.insertError = { message: 'boom' };
+    expect(await remindAllDue()).toMatchObject({ ok: false, sent: 0, error: expect.stringContaining('couldn’t send') });
+    expect(mocks.delivered).not.toHaveBeenCalled();
+  });
+
   it('words the notice for humans', async () => {
     mocks.subs = [{ id: 'sub-0', member_id: 'member-0', end_date: new Date().toISOString().slice(0, 10) }];
     await remindAllDue();
@@ -127,6 +154,24 @@ describe('single renewal reminder', () => {
     const r = await remindMember(SUB);
     expect(r).toMatchObject({ ok: true, sent: 1 });
     expect(mocks.inserted).toHaveLength(1);
+  });
+
+  it('doesn’t claim it was already sent when it couldn’t be saved', async () => {
+    mocks.insertError = { message: 'boom' };
+    expect(await remindMember(SUB)).toEqual({ ok: false, sent: 0, error: 'We couldn’t send this reminder. Please try again.' });
+    expect(mocks.delivered).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the contact details can’t be read', async () => {
+    mocks.contactsError = { message: 'boom' };
+    expect((await remindMember(SUB)).ok).toBe(false);
+    expect(mocks.inserted).toEqual([]);
+  });
+
+  it('won’t ask someone to renew what their card renews', async () => {
+    Object.assign(mocks.subs[0], { auto_debit_enabled: true });
+    expect(await remindMember(SUB)).toMatchObject({ ok: false, error: expect.stringContaining('renews automatically') });
+    expect(mocks.inserted).toEqual([]);
   });
 
   it('refuses a malformed subscription id', async () => {

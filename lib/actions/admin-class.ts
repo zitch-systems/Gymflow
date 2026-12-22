@@ -1,12 +1,15 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
-import { redirect, unstable_rethrow } from 'next/navigation';
+import { redirect } from 'next/navigation';
 import { requireStaff, MANAGER_ROLES, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { logAudit } from '@/lib/audit';
-import { INTERVAL_PRESETS } from '@/lib/plan-duration';
+import { load, loadAll, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
+import { INTERVAL_PRESETS, MAX_PLAN_DAYS, MAX_PLAN_MONTHS } from '@/lib/plan-duration';
 import { TRAINER_ADDON_MAX } from '@/lib/plan-addon';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { firstName, fmt12Hr, fmtDate, watDateISO } from '@/lib/format';
@@ -21,14 +24,18 @@ type Sb = Awaited<ReturnType<typeof createClient>>;
 // Resolve the plan form's billing period into stored columns. duration_days is
 // the source of truth for daily/weekly; duration_months (NOT NULL) carries the
 // rest and stays at 1 as a harmless placeholder for day-based plans.
-function durationFromForm(fd: FormData): { duration_days: number | null; duration_months: number } {
+//
+// Null for a length nobody could pay for: every payment, online or at the desk,
+// is refused beyond MAX_PLAN_DAYS / MAX_PLAN_MONTHS. The plan would go on sale
+// and fail at the till.
+function durationFromForm(fd: FormData): { duration_days: number | null; duration_months: number } | null {
   const interval = String(fd.get('interval') ?? 'monthly');
   const preset = INTERVAL_PRESETS.find((p) => p.value === interval);
   if (preset) return { duration_days: preset.days, duration_months: preset.months ?? 1 };
-  const rawCount = Math.floor(Number(fd.get('custom_count') ?? 1));
-  // Bounded: Infinity or a ten-digit typo would otherwise reach an integer column.
-  const count = Number.isFinite(rawCount) ? Math.min(3650, Math.max(1, rawCount || 1)) : 1;
-  return String(fd.get('custom_unit') ?? 'months') === 'days'
+  const count = Number(fd.get('custom_count') ?? 1);
+  const inDays = String(fd.get('custom_unit') ?? 'months') === 'days';
+  if (!Number.isInteger(count) || count < 1 || count > (inDays ? MAX_PLAN_DAYS : MAX_PLAN_MONTHS)) return null;
+  return inDays
     ? { duration_days: count, duration_months: 1 }
     : { duration_days: null, duration_months: count };
 }
@@ -62,8 +69,7 @@ export async function setBookingStatus(_prev: CState, formData: FormData): Promi
     if (scheduleId) revalidatePath(`/admin/classes/${scheduleId}`);
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -82,7 +88,7 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
   const id = String(formData.get('id') ?? '') || null;
   const name = String(formData.get('name') ?? '').trim().slice(0, 80);
   const price = Number(formData.get('price') ?? 0);
-  const { duration_days, duration_months } = durationFromForm(formData);
+  const period = durationFromForm(formData);
   const isActive = formData.get('is_active') === 'on';
   // Optional private-trainer add-on. ₦0 is meaningful (trainer bundled into the
   // plan price), so an empty box is 0 rather than "unset" — and the price is
@@ -94,6 +100,8 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
     ? trainerPriceRaw
     : 0;
   if (!name) return { ok: false, error: 'Plan name is required.' };
+  if (!period) return { ok: false, error: `Enter a billing period of 1 to ${MAX_PLAN_DAYS} days, or 1 to ${MAX_PLAN_MONTHS} months.` };
+  const { duration_days, duration_months } = period;
   if (!Number.isFinite(price) || price <= 0 || price > MAX_PRICE) return { ok: false, error: 'Enter a valid price.' };
   if (trainerEnabled && (!Number.isFinite(trainerPriceRaw) || trainerPriceRaw < 0 || trainerPriceRaw > MAX_PRICE)) {
     return { ok: false, error: 'Enter a valid private trainer price (0 or more).' };
@@ -120,8 +128,10 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
       // /transaction/initialize ignores the amount when a plan code is present
       // (lib/paystack.ts). Only the price moves the base total, so the add-on
       // columns don't clear it.
-      const { data: before } = await supabase.from('membership_plans')
-        .select('price, duration_days, duration_months, trainer_addon_enabled, trainer_addon_price').eq('id', id).eq('gym_id', gym.id).maybeSingle();
+      //
+      // Read or stop: saving without knowing the old price would keep the code.
+      const { data: before } = await load(supabase.from('membership_plans')
+        .select('price, duration_days, duration_months, trainer_addon_enabled, trainer_addon_price').eq('id', id).eq('gym_id', gym.id).maybeSingle());
       const priceChanged = before != null && Number(before.price) !== price;
       const periodChanged = before != null && (
         Number(before.duration_days ?? 0) !== Number(duration_days ?? 0)
@@ -155,8 +165,7 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
     revalidatePath('/dashboard/renew');
     revalidatePath('/dashboard/wallet');
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/pricing');
 }
@@ -199,7 +208,7 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     if (sErr) {
       // Don't leave a class with no sessions behind: it would show in the list
       // with an empty timetable and a retry would create a second one.
-      await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
+      await saveExtra('the removal of a class without sessions', supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id));
       return { ok: false, error: friendlyDbError(sErr) };
     }
     logAudit({ action: 'class_created', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, days, startTime } });
@@ -208,8 +217,7 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/classes');
 }
@@ -251,8 +259,7 @@ export async function updateClass(_prev: CState, formData: FormData): Promise<CS
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/classes');
 }
@@ -288,7 +295,7 @@ async function cancelledSeats(supabase: Sb, gymId: string, classId: string): Pro
   // Three reads to build a list nobody will be mailed from is not worth paying
   // for on a delete.
   if (!process.env.RESEND_API_KEY) return [];
-  const [{ data: cls }, { data: scheds }] = await Promise.all([
+  const [{ data: cls }, { data: scheds }] = await loadAll([
     supabase.from('classes').select('name, instructor').eq('id', classId).eq('gym_id', gymId).maybeSingle(),
     supabase.from('class_schedules').select('id, start_time, room').eq('class_id', classId).eq('gym_id', gymId),
   ]);
@@ -298,15 +305,15 @@ async function cancelledSeats(supabase: Sb, gymId: string, classId: string): Pro
   // Keyed on the schedule ids rather than class_bookings.class_id: that column
   // is ON DELETE SET NULL and nullable, and a booking whose class_id was cleared
   // is still a member standing outside a locked studio.
-  const { data: bookings } = await supabase
+  const { data: bookings } = await load(supabase
     .from('class_bookings').select('member_id, booking_date, class_schedule_id')
     .eq('gym_id', gymId).in('class_schedule_id', [...schedById.keys()])
-    .eq('status', 'booked').gte('booking_date', watDateISO());
+    .eq('status', 'booked').gte('booking_date', watDateISO()));
   const ids = [...new Set((bookings ?? []).map((b) => b.member_id).filter(Boolean) as string[])];
   if (ids.length === 0) return [];
 
-  const { data: people } = await supabase
-    .from('profiles').select('id, email, full_name, notification_email').in('id', ids);
+  const { data: people } = await load(supabase
+    .from('profiles').select('id, email, full_name, notification_email').in('id', ids));
   const byId = new Map((people ?? []).map((p) => [p.id, p]));
 
   const seats: CancelledSeat[] = [];
@@ -342,20 +349,27 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
     // query — which is why deleting a class used to silently strand every member
     // who had booked it.
     //
-    // Fail-soft on its own: collecting who to email must never block the delete
-    // the staff member actually asked for. If this read throws, we lose the
-    // notifications, not the action.
-    const seats = await cancelledSeats(supabase, gym.id, classId).catch(() => []);
+    // If it can't be read, nothing is deleted yet and trying again costs a tap.
+    // Going ahead would leave them turning up to a class nobody told them was off.
+    let seats: CancelledSeat[];
+    try {
+      seats = await cancelledSeats(supabase, gym.id, classId);
+    } catch (e) {
+      return { ok: false, error: actionError(e, 'We couldn’t check who is booked on this class, so it hasn’t been removed. Please try again.') };
+    }
 
-    await supabase.from('class_schedules').delete().eq('class_id', classId).eq('gym_id', gym.id);
+    // The timetable first, and its bookings with it: the database won't let go
+    // of a class while a booking still points at one of its sessions.
+    const { error: timetableError } = await supabase.from('class_schedules').delete().eq('class_id', classId).eq('gym_id', gym.id);
+    if (timetableError) return { ok: false, error: friendlyDbError(timetableError) };
     const { error } = await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
-    if (error) return { ok: false, error: friendlyDbError(error) };
-    logAudit({ action: 'class_deleted', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId });
+    if (!error) logAudit({ action: 'class_deleted', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId });
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
 
-    // Now tell them. Sliced so a popular class doesn't fire eighty sends at once
-    // and time the action out. Best-effort: the class is already gone.
+    // Now tell them, even if the class itself is still there: their bookings are
+    // gone, and trying again would find nobody to tell. Sliced so a popular class
+    // doesn't fire eighty sends at once and time the action out.
     try {
       const spec = MEMBER_TEMPLATES.classCancelled;
       await inSlices(seats, 5, (seat) => sendGymEmail({
@@ -377,10 +391,12 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
           classesUrl: memberAppUrl(gym, '/classes'),
         }),
       }));
-    } catch { /* bonus channel */ }
+    } catch (e) {
+      console.error('[class] members could not be told that a class was cancelled:', redactOperationalText((e as Error).message, 300));
+    }
+    if (error) return { ok: false, error: friendlyDbError(error) };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/classes');
 }

@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { unstable_rethrow } from 'next/navigation';
 import { Mail, ArrowLeft, ArrowRight, Lock, AlertCircle } from 'lucide-react';
 import { requestPasswordReset } from '@/lib/auth/actions';
+import { callAction } from '@/lib/use-server-action';
 import { LogoMark } from '@/components/ui/logo';
 
 // revamp/forgot-password.html — request → "check your email" two-step flow,
@@ -20,14 +20,10 @@ export default function ForgotPasswordPage() {
   async function handle(formData: FormData) {
     setPending(true);
     setErr(null);
-    try {
-      const res = await requestPasswordReset({ error: null }, formData);
-      if (res.error) setErr(res.error);
-      else setSent(true);
-    } catch (cause) {
-      unstable_rethrow(cause);
-      setErr('We could not request your reset link. Check your connection and try again.');
-    } finally { setPending(false); }
+    const res = await callAction(() => requestPasswordReset({ error: null }, formData));
+    if (res.error) setErr(res.error);
+    else setSent(true);
+    setPending(false);
   }
 
   return (

@@ -4,7 +4,6 @@ import type { Route } from 'next';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { GymSwitcher } from '@/components/gym-switcher';
 import { useMobileNav, NavBurger, NavBackdrop } from '@/components/mobile-nav';
@@ -14,6 +13,8 @@ import {
   GraduationCap, Tag, Bell, Wrench, Wallet, Settings, LogOut, Search, CreditCard, QrCode, MessageCircle,
 } from 'lucide-react';
 import { LogoMark } from '@/components/ui/logo';
+import { NavCount } from '@/components/ui/nav-count';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 // `roles`, when set, limits the nav item to those staff roles. Owners/managers
 // see everything (they're a superset). Unrestricted items show for all admin
@@ -77,15 +78,7 @@ export function AdminShell({ children, gymName, gymMeta, gymInitial, userName, u
     return (
       <Link key={n.href} href={n.href} aria-current={isActive(n.href) ? 'page' : undefined} className={`gf-nav-item${isActive(n.href) ? ' active' : ''}`}>
         <Icon size={17} strokeWidth={1.75} /><span>{n.label}</span>
-        {count > 0 && (
-          <span
-            className="gf-badge gf-badge-warning"
-            style={{ marginLeft: 'auto', padding: '2px 7px', fontSize: '0.7rem', minWidth: 20, textAlign: 'center' }}
-            aria-label={`${count} pending`}
-          >
-            {count > 99 ? '99+' : count}
-          </span>
-        )}
+        <NavCount count={count} />
       </Link>
     );
   };
@@ -129,11 +122,11 @@ export function AdminShell({ children, gymName, gymMeta, gymInitial, userName, u
               <div style={{ fontFamily: 'var(--gf-font-display)', fontSize: '0.8125rem', fontWeight: 600 }}>{userName}</div>
               <div style={{ fontSize: '0.68rem', color: 'var(--gf-text-muted)' }}>{userRole}</div>
             </div>
-            <form action={signOut}>
+            <SignOutForm>
               <button type="submit" className="icon-btn" style={{ width: 32, height: 32 }} title="Sign out" aria-label="Sign out">
                 <LogOut size={16} strokeWidth={1.75} />
               </button>
-            </form>
+            </SignOutForm>
           </div>
         </div>
       </aside>

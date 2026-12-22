@@ -48,11 +48,10 @@ export type AuthArgs = {
 /**
  * Confirm a new sign-up.
  *
- * For a gym owner this is now the critical path, not a formality: signup
- * creates the auth account and nothing else, and the gym itself is provisioned
- * only when this link is opened (lib/auth/actions.ts). Member joins still
- * auto-confirm server-side (lib/actions/join.ts) — a member arriving from a
- * gym's invite link has already been vouched for by the gym.
+ * This is the critical path, not a formality. For a gym owner, signup creates the
+ * auth account and nothing else: the gym is provisioned when this link is opened
+ * (lib/auth/actions.ts). A member who joined through their gym's link is added to
+ * the gym then too (lib/actions/join.ts), and nobody can sign in before it.
  */
 export function confirmSignup(a: AuthArgs): EmailContent {
   const who = greeting(a.fullName, a.email);

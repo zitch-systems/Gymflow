@@ -3,6 +3,7 @@ import { ArrowLeft, Bell, CalendarCheck, Gift, Receipt, Sparkles, Download } fro
 import type { LucideIcon } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { MarkNotificationsRead } from '@/components/member/mark-notifications-read';
 import { watDateISO } from '@/lib/format';
 
@@ -41,7 +42,7 @@ function timeLabel(iso: string | null, now: number): string {
 export default async function InboxPage() {
   const { user } = await requireMember();
   const supabase = await createClient();
-  const [{ data, error }, { count: unread, error: unreadError }] = await Promise.all([
+  const [{ data }, { count: unread }] = await loadAll([
     supabase
       .from('notifications')
       .select('id, title, body, type, sent_at, is_read, metadata')
@@ -53,7 +54,6 @@ export default async function InboxPage() {
     supabase.from('notifications').select('id', { count: 'exact', head: true })
       .eq('user_id', user.id).eq('is_read', false),
   ]);
-  if (error || unreadError) throw new Error('Your notifications could not be loaded. Please try again.');
 
   const now = Date.now();
   const rows = data ?? [];

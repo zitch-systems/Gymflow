@@ -207,14 +207,27 @@ describe('a table that cannot be read', () => {
     failing.set('payments', 'permission denied for table payments');
     try {
       const { archive, files } = await archiveFor(IDS.gymA);
-      expect(archive.failures).toEqual(['payments: permission denied for table payments']);
+      // A gym can read the first of these; the second is for the operators.
+      expect(archive.failures).toEqual(['payments could not be read']);
+      expect(archive.reasons).toEqual(['payments: permission denied for table payments']);
       expect(files['payments.csv']).toBeUndefined();
       expect(files['members.csv']).toBeDefined();
       const manifest = JSON.parse(strFromU8(files['manifest.json']));
       expect(manifest.tables.find((t: { file: string }) => t.file === 'payments.csv').error)
-        .toContain('permission denied');
+        .toBe('could not be read');
     } finally {
       failing.delete('payments');
+    }
+  });
+
+  it('counts the gym’s own details, which a restore needs before anything else', async () => {
+    failing.set('gyms', 'permission denied for table gyms');
+    try {
+      const { archive, files } = await archiveFor(IDS.gymA);
+      expect(archive.failures).toEqual(['gym details could not be read']);
+      expect(files['gym.csv']).toBeUndefined();
+    } finally {
+      failing.delete('gyms');
     }
   });
 

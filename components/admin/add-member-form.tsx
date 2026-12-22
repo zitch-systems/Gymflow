@@ -1,15 +1,15 @@
 'use client';
 
-import { useActionState } from 'react';
 import Link from 'next/link';
 import { UserPlus, AlertCircle } from 'lucide-react';
 import { addMember, type ActionState } from '@/lib/actions/admin-member';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
 export function AddMemberForm() {
-  const [state, action, pending] = useActionState(addMember, INIT);
+  const [state, action, pending] = useServerAction(addMember, INIT);
   const keep = useKeepFormValues(state);
   // addMember validates full_name and phone specifically ("Enter the member's
   // name." / "Enter a valid phone number…") — tie the error to those two.

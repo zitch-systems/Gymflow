@@ -1,16 +1,16 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Send, Check, AlertCircle } from 'lucide-react';
 import { submitContact, type ContactState } from '@/lib/actions/contact';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { CONTACT_TOPICS } from '@/lib/contact-topics';
+import { useServerAction } from '@/lib/use-server-action';
 
 const initial: ContactState = { ok: false, error: null };
 
 // Marketing contact form — submits to the support inbox (superadmin Support).
 export function ContactForm() {
-  const [state, action, pending] = useActionState(submitContact, initial);
+  const [state, action, pending] = useServerAction(submitContact, initial);
   const keep = useKeepFormValues(state);
   // submitContact returns one generic error (rate-limited / DB failure / bad
   // email), not per-field — tie it to the required inputs it can be about.

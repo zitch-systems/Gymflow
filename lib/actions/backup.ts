@@ -1,7 +1,7 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -44,8 +44,7 @@ export async function saveBackupSettings(_prev: BackupState, formData: FormData)
       message: frequency === 'off' ? 'Automatic backups turned off.' : `Backing up ${frequency}.`,
     };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -75,7 +74,7 @@ export async function runBackupNow(_prev: BackupState, _formData: FormData): Pro
       values: { size: res.size, emailed: res.emailed, error: res.error ?? null },
     });
     try { revalidatePath('/admin/settings'); } catch { /* stale cache is tolerable */ }
-    if (!res.ok) return { ok: false, error: res.error ?? 'Backup failed.' };
+    if (!res.ok) return { ok: false, error: `${res.error} Please try again in a few minutes.` };
     // Partial success is reported as such — "Backup complete" over a run that
     // silently dropped a table, or stopped one 50,000 rows in, is exactly the
     // false confidence this feature is supposed to remove.
@@ -86,12 +85,13 @@ export async function runBackupNow(_prev: BackupState, _formData: FormData): Pro
       message: `${res.emailed ? 'Backup created and emailed.' : 'Backup created.'}${problems}`,
     };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
 export type BackupDownload = { ok: true; url: string } | { ok: false; error: string };
+
+const COULD_NOT_OPEN = 'We couldn’t open that backup. Please try again in a few minutes.';
 
 /**
  * A short-lived signed URL for one stored archive.
@@ -108,22 +108,25 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const admin = createAdminClient();
-    const { data } = await admin.from('gym_backups')
+    const { data, error: readError } = await admin.from('gym_backups')
       .select('id, gym_id, storage_path')
       .eq('id', backupId).eq('gym_id', gym.id)
       .maybeSingle();
+    if (readError) return { ok: false, error: friendlyDbError(readError, COULD_NOT_OPEN) };
     // gym_backups postdates the checked-in generated types, so the row comes
     // back as `never` — same pattern as gym_payout_accounts elsewhere.
     const row = data as unknown as { storage_path: string | null } | null;
     if (!row?.storage_path) return { ok: false, error: 'Backup not found.' };
     const { data: signed, error } = await admin.storage.from('gym-backups').createSignedUrl(row.storage_path, 60);
-    if (error || !signed?.signedUrl) return { ok: false, error: error?.message ?? 'Could not open that backup.' };
+    if (error || !signed?.signedUrl) {
+      console.error('[backup] download link failed:', error?.message ?? 'no link returned');
+      return { ok: false, error: COULD_NOT_OPEN };
+    }
     // A backup is every member's data in one file: who took a copy, and when,
     // belongs in the audit trail as much as who changed the schedule.
     logAudit({ action: 'backup_downloaded', table: 'gym_backups', actorId: user.id, gymId: gym.id, recordId: backupId });
     return { ok: true, url: signed.signedUrl };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

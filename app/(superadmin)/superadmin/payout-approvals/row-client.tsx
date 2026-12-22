@@ -1,9 +1,11 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import { reviewPayoutRequest, type ReviewPayoutState } from '@/lib/actions/gym';
 import { fmtDateTime } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ReviewPayoutState = { ok: false, error: null };
 
@@ -19,11 +21,12 @@ export type Row = {
 // approve-with-name-mismatch is a separate checkbox that the action requires
 // when name_matches is false.
 export function PayoutApprovalRow({ r }: { r: Row }) {
-  const [state, action, pending] = useActionState(reviewPayoutRequest, INIT);
+  const [state, action, pending] = useServerAction(reviewPayoutRequest, INIT);
   const [decision, setDecision] = useState<'approve' | 'reject'>('approve');
+  const keep = useKeepFormValues(state);
 
   return (
-    <form className="pa-row" action={action} style={{ borderTop: '1px solid var(--gf-border)', padding: '14px 0', display: 'grid', gap: 10 }}>
+    <form {...keep} className="pa-row" action={action} aria-busy={pending} style={{ borderTop: '1px solid var(--gf-border)', padding: '14px 0', display: 'grid', gap: 10 }}>
       <input type="hidden" name="request_id" value={r.id} />
       <input type="hidden" name="decision" value={decision} />
 

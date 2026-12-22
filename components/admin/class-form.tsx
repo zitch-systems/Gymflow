@@ -1,10 +1,10 @@
 'use client';
 
-import { useActionState } from 'react';
 import Link from 'next/link';
 import { Save, AlertCircle, Trash2 } from 'lucide-react';
 import { createClass, updateClass, deleteClass, type CState } from '@/lib/actions/admin-class';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: CState = { ok: false, error: null };
 const DAYS: [string, string][] = [['1', 'Monday'], ['2', 'Tuesday'], ['3', 'Wednesday'], ['4', 'Thursday'], ['5', 'Friday'], ['6', 'Saturday'], ['0', 'Sunday']];
@@ -26,7 +26,7 @@ const hm = (t?: string | null) => (t ? String(t).slice(0, 5) : '');
 
 export function ClassForm({ klass }: { klass?: ClassFormValues }) {
   const editing = !!klass;
-  const [state, action, pending] = useActionState(editing ? updateClass : createClass, INIT);
+  const [state, action, pending] = useServerAction(editing ? updateClass : createClass, INIT, { notTwice: !editing });
   const keep = useKeepFormValues(state);
   // createClass/updateClass validate name, the day selection, and start/end
   // time — tie the error to those required fields (day checkboxes/select
@@ -74,7 +74,7 @@ export function ClassForm({ klass }: { klass?: ClassFormValues }) {
 }
 
 function DeleteClass({ classId }: { classId: string }) {
-  const [state, action, pending] = useActionState(deleteClass, INIT);
+  const [state, action, pending] = useServerAction(deleteClass, INIT);
   const deleteErrorId = 'delete-class-error';
   return (
     <form action={action} className="addmember" style={{ marginTop: 18, paddingTop: 18, borderTop: '1px solid var(--gf-border)' }} aria-busy={pending}>

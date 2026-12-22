@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useActionState } from 'react';
 import {
   LayoutDashboard, Users, Settings as SettingsIcon, Bot, KeyRound, UserCheck2,
   MessagesSquare, Wallet, Send,
@@ -14,6 +13,7 @@ import { providerUsable, dialectFor } from '@/lib/ai/dialects';
 import { formatWaId } from '@/lib/whatsapp/phone';
 import { fmtDateTime } from '@/lib/format';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const INIT: WhatsAppSaveState = { ok: false, error: null };
 
@@ -255,8 +255,8 @@ function MembersTab({ contacts, selectedId, onSelect }: { contacts: ContactRow[]
 function ContactChat({ contactId, label }: { contactId: string; label: string }) {
   const [messages, setMessages] = useState<WhatsAppMessageRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [replyState, replyAction, replyPending] = useActionState(replyToContact, INIT);
-  const formRef = useRef<HTMLFormElement>(null);
+  const [replyState, replyAction, replyPending] = useServerAction(replyToContact, INIT, { notTwice: true });
+  const keep = useKeepFormValues(replyState);
   const wasPending = useRef(false);
 
   // contactId is only ever the one this instance was mounted with — the
@@ -265,23 +265,19 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
   // are already at their fresh initial values with nothing to reset first.
   useEffect(() => {
     let live = true;
-    loadContactMessages(contactId)
-      .then((res) => {
-        if (!live) return;
-        if (res.ok) setMessages(res.messages); else setLoadError(res.error);
-      })
-      .catch(() => { if (live) setLoadError('Couldn’t load transcript. Try again.'); });
+    callAction(() => loadContactMessages(contactId)).then((res) => {
+      if (!live) return;
+      if (res.ok) setMessages(res.messages); else setLoadError(res.error);
+    });
     return () => { live = false; };
   }, [contactId]);
 
   // A submit just finished successfully — pull the transcript again so the
-  // staff reply that was just sent shows up, and clear the textarea.
+  // staff reply that was just sent shows up. React empties the textarea itself.
   useEffect(() => {
     if (wasPending.current && !replyPending && replyState.ok) {
-      loadContactMessages(contactId)
-        .then((res) => { if (res.ok) setMessages(res.messages); else setLoadError(res.error); })
-        .catch(() => setLoadError('Couldn’t refresh transcript.'));
-      formRef.current?.reset();
+      callAction(() => loadContactMessages(contactId))
+        .then((res) => { if (res.ok) setMessages(res.messages); else setLoadError(res.error); });
     }
     wasPending.current = replyPending;
   }, [replyPending, replyState, contactId]);
@@ -316,7 +312,7 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
         })}
       </div>
 
-      <form ref={formRef} action={replyAction}>
+      <form {...keep} action={replyAction} aria-busy={replyPending}>
         <input type="hidden" name="contact_id" value={contactId} />
         <div className="gf-form-group">
           <textarea className="gf-input" name="body" rows={2} maxLength={4096} placeholder="Type a reply…" aria-label="Reply message" required style={{ resize: 'vertical' }} />
@@ -335,7 +331,7 @@ function ContactChat({ contactId, label }: { contactId: string; label: string })
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: WhatsAppSettingsData }) {
-  const [state, action, pending] = useActionState(saveWhatsAppSettings, INIT);
+  const [state, action, pending] = useServerAction(saveWhatsAppSettings, INIT);
   const keep = useKeepFormValues(state);
   return (
     <section className="sec on">
@@ -393,9 +389,9 @@ function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: 
 function AiTab({ initial, providers, hasGymKey, secretsReady }: {
   initial: AiSettingsData; providers: AiProviderRow[]; hasGymKey: boolean; secretsReady: boolean;
 }) {
-  const [state, action, pending] = useActionState(saveAiSettings, INIT);
+  const [state, action, pending] = useServerAction(saveAiSettings, INIT);
   const keep = useKeepFormValues(state);
-  const [clearState, clearAction, clearPending] = useActionState(clearAiKey, INIT);
+  const [clearState, clearAction, clearPending] = useServerAction(clearAiKey, INIT);
 
   const initialProviderSlug = initial.providerSlug ?? providers[0]?.slug ?? '';
   const initialProvider = providers.find((p) => p.slug === initialProviderSlug) ?? null;

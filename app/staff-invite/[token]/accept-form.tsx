@@ -1,14 +1,14 @@
 'use client';
 
-import { useActionState } from 'react';
 import Link from 'next/link';
 import { acceptStaffInvite, type AcceptInviteState } from '@/lib/actions/staff-invite';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: AcceptInviteState = { ok: false, error: null };
 
 export function AcceptInviteForm({ token, gymName }: { token: string; gymName: string }) {
-  const [state, action, pending] = useActionState(acceptStaffInvite, INIT);
+  const [state, action, pending] = useServerAction(acceptStaffInvite, INIT);
   const keep = useKeepFormValues(state);
   return (
     <form {...keep} action={action} style={{ display: 'grid', gap: 12 }}>

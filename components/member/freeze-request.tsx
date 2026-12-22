@@ -1,9 +1,11 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { AlertCircle, Check, Pause, Clock, PauseCircle } from 'lucide-react';
 import { requestFreeze, type ActionState } from '@/lib/actions/freeze';
 import { watDateISO } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -26,8 +28,9 @@ const daysBetween = (a: string, b: string) =>
 // `enabled` reflects the gym's member_freeze_enabled setting; a member who is
 // already pending/frozen still sees their status even if it was since disabled.
 export function FreezeRequest({ status, enabled = true, subEndDate = null }: { status: 'active' | 'pause_requested' | 'paused' | null; enabled?: boolean; subEndDate?: string | null }) {
-  const [state, action, pending] = useActionState(requestFreeze, INIT);
+  const [state, action, pending] = useServerAction(requestFreeze, INIT);
   const [open, setOpen] = useState(false);
+  const keep = useKeepFormValues(state);
 
   if (!status) return null;
   if (status === 'active' && !enabled) return null;
@@ -83,7 +86,7 @@ export function FreezeRequest({ status, enabled = true, subEndDate = null }: { s
         <div className="m"><strong>Freeze membership</strong><small>Pause your plan while you&rsquo;re away</small></div>
       </button>
       {open && (
-        <form action={action} style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <form {...keep} action={action} aria-busy={pending} style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <label style={{ display: 'block', fontSize: 12, color: 'var(--gf-muted)' }}>
               Freeze from

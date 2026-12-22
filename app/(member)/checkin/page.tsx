@@ -1,5 +1,6 @@
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { CheckinClient, type VisitRow } from './checkin-client';
 
@@ -14,12 +15,11 @@ export default async function CheckinPage() {
   const { user, gym } = await requireMember();
   const supabase = await createClient();
 
-  const { data: recent, error } = await supabase
+  const { data: recent } = await load(supabase
     .from('check_ins').select('id, checked_in_at, checked_out_at, status, check_in_method')
     .eq('member_id', user.id).eq('gym_id', gym.id)
     .order('checked_in_at', { ascending: false })
-    .limit(15);
-  if (error) throw new Error('Your check-in status could not be loaded. Please try again.');
+    .limit(15));
 
   const history = (recent ?? []) as VisitRow[];
   const dayStartIso = watDayStartUtc(watDateISO());

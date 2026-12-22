@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { getUser } from '@/lib/auth/dal';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { signOut } from '@/lib/auth/actions';
+import { adminOrNull } from '@/lib/email/recipients';
+import { loadExtra } from '@/lib/load';
 import { acceptStatusMessage, hashInviteToken, isInviteTokenShape, maskEmail } from '@/lib/staff-invites';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 import { AcceptInviteForm } from './accept-form';
 
 export const dynamic = 'force-dynamic';
@@ -26,17 +27,12 @@ type Invite = {
 // shows nothing beyond the gym, the role and a masked address. Accepting does
 // not happen here: that is accept_staff_invite, under the visitor's session.
 async function loadInvite(token: string): Promise<Invite | null | 'unavailable'> {
-  try {
-    const admin = createAdminClient();
-    const { data, error } = await admin.from('staff_invites')
-      .select('email, role, expires_at, accepted_at, revoked_at, gyms(name)')
-      .eq('token_hash', hashInviteToken(token))
-      .maybeSingle();
-    if (error) return 'unavailable';
-    return (data as Invite | null) ?? null;
-  } catch {
-    return 'unavailable';
-  }
+  const admin = adminOrNull();
+  const found = admin && await loadExtra('a staff invite', admin.from('staff_invites')
+    .select('email, role, expires_at, accepted_at, revoked_at, gyms(name)')
+    .eq('token_hash', hashInviteToken(token))
+    .maybeSingle());
+  return found ? (found.data as Invite | null) : 'unavailable';
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -85,7 +81,7 @@ export default async function StaffInvitePage({ params }: { params: Promise<{ to
       <Shell>
         {heading}
         <p>You’re signed in as <strong>{user.email}</strong>. {acceptStatusMessage('wrong_email')}</p>
-        <form action={signOut}><button className="gf-btn gf-btn-secondary" type="submit">Sign out</button></form>
+        <SignOutForm><button className="gf-btn gf-btn-secondary" type="submit">Sign out</button></SignOutForm>
       </Shell>
     );
   }

@@ -5,8 +5,6 @@ import { handleRefundEvent, isRefundEvent } from '@/lib/paystack-refund';
 import { handleMemberSubEvent } from '@/lib/member-sub-fulfill';
 import { routePaystackSubscriptionEvent, type PaystackRoute } from '@/lib/paystack-routing';
 import { isTransferEvent, handleTransferEvent } from '@/lib/transfer-fulfill';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { confirmWhatsAppPayment } from '@/lib/whatsapp/notify';
 import { readSplit } from '@/lib/paystack-split';
 import { captureServerEvent } from '@/lib/server-error';
 
@@ -100,22 +98,5 @@ export async function processPaystackEvent(
     split: readSplit(d),
   });
   if (!result.ok) return failure('fulfill', event, result.error ?? 'charge fulfillment failed', Boolean(result.permanent));
-
-  if (result.created) {
-    try {
-      const admin = createAdminClient();
-      const meta = ((d.metadata as Json) ?? {}) as Record<string, unknown>;
-      await confirmWhatsAppPayment(admin, {
-        reference: d.reference as string,
-        amountKobo: Number(d.amount ?? 0),
-        memberId: typeof meta.member_id === 'string' ? meta.member_id : null,
-        gymId: typeof meta.gym_id === 'string' ? meta.gym_id : null,
-        channel: typeof d.channel === 'string' ? d.channel : null,
-      });
-    } catch {
-      // Courtesy delivery is outside the payment transaction.
-    }
-  }
-
   return { outcome: 'completed', status: 200 };
 }

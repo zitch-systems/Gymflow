@@ -1,12 +1,16 @@
 import 'server-only';
 
+import { redactOperationalText } from '@/lib/operational-core';
+import { captureServerEvent } from '@/lib/server-error';
 import { EMAIL_RE, platformFrom } from './from';
 
 // Transactional email via Resend (https://resend.com). Uses RESEND_API_KEY
 // (server-only). FAILS OPEN by design: if the key is absent (preview/dev) or
 // the API errors, sendEmail returns { ok:false } without throwing. Email here is
 // a notification / second-line-of-defense channel, never an authorization gate,
-// so a delivery problem must never break the action that triggered it.
+// so a delivery problem must never break the action that triggered it. It does
+// have to be reported, and that happens here because callers carry on without
+// the email: a revoked key would otherwise stop every one of them unseen.
 //
 // The one exception is the Supabase auth hook (app/api/auth/email-hook), where
 // the mail IS the flow — it inspects the result and returns a non-2xx so
@@ -61,6 +65,20 @@ export type SendEmailParams = {
  *  input that reliably fits with room for the HTML body. */
 export const ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 
+// Resend normally answers within a second. People wait for some of these (a
+// sign-in code, a payment), so a connection that hangs has to end. The email may
+// still arrive: this says "not confirmed", like any lost answer.
+const EMAIL_TIMEOUT_MS = 10_000;
+
+/** `error` is for the log and the operators, never for the person waiting. */
+function notSent(params: SendEmailParams, error: string, status?: number): SendEmailResult {
+  const source = params.tags?.find((tag) => tag.name === 'template')?.value ?? 'untagged';
+  const reason = redactOperationalText(error, 300);
+  console.error(`[email] ${source} could not be sent:`, reason);
+  void captureServerEvent('an email could not be sent', { source, status, error: reason });
+  return { ok: false, error: reason };
+}
+
 export async function sendEmail(params: SendEmailParams): Promise<SendEmailResult> {
   const key = process.env.RESEND_API_KEY;
   if (!key) return { ok: false, skipped: true };
@@ -109,15 +127,16 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
           : {}),
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      return { ok: false, error: `Resend ${res.status}: ${body.slice(0, 200)}` };
+      return notSent(params, `Resend ${res.status}: ${body.slice(0, 200)}`, res.status);
     }
     const json = (await res.json().catch(() => null)) as { id?: string } | null;
     return { ok: true, ...(json?.id ? { id: json.id } : {}) };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return notSent(params, (e as Error).message);
   }
 }
 

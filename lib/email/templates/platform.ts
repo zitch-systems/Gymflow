@@ -480,7 +480,7 @@ export function payoutRequested(o: {
         ['Gym', t`${o.gymName}`],
       ], 'Payout request'),
       button('Review the payout', o.payoutsUrl),
-      small('No money leaves your balance until someone approves it.'),
+      small('Nothing is sent until someone approves it.'),
     ],
   };
 }
@@ -553,7 +553,7 @@ export function payoutFailed(o: {
   instructorName?: string | null;
   gymName: string;
   amountNaira: number;
-  /** Paystack’s reason, verbatim. Rendered escaped. */
+  /** Our own sentence about what happened (lib/transfer-fulfill.ts). */
   reason: string;
   bankName?: string | null;
   last4?: string | null;
@@ -562,17 +562,17 @@ export function payoutFailed(o: {
   const bank = o.bankName && o.last4 ? bankLine(o.bankName, o.last4) : '';
   return {
     subject: line(`Your ${naira(o.amountNaira).text} payout didn’t go through`),
-    preheader: line(`The money is back with ${o.gymName} and the payout is queued to retry.`),
+    preheader: line(`You’re still owed the full amount. ${o.gymName} can send it again.`),
     blocks: [
       h1('Your payout didn’t go through'),
-      p(t`Hi ${firstName(o.instructorName)}, the transfer of ${naira(o.amountNaira)} from ${strong(o.gymName)} failed. The money never left their balance, so nothing is lost.`),
+      p(t`Hi ${firstName(o.instructorName)}, the ${naira(o.amountNaira)} from ${strong(o.gymName)} didn’t reach your bank account. Nothing is lost: you’re still owed the full amount.`),
       panel([
         ['Amount', naira(o.amountNaira)],
         ['To', bank],
-        ['Reason', t`${o.reason}`],
+        ['What happened', t`${o.reason}`],
       ]),
-      callout('warning', t`Check your bank details before the retry — a wrong account number or a name that doesn’t match your bank records is the usual cause. The retry uses whatever is saved at the time.`),
-      p(t`${strong(o.gymName)} can send it again from their payouts page once that’s sorted.`),
+      callout('warning', t`Check the account above. If it’s wrong, correct your bank details, then ask ${o.gymName} to decline this request so you can make a new one. Sending this one again would use the same account.`),
+      p(t`If the account is right, ${strong(o.gymName)} can send it again from their payouts page.`),
       button('Check your payout details', o.payoutSettingsUrl),
     ],
   };

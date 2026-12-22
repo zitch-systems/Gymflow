@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { load } from '@/lib/load';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { dialLink } from '@/lib/whatsapp/phone';
 import type { Database } from '@/lib/database.types';
@@ -61,13 +62,16 @@ export function gymHomeUrl(gym: Pick<WhatsAppGym, 'slug'>): string {
  * The AI is the one exception and defaults OFF, because an assistant nobody has
  * reviewed the prompt for should not be answering a stranger's questions about
  * a business.
+ *
+ * A gym with no row gets the defaults. A row that can't be read throws: that gym
+ * may have switched the channel off, or stopped accepting its old printed QR.
  */
 export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): Promise<WhatsAppGymSettings> {
-  const { data } = await admin
+  const { data } = await load(admin
     .from('gym_whatsapp_settings')
     .select('enabled, support_phone, app_home_url, welcome_message, ai_enabled, qr_checkin_enabled, qr_rotating')
     .eq('gym_id', gym.id)
-    .maybeSingle();
+    .maybeSingle());
 
   const row = data as {
     enabled: boolean; support_phone: string | null; app_home_url: string | null;
@@ -94,11 +98,11 @@ export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): P
 export async function gymByMemberCode(admin: Admin, code: string): Promise<WhatsAppGym | null> {
   const normalized = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   if (!normalized) return null;
-  const { data } = await admin
+  const { data } = await load(admin
     .from('gyms').select(GYM_COLUMNS)
     .eq('member_code', normalized)
     .not('status', 'in', '("suspended","terminated")')
-    .maybeSingle();
+    .maybeSingle());
   return (data as WhatsAppGym | null) ?? null;
 }
 
@@ -106,15 +110,15 @@ export async function gymByMemberCode(admin: Admin, code: string): Promise<Whats
 export async function gymBySlug(admin: Admin, slug: string): Promise<WhatsAppGym | null> {
   const clean = slug.trim().toLowerCase();
   if (!/^[a-z0-9-]{2,64}$/.test(clean)) return null;
-  const { data } = await admin
+  const { data } = await load(admin
     .from('gyms').select(GYM_COLUMNS)
     .eq('slug', clean)
     .not('status', 'in', '("suspended","terminated")')
-    .maybeSingle();
+    .maybeSingle());
   return (data as WhatsAppGym | null) ?? null;
 }
 
 export async function gymById(admin: Admin, id: string): Promise<WhatsAppGym | null> {
-  const { data } = await admin.from('gyms').select(GYM_COLUMNS).eq('id', id).maybeSingle();
+  const { data } = await load(admin.from('gyms').select(GYM_COLUMNS).eq('id', id).maybeSingle());
   return (data as WhatsAppGym | null) ?? null;
 }

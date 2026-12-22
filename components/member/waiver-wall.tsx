@@ -3,8 +3,9 @@
 import { ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { signWaiver } from '@/lib/actions/waiver';
 import { useState } from 'react';
-import { unstable_rethrow, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import type { WaiverDocument } from '@/lib/waiver-core';
+import { callAction } from '@/lib/use-server-action';
 
 export function WaiverWall({ gymId, gymName, document }: { gymId: string; gymName: string; document: WaiverDocument }) {
   const router = useRouter();
@@ -15,12 +16,8 @@ export function WaiverWall({ gymId, gymName, document }: { gymId: string; gymNam
     setPending(true);
     setError(null);
     try {
-      const result = await signWaiver({ gymId, revision: document.revision });
+      const result = await callAction(() => signWaiver({ gymId, revision: document.revision }));
       if (result?.error) { setError(result.error); router.refresh(); }
-    }
-    catch (cause) {
-      unstable_rethrow(cause);
-      setError('We could not save your acceptance. Please check your connection and try again.');
     } finally { setPending(false); }
   }
 

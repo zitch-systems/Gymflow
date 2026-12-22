@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { getContacts, getGymOwnerEmails } from '../lib/email/recipients';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getContact, getContacts, getEmailGym, getGymOwnerEmails, getGymStaffEmails, isSuppressed } from '../lib/email/recipients';
 
-function query(result: { data: unknown; error: { message: string } | null }) {
+type Result = { data: unknown; error: { message: string } | null };
+
+function query(result: Result) {
   const chain = new Proxy<Record<string, unknown>>({}, {
     get(_target, property) {
       if (property === 'then') {
@@ -13,33 +15,48 @@ function query(result: { data: unknown; error: { message: string } | null }) {
   return chain;
 }
 
-function adminWith(results: Array<{ data: unknown; error: { message: string } | null }>) {
+function adminWith(...results: Result[]) {
   return { from: () => query(results.shift() ?? { data: [], error: null }) } as never;
 }
 
-describe('email recipient lookup errors', () => {
-  it('keeps contact lookup soft by default and throws in strict mode', async () => {
-    const failure = { data: null, error: { message: 'profiles unavailable' } };
-    await expect(getContacts(adminWith([failure]), ['member-1'])).resolves.toEqual([]);
-    await expect(getContacts(adminWith([failure]), ['member-1'], { throwOnError: true }))
-      .rejects.toThrow('Contact lookup failed: profiles unavailable');
+const failure: Result = { data: null, error: { message: 'database unavailable' } };
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+// An empty list means there is nobody to write to. A failed look-up used to give
+// the same answer, so an owner could go untold that their payout bank changed.
+describe('a failed look-up of who to write to', () => {
+  it.each([
+    ['the gym', () => getEmailGym(adminWith(failure), 'gym-1')],
+    ['one contact', () => getContact(adminWith(failure), 'member-1')],
+    ['several contacts', () => getContacts(adminWith(failure), ['member-1'])],
+    ['who the owners are', () => getGymOwnerEmails(adminWith(failure), 'gym-1')],
+    ['the owners’ addresses', () => getGymOwnerEmails(adminWith({ data: [{ user_id: 'owner-1' }], error: null }, failure), 'gym-1')],
+    ['the staff', () => getGymStaffEmails(adminWith(failure), 'gym-1', ['manager'])],
+  ])('is not mistaken for an answer: %s', async (_what, read) => {
+    await expect(read()).rejects.toThrow('database unavailable');
   });
 
-  it('throws for an owner-link query failure in strict mode', async () => {
-    await expect(getGymOwnerEmails(adminWith([
-      { data: null, error: { message: 'links unavailable' } },
-    ]), 'gym-1', { throwOnError: true })).rejects.toThrow('Gym owner lookup failed: links unavailable');
+  it('gives an empty answer when there really is nobody', async () => {
+    await expect(getGymOwnerEmails(adminWith({ data: [], error: null }), 'gym-1')).resolves.toEqual([]);
+    await expect(getContact(adminWith({ data: null, error: null }), 'member-1')).resolves.toBeNull();
+  });
+});
+
+describe('the list of addresses not to write to', () => {
+  it('lets the email out when it can’t be read, and says so in the log', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await isSuppressed(adminWith(failure), 'ada@example.com')).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('addresses not to write to'), expect.stringContaining('database unavailable'));
   });
 
-  it('throws for an owner-profile query failure in strict mode', async () => {
-    await expect(getGymOwnerEmails(adminWith([
-      { data: [{ user_id: 'owner-1' }], error: null },
-      { data: null, error: { message: 'profiles unavailable' } },
-    ]), 'gym-1', { throwOnError: true }))
-      .rejects.toThrow('Gym owner profile lookup failed: profiles unavailable');
+  it('holds back an address that is on it', async () => {
+    expect(await isSuppressed(adminWith({ data: { address: 'ada@example.com' }, error: null }), 'ada@example.com')).toBe(true);
   });
+});
 
-  it('looks contacts up in slices of 100 ids so the request URL stays short', async () => {
+describe('contacts', () => {
+  it('are looked up in slices of 100 ids so the request URL stays short', async () => {
     const slices: string[][] = [];
     const admin = {
       from: () => {

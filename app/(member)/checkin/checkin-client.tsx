@@ -6,6 +6,7 @@ import { ScanLine, Check, Camera, Hash, Clock, LogOut, AlertCircle, X } from 'lu
 import { selfCheckIn, selfCheckOut, generateCheckinCode, checkinState } from '@/lib/actions/checkin';
 import { QrScanner } from '@/components/member/qr-scanner';
 import { checkInMethodLabel } from '@/lib/method-labels';
+import { callAction } from '@/lib/use-server-action';
 
 // Check-in / check-out — the member either scans the gym's door QR with their
 // camera, taps to self check-in/out, or generates a short-lived 6-digit code
@@ -153,7 +154,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
 
   const doCheckIn = useCallback(() => {
     start(async () => {
-      const res = await selfCheckIn();
+      const res = await callAction(selfCheckIn);
       if (res.ok) {
         setErr(null);
         setMsg(res.daysLeft != null ? `${res.daysLeft} day${res.daysLeft === 1 ? '' : 's'} left on your plan.` : null);
@@ -167,7 +168,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
 
   const doCheckOut = useCallback(() => {
     start(async () => {
-      const res = await selfCheckOut();
+      const res = await callAction(selfCheckOut);
       if (res.ok) {
         setErr(null); setMsg(null);
         setCheckedIn(false); setDone('out'); setCode(null);
@@ -218,7 +219,7 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
 
   const getCode = useCallback(() => {
     start(async () => {
-      const res = await generateCheckinCode();
+      const res = await callAction(generateCheckinCode);
       if (res.ok) {
         setErr(null);
         setNow(Date.now());
@@ -241,8 +242,10 @@ export function CheckinClient({ initialCheckedIn, checkedInAt, history }: Props)
     if (!code) return;
     let stopped = false;
     const poll = setInterval(async () => {
-      const { checkedIn: nowIn } = await checkinState();
-      if (stopped || nowIn === checkedIn) return;
+      const state = await callAction(checkinState);
+      // A missed poll is nothing to report: the next one is four seconds away.
+      if (stopped || !state || !('checkedIn' in state) || state.checkedIn === checkedIn) return;
+      const nowIn = state.checkedIn;
       setCheckedIn(nowIn); setDone(nowIn ? 'in' : 'out');
       setMsg(null); setCode(null);
       router.refresh();

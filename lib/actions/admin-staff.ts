@@ -1,6 +1,8 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
+import { friendlyAuthError } from '@/lib/auth/auth-error';
 import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
@@ -9,9 +11,11 @@ import { createClient } from '@/lib/supabase/server';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
 import { logAudit } from '@/lib/audit';
+import { saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { supportAddress, type EmailContent } from '@/lib/email';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
-import { getContact } from '@/lib/email/recipients';
+import { getContact, type EmailContact } from '@/lib/email/recipients';
 import { staffAccessChanged, staffInvite, staffInvitePending, staffPasswordReset, staffRoleChanged } from '@/lib/email/templates/platform';
 import { STAFF_INVITE_TTL_DAYS, hashInviteToken, inviteExpiry, newInviteToken, staffInvitePath } from '@/lib/staff-invites';
 
@@ -52,6 +56,18 @@ function tempPassword(): string {
   return `Gym-${body.slice(0, 6)}-${body.slice(6)}`;
 }
 
+// The caller, as an owner or manager of their gym. requireStaff sends anyone
+// else to the right page by throwing a redirect, which actionError lets
+// through; what comes back here as an error is a check that could not be made.
+async function manager(): Promise<{ ok: true; actorId: string; gymId: string; gymName: string } | { ok: false; error: string }> {
+  try {
+    const { user, gym } = await requireStaff(MANAGER_ROLES);
+    return { ok: true, actorId: user.id, gymId: gym.id, gymName: gym.name };
+  } catch (e) {
+    return { ok: false, error: actionError(e) };
+  }
+}
+
 type Admin = ReturnType<typeof createAdminClient>;
 type StaffTo = { email: string | null; fullName: string | null } | null;
 
@@ -63,7 +79,9 @@ async function mailStaff(to: StaffTo, content: EmailContent, template: string): 
   try {
     const r = await sendPlatformEmail({ to: to.email, ...content, template });
     return r.ok;
-  } catch { /* the screen already reports what changed */
+  } catch (e) {
+    // The screen already reports what changed.
+    console.error(`[admin-staff] ${template} email not sent:`, redactOperationalText((e as Error).message, 300));
     return false;
   }
 }
@@ -76,10 +94,14 @@ async function setPasswordLink(admin: Admin, email: string): Promise<string | nu
   try {
     const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email });
     const hashed = (data as { properties?: { hashed_token?: string } } | null)?.properties?.hashed_token;
-    if (error || !hashed) return null;
+    if (error || !hashed) {
+      console.error('[admin-staff] no set-password link:', redactOperationalText(error?.message ?? 'nothing came back', 300));
+      return null;
+    }
     const q = new URLSearchParams({ token_hash: hashed, type: 'recovery', next: '/reset-password' });
     return platformAppUrl(`/auth/confirm?${q.toString()}`);
-  } catch {
+  } catch (e) {
+    console.error('[admin-staff] no set-password link:', redactOperationalText((e as Error).message, 300));
     return null;
   }
 }
@@ -92,13 +114,14 @@ async function staffContact(admin: Admin, userId: string): Promise<StaffTo> {
   if (!process.env.RESEND_API_KEY) return null;
   try {
     return await getContact(admin, userId);
-  } catch {
+  } catch (e) {
+    console.error('[admin-staff] no email address to write to:', redactOperationalText((e as Error).message, 300));
     return null;
   }
 }
 
-// Add a staff member to the caller's gym. Owner/manager only. Needs
-// SUPABASE_SERVICE_ROLE_KEY (sign-in lookup + account creation).
+// Add a staff member to the caller's gym. Owner/manager only. The sign-in
+// lookup and account creation use the service role.
 //
 //   * No GymFlow account with this sign-in email: create one with NO password,
 //     point its profile at this gym, link it, and mail that address a
@@ -110,13 +133,9 @@ async function staffContact(admin: Admin, userId: string): Promise<StaffTo> {
 //     address (public.accept_staff_invite). The link is also returned so the
 //     manager can pass it on when email is off.
 export async function inviteStaff(_prev: StaffState, formData: FormData): Promise<StaffState> {
-  let actorId: string, gymId: string, gymName: string;
-  try {
-    const { user, gym } = await requireStaff(MANAGER_ROLES);
-    actorId = user.id; gymId = gym.id; gymName = gym.name;
-  } catch {
-    return { ok: false, error: 'Only an owner or manager can add staff.' };
-  }
+  const by = await manager();
+  if (!by.ok) return by;
+  const { actorId, gymId, gymName } = by;
 
   const fullName = String(formData.get('full_name') ?? '').trim().slice(0, 120);
   const email = String(formData.get('email') ?? '').trim().toLowerCase().slice(0, 254);
@@ -124,12 +143,9 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
   if (!fullName || !email) return { ok: false, error: 'Name and email are required.' };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'Enter a valid email address.' };
   if (!STAFF_ROLES.has(role)) return { ok: false, error: 'Choose a valid role.' };
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { ok: false, error: 'Adding staff needs SUPABASE_SERVICE_ROLE_KEY set in the server env.' };
-  }
 
   let admin: ReturnType<typeof createAdminClient>;
-  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
+  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: actionError(e) }; }
 
   // Resolve the account by its SIGN-IN identity (auth.users), never by
   // profiles.email: that column is a display copy, and matching on it let
@@ -144,14 +160,18 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
   const { data: created, error: authErr } = await admin.auth.admin.createUser({
     email, email_confirm: true, user_metadata: { full_name: fullName, gym_id: gymId },
   });
-  if (authErr || !created?.user) return { ok: false, error: authErr?.message ?? 'Could not create the staff account.' };
+  if (authErr || !created?.user) return { ok: false, error: friendlyAuthError(authErr, 'We couldn’t create the staff account. Please try again.') };
   const uid = created.user.id;
   // Profile (role + gym) — only for the brand-new account we just minted.
   // full_name is GENERATED in the DB — write split parts.
   const { error: pErr } = await admin.from('profiles').upsert({ id: uid, user_id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
-  if (pErr) return { ok: false, error: friendlyDbError(pErr) };
-  const { error: lErr } = await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
-  if (lErr) return { ok: false, error: friendlyDbError(lErr) };
+  const { error: lErr } = pErr ? { error: null } : await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
+  if (pErr || lErr) {
+    // Don't leave the half-made account behind: a second try would find it and
+    // send an "existing account" invite to someone who has never signed in.
+    await saveExtra('the removal of a half-made staff account', admin.auth.admin.deleteUser(uid));
+    return { ok: false, error: friendlyDbError((pErr ?? lErr)!, 'We couldn’t add this person. Please try again.') };
+  }
 
   logAudit({ action: 'staff_added', table: 'gym_staff_links', actorId, gymId, recordId: uid, values: { email, role } });
 
@@ -213,7 +233,7 @@ async function inviteExistingAccount(o: {
     token_hash: hashInviteToken(token),
     expires_at: inviteExpiry(),
   } as never);
-  if (insErr) return { ok: false, error: 'Could not create the invite. Try again.' };
+  if (insErr) return { ok: false, error: friendlyDbError(insErr, 'Could not create the invite. Try again.') };
 
   logAudit({ action: 'staff_invited', table: 'staff_invites', actorId: o.actorId, gymId: o.gymId, recordId: o.accountId, values: { email: o.email, role: o.role } });
 
@@ -233,7 +253,9 @@ async function inviteExistingAccount(o: {
       template: 'staff_invite_pending',
     });
     mailed = res.ok;
-  } catch { /* the link is on screen */ }
+  } catch (e) {
+    console.error('[admin-staff] invite email not sent, but its link is on screen:', redactOperationalText((e as Error).message, 300));
+  }
 
   revalidatePath('/admin/instructors');
   return {
@@ -254,13 +276,9 @@ export async function revokeStaffInvite(_prev: StaffState, formData: FormData): 
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inviteId)) {
     return { ok: false, error: 'Missing invite.' };
   }
-  let actorId: string, gymId: string;
-  try {
-    const { user, gym } = await requireStaff(MANAGER_ROLES);
-    actorId = user.id; gymId = gym.id;
-  } catch {
-    return { ok: false, error: 'Only an owner or manager can manage staff.' };
-  }
+  const by = await manager();
+  if (!by.ok) return by;
+  const { actorId, gymId } = by;
   const supabase = await createClient();
   const { data, error } = await supabase.from('staff_invites')
     .update({ revoked_at: new Date().toISOString(), revoked_by: actorId } as never)
@@ -283,16 +301,12 @@ export async function setStaffActive(_prev: StaffState, formData: FormData): Pro
   const targetUserId = String(formData.get('user_id') ?? '');
   const active = formData.get('active') === 'on' || String(formData.get('active')) === 'true';
   if (!targetUserId) return { ok: false, error: 'Missing staff member.' };
-  let actorId: string, gymId: string, gymName: string;
-  try {
-    const { user, gym } = await requireStaff(MANAGER_ROLES);
-    actorId = user.id; gymId = gym.id; gymName = gym.name;
-  } catch {
-    return { ok: false, error: 'Only an owner or manager can manage staff.' };
-  }
+  const by = await manager();
+  if (!by.ok) return by;
+  const { actorId, gymId, gymName } = by;
   if (targetUserId === actorId) return { ok: false, error: 'You can’t change your own access.' };
   let admin: ReturnType<typeof createAdminClient>;
-  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
+  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: actionError(e) }; }
 
   const read = await staffLinksHere(admin, targetUserId, gymId);
   if (!read.ok) return { ok: false, error: read.error };
@@ -337,16 +351,12 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   const role = String(formData.get('role') ?? '');
   if (!targetUserId) return { ok: false, error: 'Missing staff member.' };
   if (!STAFF_ROLES.has(role)) return { ok: false, error: 'Choose a valid role.' };
-  let actorId: string, gymId: string, gymName: string;
-  try {
-    const { user, gym } = await requireStaff(MANAGER_ROLES);
-    actorId = user.id; gymId = gym.id; gymName = gym.name;
-  } catch {
-    return { ok: false, error: 'Only an owner or manager can manage staff.' };
-  }
+  const by = await manager();
+  if (!by.ok) return by;
+  const { actorId, gymId, gymName } = by;
   if (targetUserId === actorId) return { ok: false, error: 'You can’t change your own role.' };
   let admin: ReturnType<typeof createAdminClient>;
-  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
+  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: actionError(e) }; }
 
   const read = await staffLinksHere(admin, targetUserId, gymId);
   if (!read.ok) return { ok: false, error: read.error };
@@ -361,7 +371,7 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   if (error) return { ok: false, error: friendlyDbError(error) };
   // Keep the account's profile role aligned for this gym (only if the profile
   // points at this gym — never touch a profile that belongs elsewhere).
-  await admin.from('profiles').update({ role: PROFILE_ROLE[role] as never }).eq('id', targetUserId).eq('gym_id', gymId);
+  await saveExtra('a staff member’s new role on their profile', admin.from('profiles').update({ role: PROFILE_ROLE[role] as never }).eq('id', targetUserId).eq('gym_id', gymId));
   logAudit({ action: 'staff_role_changed', table: 'gym_staff_links', actorId, gymId, recordId: targetUserId, values: { role } });
 
   // The old → new pair only exists here: the link row has already been
@@ -388,19 +398,12 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
 export async function resetStaffPassword(_prev: StaffState, formData: FormData): Promise<StaffState> {
   const targetUserId = String(formData.get('user_id') ?? '');
   if (!targetUserId) return { ok: false, error: 'Missing staff member.' };
-  let actorId: string, gymId: string, gymName: string;
-  try {
-    const { user, gym } = await requireStaff(MANAGER_ROLES);
-    actorId = user.id; gymId = gym.id; gymName = gym.name;
-  } catch {
-    return { ok: false, error: 'Only an owner or manager can reset staff passwords.' };
-  }
+  const by = await manager();
+  if (!by.ok) return by;
+  const { actorId, gymId, gymName } = by;
   if (targetUserId === actorId) return { ok: false, error: 'Use “Forgot password?” on the login page to reset your own password.' };
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { ok: false, error: 'Resetting passwords needs SUPABASE_SERVICE_ROLE_KEY set in the server env.' };
-  }
   let admin: ReturnType<typeof createAdminClient>;
-  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
+  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: actionError(e) }; }
 
   // Target must be ACTIVE staff at THIS gym and never the owner. A person can
   // hold more than one link here (unique on gym, user, role), so read them all.
@@ -428,8 +431,14 @@ export async function resetStaffPassword(_prev: StaffState, formData: FormData):
 
   // Unconditional (not staffContact): the address is returned in the state so
   // the manager can hand the password over in person, which is the flow whether
-  // or not email is configured.
-  const contact = await getContact(admin, targetUserId);
+  // or not email is configured. Before the change, so that the person whose
+  // password it is can always be told.
+  let contact: EmailContact | null;
+  try {
+    contact = await getContact(admin, targetUserId);
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'Could not check this account. Try again.') };
+  }
   const pwd = tempPassword();
   const { error } = await admin.auth.admin.updateUserById(targetUserId, { password: pwd });
   if (error) {

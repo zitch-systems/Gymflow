@@ -1,15 +1,18 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createTransferRecipient, initiateTransfer } from '@/lib/paystack';
 import { availableBalance, payoutBalanceParts } from '@/lib/payout-balance';
+import { reportProviderProblem } from '@/lib/provider-problem';
 import { logAudit } from '@/lib/audit';
+import { loadAll, saveExtra } from '@/lib/load';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
+import { redactOperationalText } from '@/lib/operational-core';
 import { fmtDate } from '@/lib/format';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { adminOrNull, getContact, getGymOwnerEmails, type EmailContact } from '@/lib/email/recipients';
@@ -24,7 +27,12 @@ import { payoutRejected, payoutRequested, payoutSent } from '@/lib/email/templat
 //   rejected   — staff declined (rejectPayout)
 //
 // transfer.failed / transfer.reversed put the row back to 'requested' with a
-// note so staff can retry — see lib/transfer-fulfill.ts.
+// note so staff can retry — see lib/transfer-fulfill.ts. If no webhook comes,
+// lib/reconcile.ts asks Paystack what happened.
+//
+// `notes` is shown to the gym and to the instructor. What Paystack said, or what
+// is missing from our settings, goes to GymFlow's operators instead
+// (lib/provider-problem.ts): the gym has no Paystack dashboard to act on it in.
 
 export type ActionState = { ok: boolean; error: string | null; message?: string };
 
@@ -47,7 +55,10 @@ async function mailAboutPayout(instructorId: string, send: (ctx: PayoutMailCtx) 
   if (!admin) return;
   try {
     await send({ admin, instructor: await getContact(admin, instructorId) });
-  } catch { /* best-effort — the money has already moved (or hasn't) either way */ }
+  } catch (e) {
+    // The money has already moved (or hasn't) either way.
+    console.error('[payout] email not sent:', redactOperationalText((e as Error).message, 300));
+  }
 }
 
 // Instructor requests a payout of `amount` naira. Bank details are snapshotted
@@ -63,7 +74,7 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
     if (!gymHasFeature(gym, 'instructor_payouts')) return { ok: false, error: 'In-app payouts are part of your gym\'s Growth plan. Ask the gym to upgrade, or settle directly with them.' };
     const supabase = await createClient();
 
-    const [{ data: bank }, { data: open }] = await Promise.all([
+    const [{ data: bank }, { data: open }] = await loadAll([
       supabase.from('instructor_bank_details').select('bank_code, bank_name, account_number, account_name').eq('instructor_id', user.id).maybeSingle(),
       supabase.from('instructor_payouts').select('id').eq('gym_id', gym.id).eq('instructor_id', user.id).in('status', ['requested', 'approved']).limit(1).maybeSingle(),
     ]);
@@ -135,8 +146,7 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
     revalidatePath('/coach/payouts');
     return { ok: true, error: null, message: 'Payout requested — the gym will review it shortly.' };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -189,8 +199,7 @@ export async function rejectPayout(_prev: ActionState, formData: FormData): Prom
     revalidatePath('/admin/instructors');
     return { ok: true, error: null, message: 'Payout rejected.' };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -202,10 +211,13 @@ export async function rejectPayout(_prev: ActionState, formData: FormData): Prom
 export async function payPayout(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const payoutId = String(formData.get('payoutId') ?? '');
   if (!UUID_RE.test(payoutId)) return { ok: false, error: 'Invalid payout id.' };
-  if (!process.env.PAYSTACK_SECRET_KEY) return { ok: false, error: 'Payments are not configured yet (missing PAYSTACK_SECRET_KEY).' };
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     if (!gymHasFeature(gym, 'instructor_payouts')) return { ok: false, error: upgradeMessage('instructor_payouts') };
+    if (!process.env.PAYSTACK_SECRET_KEY) {
+      await reportProviderProblem('instructor payouts are not set up', 'PAYSTACK_SECRET_KEY is not set', { gymId: gym.id, source: 'payout' });
+      return { ok: false, error: 'Payouts can’t be sent right now. Please contact GymFlow support.' };
+    }
     const supabase = await createClient();
     // Built BEFORE the claim: it throws when the service key is missing, and a
     // throw after the claim would strand the row in 'approved' with no
@@ -228,7 +240,7 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     // Rollback helper: give the row back to the queue if money can't move.
     const unclaim = async (reason: string) => {
       const { error: unErr } = await admin.from('instructor_payouts')
-        .update({ status: 'requested', notes: reason.slice(0, 300), processed_by: null, processed_at: null })
+        .update({ status: 'requested', notes: reason.slice(0, 300), processed_by: null, processed_at: null, paystack_transfer_reference: null })
         .eq('id', payout.id).eq('status', 'approved');
       if (unErr) console.error(`[payout] ${payout.id} could not be returned to the queue: ${unErr.message}`);
     };
@@ -266,7 +278,18 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
       const rec = await createTransferRecipient({
         name: payout.account_name, accountNumber: payout.account_number, bankCode: payout.bank_code,
       });
-      if (!rec.ok) { await unclaim(`Recipient creation failed: ${rec.error}`); return { ok: false, error: rec.error }; }
+      if (!rec.ok) {
+        // 400 and 422 are about this account. Anything else is between us and
+        // Paystack, and the same account may work in a few minutes.
+        if (rec.status === 400 || rec.status === 422) {
+          console.error(`[payout] ${payout.id} account refused (${rec.status}):`, redactOperationalText(rec.error));
+          await unclaim('The bank didn’t accept these account details.');
+          return { ok: false, error: 'The bank didn’t accept this account. Reject this request, then ask the instructor to correct their bank details and send a new one.' };
+        }
+        await reportProviderProblem('instructor payout account could not be set up', rec.error, { gymId: gym.id, source: 'payout' });
+        await unclaim('The bank couldn’t be reached. Nothing was sent.');
+        return { ok: false, error: 'We couldn’t reach the bank just now, so nothing was sent. The payout is back in the queue. Please try again in a few minutes.' };
+      }
       recipient = rec.recipientCode;
     }
 
@@ -274,6 +297,18 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     // id ties the transfer back to this row for the webhook, the nonce lets a
     // later retry (after transfer.failed) use a fresh reference.
     const reference = `payout-${payout.id}-${Date.now().toString(36)}`;
+    // Saved first: if Paystack's answer is lost, this is the only way to find
+    // out what became of the money. It must also still be our claim, so a late
+    // event that reopened the row in the meantime stops us here.
+    const { data: marked, error: markErr } = await admin.from('instructor_payouts')
+      .update({ paystack_transfer_reference: reference, notes: null })
+      .eq('id', payout.id).eq('status', 'approved')
+      .select('id');
+    if (markErr || !marked?.length) {
+      if (markErr) console.error(`[payout] ${payout.id} transfer reference could not be saved: ${markErr.message}`);
+      await unclaim('Nothing was sent. Please try again.');
+      return { ok: false, error: 'We couldn’t start this payout, so nothing was sent. Please try again.' };
+    }
     const tr = await initiateTransfer({
       amountKobo: Math.round(Number(payout.amount) * 100),
       recipientCode: recipient,
@@ -284,27 +319,39 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
       // Paystack may already have queued this transfer. Returning the row to
       // the queue would let a retry send a SECOND transfer under a new
       // reference (Paystack only dedupes on reference), so keep it in flight.
-      // transfer.success / transfer.failed find it by this reference and
-      // settle or reopen it.
-      await admin.from('instructor_payouts')
-        .update({ notes: `Transfer outcome unknown (${reference}) — awaiting Paystack confirmation. Check the Paystack dashboard before paying again.`.slice(0, 300) })
-        .eq('id', payout.id);
-      return { ok: false, error: `We couldn’t confirm the transfer with Paystack. It may still go through, so this payout stays in progress — check reference ${reference} in your Paystack dashboard before trying again.` };
+      // The webhook, or lib/reconcile.ts within a couple of hours, finds it by
+      // the reference saved above and settles or reopens it.
+      console.error(`[payout] ${reference} outcome unknown:`, redactOperationalText(tr.error));
+      await saveExtra('that a payout is waiting for the bank', admin.from('instructor_payouts').update({ notes: 'Waiting for the bank to confirm.' })
+        .eq('id', payout.id).eq('status', 'approved'));
+      revalidatePath('/admin/instructors');
+      return { ok: false, error: `We couldn’t confirm whether this payout went through, so it stays in progress and can’t be paid twice. It will update by itself once the bank confirms. If it hasn’t by tomorrow, contact GymFlow support and quote ${reference}.` };
     }
-    if (!tr.ok) { await unclaim(`Transfer failed to start: ${tr.error}`); return { ok: false, error: tr.error }; }
+    if (!tr.ok) {
+      // Usually GymFlow's own Paystack balance or settings, which only GymFlow
+      // can put right.
+      await reportProviderProblem('instructor payout refused', tr.error, { gymId: gym.id, source: 'payout' });
+      await unclaim('The transfer couldn’t be started. No money has moved.');
+      return { ok: false, error: 'This payout couldn’t be sent, so no money has moved. It’s back in the queue. If it happens again, contact GymFlow support.' };
+    }
 
     // 4 ── record the outcome. Instant success closes the loop here; anything
     // else waits for the transfer.success webhook.
     const paidNow = tr.status === 'success';
+    const needsApproval = tr.status === 'otp';
+    if (needsApproval) {
+      await reportProviderProblem('an instructor payout needs approving in Paystack within 30 minutes', 'transfers on this Paystack account need a one-time code', { gymId: gym.id, reference, source: 'payout' });
+    }
     // Service role: provider codes are not writable through an end-user
     // session (guard_instructor_payout_write), so a staff JWT can't point a
     // payout at a different recipient.
     const { error: recErr } = await admin.from('instructor_payouts')
       .update({
         paystack_recipient_code: recipient,
-        paystack_transfer_code: tr.transferCode,
+        // Never '': an empty code would be looked up instead of the reference.
+        paystack_transfer_code: tr.transferCode || null,
         ...(paidNow ? { status: 'paid' } : {}),
-        notes: null,
+        notes: needsApproval ? 'Waiting for GymFlow to approve the transfer.' : null,
       })
       .eq('id', payout.id).eq('gym_id', gym.id);
     if (recErr) console.error(`[payout] transfer ${tr.transferCode} initiated but recording failed: ${recErr.message}`); // webhook will still land the final state
@@ -317,11 +364,11 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     });
 
     // Tell the instructor.
-    await admin.from('notifications').insert({
+    await saveExtra('a notice about a payout', admin.from('notifications').insert({
       gym_id: gym.id, user_id: payout.instructor_id, type: 'payment', channel: 'in_app',
       title: paidNow ? 'Payout sent' : 'Payout on the way',
       body: `₦${Number(payout.amount).toLocaleString('en-NG')} ${paidNow ? 'has been transferred to' : 'is being transferred to'} your ${payout.account_name} account.`,
-    });
+    }));
 
     // Money in flight is the moment an instructor most wants a written record —
     // and the one that stops "you said you paid me" an hour later.
@@ -343,9 +390,12 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
     });
 
     revalidatePath('/admin/instructors');
-    return { ok: true, error: null, message: paidNow ? 'Paid — transfer completed.' : 'Transfer initiated — Paystack will confirm shortly.' };
+    return { ok: true, error: null, message: paidNow
+      ? 'Paid. The money has been sent.'
+      : needsApproval
+        ? 'GymFlow has to approve this transfer before the bank sends it. There’s nothing more you need to do.'
+        : 'On its way. It will leave this list once the bank confirms.' };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { CalendarCheck, Users, Wallet, Calendar, ArrowRight } from 'lucide-react';
 import { requireInstructor, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll } from '@/lib/load';
 import { fmtNaira, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow } from '@/lib/format';
 
 export const metadata = { title: 'Today · Instructor' };
@@ -15,7 +16,7 @@ export default async function CoachToday() {
   const dayEnd = new Date(dayStart.getTime() + 86_400_000);
   const sixWeeksStartISO = watDateISO(new Date(Date.now() - 6 * 7 * 86_400_000));
 
-  const [{ data: today, error: todayError }, { data: subs, error: subsError }, { data: monthSubs, error: monthSubsError }, { data: weekSubs, error: weekSubsError }, { data: classesToday, error: classesError }] = await Promise.all([
+  const [{ data: today }, { data: subs }, { data: monthSubs }, { data: weekSubs }, { data: classesToday }] = await loadAll([
     supabase.from('instructor_sessions')
       .select('id, scheduled_at, duration_minutes, status, member_id')
       .eq('instructor_id', user.id).eq('gym_id', gym.id)
@@ -38,8 +39,6 @@ export default async function CoachToday() {
       .eq('day_of_week', watNow().getUTCDay())
       .order('start_time', { ascending: true }),
   ]);
-
-  if (todayError || subsError || monthSubsError || weekSubsError || classesError) throw new Error('Could not load this page. Please retry.');
 
   const sharePct = Number(gym.instructor_revenue_share_pct ?? 70);
   const monthGross = (monthSubs ?? []).reduce((s, m) => s + Number(m.amount_paid ?? 0), 0);
@@ -79,7 +78,7 @@ export default async function CoachToday() {
   // Names for today's session rows + client list.
   const memberIds = [...new Set([...(today ?? []).map((t) => t.member_id), ...(subs ?? []).map((s) => s.member_id)].filter(Boolean) as string[])];
   const { data: profiles } = memberIds.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', memberIds)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', memberIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 

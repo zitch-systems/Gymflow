@@ -29,13 +29,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, paystack_reference')
       .eq('id', id).eq('member_id', user.id).eq('gym_id', gym.id)
       .maybeSingle();
-    if (error) return dataUnavailable();
+    if (error) return dataUnavailable(error);
     if (!p) return json({ error: 'Receipt not found.' }, 404);
 
     let planLabel = 'Membership payment';
     if (p.plan_id) {
       const { data: plan, error: planError } = await supabase.from('membership_plans').select('name').eq('id', p.plan_id).maybeSingle();
-      if (planError) return dataUnavailable();
+      if (planError) return dataUnavailable(planError);
       if (plan?.name) planLabel = plan.name;
     }
 
@@ -56,7 +56,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         gym: gym.name,
       },
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

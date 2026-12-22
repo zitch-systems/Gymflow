@@ -1,5 +1,6 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { platformAlertRecipients } from '@/lib/email';
@@ -7,12 +8,14 @@ import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { contactAck, contactReceived } from '@/lib/email/templates/platform';
 import { sa } from '@/lib/superadmin-path';
 import { contactTopic } from '@/lib/contact-topics';
+import { contactTicket } from '@/lib/support-ticket';
+import { redactOperationalText } from '@/lib/operational-core';
 
 export type ContactState = { ok: boolean; error: string | null };
 
-// Marketing contact form → a support_tickets row (gym_id null ⇒ shows as
-// "Platform" on the superadmin Support page). The form is public, so the
-// insert uses the service-role client; `website` is a honeypot field.
+// Marketing contact form → a support_tickets row, shown on the operator's
+// Support page. The form is public, so the row belongs to no gym and the insert
+// uses the service-role client; `website` is a honeypot field.
 export async function submitContact(_prev: ContactState, formData: FormData): Promise<ContactState> {
   if (String(formData.get('website') ?? '')) return { ok: true, error: null }; // bot — pretend success
 
@@ -38,13 +41,12 @@ export async function submitContact(_prev: ContactState, formData: FormData): Pr
   try {
     const admin = createAdminClient();
     const { error } = await admin.from('support_tickets').insert({
-      subject: `${topic} — ${name}`,
-      body: [`From: ${name} <${email}>`, gymName ? `Gym: ${gymName}` : null, '', message || '(no message)'].filter((s) => s !== null).join('\n'),
+      ...contactTicket({ name, email, gymName, topic, message }),
       status: 'open', priority,
     });
-    if (error) return { ok: false, error: 'Could not send right now — email us at hello@gymflow.ng.' };
-  } catch {
-    return { ok: false, error: 'Could not send right now — email us at hello@gymflow.ng.' };
+    if (error) throw new Error([error.code, error.message].filter(Boolean).join(' '));
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'Could not send right now — email us at hello@gymflow.ng.') };
   }
 
   // The ticket row is the system of record; these two are what make anyone look
@@ -90,7 +92,9 @@ export async function submitContact(_prev: ContactState, formData: FormData): Pr
         template: 'contact_ack',
       }) : Promise.resolve(),
     ]);
-  } catch { /* the ticket is already open */ }
+  } catch (e) {
+    console.error('[contact] the ticket is open, but its emails were not sent:', redactOperationalText((e as Error).message, 300));
+  }
 
   return { ok: true, error: null };
 }

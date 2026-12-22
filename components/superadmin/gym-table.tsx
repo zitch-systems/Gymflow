@@ -6,6 +6,7 @@ import { ChevronRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
+import { load, loadPage } from '@/lib/load';
 import { readGymPrivateSettings } from '@/lib/gym-columns';
 import { fmtNaira } from '@/lib/format';
 import { CommissionEditor } from '@/components/superadmin/commission-editor';
@@ -42,12 +43,9 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
   else if (status !== 'all') query = query.eq('subscription_status', status);
   if (needle) query = query.or(ilikeOrFilter(['name', 'slug', 'city'], needle));
   const offset = ((page ?? 1) - 1) * limit;
-  const { data: allGyms, error, count } = await query
+  const { rows: gyms, total } = await loadPage(query
     .order('created_at', { ascending: false }).order('id')
-    .range(offset, offset + limit - 1);
-  if (error) throw new Error('Could not load gyms. Please retry.');
-  const gyms = allGyms ?? [];
-  const total = count ?? 0;
+    .range(offset, offset + limit - 1));
   const lastPage = Math.max(1, Math.ceil(total / limit));
   if (page && page > lastPage) {
     const params = new URLSearchParams({ ...(q && { q }), ...(status !== 'all' && { f: status }), ...(lastPage > 1 && { page: String(lastPage) }) });
@@ -59,9 +57,8 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
   // a platform admin reads them through gym_private_settings.
   const privateById = await readGymPrivateSettings(supabase, ids);
   const countRes = ids.length
-    ? await (supabase as unknown as ReportingRpcClient).rpc('platform_gym_member_counts', { p_gym_ids: ids })
-    : { data: [] as unknown[], error: null };
-  if (countRes.error) throw new Error(`platform_gym_member_counts failed: ${countRes.error.message}`);
+    ? await load((supabase as unknown as ReportingRpcClient).rpc('platform_gym_member_counts', { p_gym_ids: ids }))
+    : { data: [] as unknown[] };
   const countRows = Array.isArray(countRes.data) ? countRes.data : [];
   const memberCount = new Map(countRows.map((value) => {
     const row = value as { gym_id?: unknown; member_count?: unknown };

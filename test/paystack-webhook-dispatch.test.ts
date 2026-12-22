@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => ({
   fulfill: vi.fn(),
-  confirm: vi.fn(),
   capture: vi.fn(),
   route: vi.fn(),
   member: vi.fn(),
@@ -26,7 +25,6 @@ vi.mock('@/lib/transfer-fulfill', () => ({
   handleTransferEvent: vi.fn(),
 }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ kind: 'admin' }) }));
-vi.mock('@/lib/whatsapp/notify', () => ({ confirmWhatsAppPayment: calls.confirm }));
 vi.mock('@/lib/server-error', () => ({ captureServerEvent: calls.capture }));
 
 import { eventReference, processPaystackEvent } from '@/lib/paystack-webhook';
@@ -44,13 +42,12 @@ describe('Paystack webhook dispatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     calls.fulfill.mockResolvedValue({ ok: true, created: true });
-    calls.confirm.mockResolvedValue({ delivered: true });
     calls.route.mockResolvedValue({ kind: 'other' });
     calls.member.mockResolvedValue({ ok: true, handled: true });
     calls.platform.mockResolvedValue({ ok: true, handled: true });
   });
 
-  it('passes verified charge data, split settlement, and member identity to fulfillment and confirmation', async () => {
+  it('passes verified charge data, split settlement, and member identity to fulfillment', async () => {
     const result = await processPaystackEvent({
       event: 'charge.success',
       data: {
@@ -67,18 +64,13 @@ describe('Paystack webhook dispatch', () => {
       metadata: { member_id: 'member_fixture', gym_id: 'gym_fixture' },
       split: expect.objectContaining({ settlement: 'split', amountNaira: 250 }),
     }));
-    expect(calls.confirm).toHaveBeenCalledWith(
-      { kind: 'admin' },
-      { reference: 'ref_fixture', amountKobo: 250_000, memberId: 'member_fixture', gymId: 'gym_fixture', channel: 'card' },
-    );
   });
 
-  it('does not send a duplicate confirmation when fulfillment was already recorded', async () => {
+  it('is done with a charge that was already recorded', async () => {
     calls.fulfill.mockResolvedValue({ ok: true, created: false });
 
     expect(await processPaystackEvent({ event: 'charge.success', data: { reference: 'ref_replay' } }))
       .toEqual({ outcome: 'completed', status: 200 });
-    expect(calls.confirm).not.toHaveBeenCalled();
   });
 
   it('returns an honest failure status and records a durable incident on permanent failure', async () => {

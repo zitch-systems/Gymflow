@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { initTransaction } from '@/lib/paystack';
+import { openGymCheckout } from '@/lib/gym-checkout';
+import { PAY_AT_THE_DESK, reportProviderProblem } from '@/lib/provider-problem';
 import { reserveMemberCheckout } from '@/lib/member-checkout';
 import { gymCommission } from '@/lib/paystack-payloads';
 import { offersTrainer, planTotalKobo, trainerAddonPrice } from '@/lib/plan-addon';
 import { isOfflineGym } from '@/lib/gym-status';
 import type { Gym } from '@/lib/gym-columns';
 import { loadGymSettlement } from '@/lib/gym-settlement';
+import { friendlyDbError } from '@/lib/db-error';
 
 // Opening a Paystack checkout for a membership renewal. Shared by the web
 // Server Action (lib/actions/renew.ts) and the Android app's /api/app/renew —
@@ -41,7 +43,8 @@ export async function startRenewalCore(
   callbackUrl: string | undefined,
 ): Promise<RenewResult> {
   if (!process.env.PAYSTACK_SECRET_KEY) {
-    return { ok: false, error: 'Payments are not configured yet (missing PAYSTACK_SECRET_KEY).' };
+    await reportProviderProblem('member payments are not set up', 'PAYSTACK_SECRET_KEY is not set', { gymId: gym.id, source: 'renewal' });
+    return { ok: false, error: PAY_AT_THE_DESK };
   }
   // Never open a checkout for a gym the platform has switched off. `subaccount`
   // below routes the split straight to the gym's own bank, so without this a
@@ -52,11 +55,12 @@ export async function startRenewalCore(
     return { ok: false, error: 'This gym is not accepting payments right now. Please contact the gym.' };
   }
 
-  const { data: plan } = await supabase
+  const { data: plan, error: planError } = await supabase
     .from('membership_plans')
     .select('id, name, price, duration_days, duration_months, trainer_addon_enabled, trainer_addon_price')
     .eq('id', planId).eq('gym_id', gym.id).eq('is_active', true)
     .maybeSingle();
+  if (planError) return { ok: false, error: friendlyDbError(planError, 'We couldn’t load that plan just now. Please try again.') };
   if (!plan) return { ok: false, error: 'Plan not found.' };
 
   // Settlement routing and commission are private gym columns (the member's
@@ -77,7 +81,7 @@ export async function startRenewalCore(
   });
   if (!checkout.ok) return checkout;
 
-  const txParams = {
+  return openGymCheckout({
     reference: checkout.reference,
     email: user.email ?? '',
     amountKobo,
@@ -94,13 +98,5 @@ export async function startRenewalCore(
     // gym owes a flat fee per payment, and it has to be the same flat fee
     // whichever door the member paid through (web, WhatsApp, the app).
     commission: gymCommission(settlement),
-  };
-  let res = await initTransaction(txParams);
-  // If the stored subaccount code is stale/invalid at Paystack, retry without
-  // it so the member can still pay (funds land in the platform account and the
-  // gym owner is notified to reconnect payouts).
-  if (!res.ok && txParams.subaccount && /invalid.*subaccount/i.test(res.error)) {
-    res = await initTransaction({ ...txParams, subaccount: null });
-  }
-  return res.ok ? { ok: true, url: res.authorization_url, reference: res.reference } : { ok: false, error: res.error };
+  }, { gymId: gym.id, source: 'renewal' });
 }

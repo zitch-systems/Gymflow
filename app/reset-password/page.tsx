@@ -1,15 +1,18 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { use, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { unstable_rethrow } from 'next/navigation';
-import { Lock, Check, ArrowRight, AlertCircle } from 'lucide-react';
+import { Lock, Check, ArrowRight, AlertCircle, Phone } from 'lucide-react';
 import { updatePassword } from '@/lib/auth/actions';
+import { callAction } from '@/lib/use-server-action';
 import { LogoMark } from '@/components/ui/logo';
 import { PasswordInput } from '@/components/ui/password-input';
 
 // revamp/reset-password.html — set-password with a live strength meter +
 // requirement checklist, then a "password updated" success state.
+//
+// Also the last step of a sign-up when the address already had an unconfirmed
+// account (`?new=1`, from app/auth/confirm).
 const REQS = [
   { label: 'At least 8 characters', test: (p: string) => p.length >= 8 },
   { label: 'An uppercase & lowercase letter', test: (p: string) => /[a-z]/.test(p) && /[A-Z]/.test(p) },
@@ -17,9 +20,14 @@ const REQS = [
   { label: 'A symbol', test: (p: string) => /[^A-Za-z0-9]/.test(p) },
 ];
 
-export default function ResetPasswordPage() {
+export default function ResetPasswordPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = use(searchParams);
+  const isNew = params.new === '1';
+  const asksPhone = isNew && params.phone === '1';
+  const next = typeof params.next === 'string' ? params.next : '';
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [phone, setPhone] = useState('');
   const [done, setDone] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -42,14 +50,10 @@ export default function ResetPasswordPage() {
     setPending(true);
     setErr(null);
     // updatePassword redirects to /login?reset=1 on success; only returns on error.
-    try {
-      const res = await updatePassword({ error: null }, formData);
-      if (res?.error) setErr(res.error);
-      else setDone(true);
-    } catch (cause) {
-      unstable_rethrow(cause);
-      setErr('We could not update your password. Check your connection and try again.');
-    } finally { setPending(false); }
+    const res = await callAction(() => updatePassword({ error: null }, formData));
+    if (res?.error) setErr(res.error);
+    else setDone(true);
+    setPending(false);
   }
 
   return (
@@ -75,12 +79,17 @@ export default function ResetPasswordPage() {
 
           {!done ? (
             <>
-              <h1>Set a new password</h1>
-              <p className="lede">Enter a new password below. Use something strong you&apos;ll remember.</p>
+              <h1>{isNew ? 'Choose your password' : 'Set a new password'}</h1>
+              <p className="lede">
+                {isNew
+                  ? 'Your email is confirmed. Now choose the password you’ll sign in with. It replaces any you typed while signing up.'
+                  : 'Enter a new password below. Use something strong you’ll remember.'}
+              </p>
 
               <form action={handle} aria-busy={pending}>
+                <input type="hidden" name="next" value={next} />
                 <div className="field gf-form-group">
-                  <label className="gf-form-label" htmlFor="reset-password">New password</label>
+                  <label className="gf-form-label" htmlFor="reset-password">{isNew ? 'Password' : 'New password'}</label>
                   <div className="gf-input-group">
                     <Lock className="gf-input-icon" strokeWidth={1.75} />
                     <PasswordInput className="gf-input" id="reset-password" name="password" autoComplete="new-password" placeholder="••••••••" value={pw} onChange={(e) => setPw(e.target.value)} required aria-invalid={err ? true : undefined} aria-describedby={pwDescribedBy} />
@@ -124,10 +133,21 @@ export default function ResetPasswordPage() {
                   {matchHint}
                 </div>
 
+                {asksPhone && (
+                  <div className="field gf-form-group" style={{ marginBottom: 18 }}>
+                    <label className="gf-form-label" htmlFor="reset-password-phone">Phone number</label>
+                    <div className="gf-input-group">
+                      <Phone className="gf-input-icon" strokeWidth={1.75} />
+                      <input className="gf-input" id="reset-password-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="080 1234 5678" value={phone} onChange={(e) => setPhone(e.target.value)} required aria-describedby={err ? `phone-hint ${errorId}` : 'phone-hint'} />
+                    </div>
+                    <div className="pw-hint" id="phone-hint">So your gym can reach you, and recognise you on WhatsApp.</div>
+                  </div>
+                )}
+
                 {err && <p id={errorId} role="alert" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '0 0 14px' }}><AlertCircle size={15} strokeWidth={2} /> {err}</p>}
 
                 <button className="gf-btn gf-btn-primary gf-btn-lg gf-btn-full" type="submit" disabled={!canSubmit || pending}>
-                  {pending ? 'Updating…' : 'Update password'} <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
+                  {pending ? 'Saving…' : isNew ? 'Save and continue' : 'Update password'} <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
                 </button>
               </form>
             </>

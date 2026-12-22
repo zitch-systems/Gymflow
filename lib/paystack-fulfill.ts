@@ -4,8 +4,12 @@ import { logAudit } from '@/lib/audit';
 import { deliverReceipt, type NotifyGym } from '@/lib/notify';
 import { GYM_EMAIL_COLUMNS } from '@/lib/email/recipients';
 import { captureServerEvent } from '@/lib/server-error';
+import { finishLater } from '@/lib/finish-later';
+import { loadAll } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { settledAmountMatches } from '@/lib/paystack-event-state';
 import { planTotalKobo, resolveTrainerOptIn } from '@/lib/plan-addon';
+import { confirmWhatsAppPayment } from '@/lib/whatsapp/notify';
 import type { SplitRecord } from '@/lib/paystack-split';
 
 // `split` is what Paystack reported about the settlement — passed in rather
@@ -97,6 +101,15 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
   const payRow = { id: settled.paymentId };
   const endIso = settled.endDate!;
 
+  // The receipt in the member's WhatsApp chat comes from here, so that whoever
+  // records the payment sends it, once. It used to come from the webhook, and
+  // only when the webhook got here first: a member whose return page was quicker
+  // never got the receipt the chat had promised. Drawing it can take seconds, so
+  // nothing waits for it.
+  finishLater(confirmWhatsAppPayment(admin, {
+    reference: d.reference, amountKobo: d.amountKobo, memberId, gymId, channel: d.channel,
+  }));
+
   // The signed checkout snapshot already matched the settled charge. A
   // difference from the plan's CURRENT price therefore normally means staff
   // edited the price while checkout was open. Keep that drift observable
@@ -120,11 +133,8 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
     // have already failed closed above on any mismatch.
     if (meta.expected_amount_kobo == null && d.amountKobo < planPriceKobo) {
       void captureServerEvent('legacy member charge below current plan price', {
-        paystack_reference: d.reference,
-        gym_id: gymId,
-        plan_id: planId,
-        expected_kobo: planPriceKobo,
-        received_kobo: d.amountKobo,
+        gymId, reference: d.reference,
+        error: `Plan ${planId} costs ${planPriceKobo / 100} naira; ${d.amountKobo / 100} was paid.`,
       });
     }
   }
@@ -142,7 +152,7 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
   // two extra round-trips inside the webhook just to discover that.
   try {
     if (process.env.RESEND_API_KEY) {
-      const [{ data: contact }, { data: gymRow }] = await Promise.all([
+      const [{ data: contact }, { data: gymRow }] = await loadAll([
         admin.from('profiles').select('email, phone, full_name').eq('id', memberId).maybeSingle(),
         // GYM_EMAIL_COLUMNS, not the four columns the old plain-text mail needed:
         // the receipt now renders in the gym's own logo, colour and subdomain,
@@ -158,6 +168,9 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
         );
       }
     }
-  } catch { /* delivery is a bonus channel */ }
+  } catch (e) {
+    // The payment is already recorded: a missing email never undoes that.
+    console.error(`[fulfill] receipt email for ${d.reference} not sent:`, redactOperationalText((e as Error).message, 300));
+  }
   return { ok: true, created: true };
 }

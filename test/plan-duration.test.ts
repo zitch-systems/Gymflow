@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coverageEnd, renewalBase, projectRenewalEnd } from '@/lib/plan-duration';
+import { coverageEnd, planLength, renewalBase, renewsEvery, projectRenewalEnd } from '@/lib/plan-duration';
 
 // Paid membership dates are inclusive in storage. A new allocation beginning
 // on `start` covers [start, calendar anniversary), so its stored end_date is
@@ -32,6 +32,23 @@ describe('coverageEnd', () => {
     expect(iso(coverageEnd(start, WEEKLY))).toBe('2026-03-14');
     expect(coverageEnd(start, WEEKLY).getUTCHours()).toBe(0);
     expect(iso(coverageEnd(new Date('2026-09-30T23:30:00Z'), DAILY))).toBe('2026-10-01');
+  });
+});
+
+// The months column can't be empty, so a plan sold by the day has a 1 in it.
+// Reading that first called a week "1 month".
+describe('how long a plan lasts, in words', () => {
+  it.each([
+    [{ duration_days: 7, duration_months: 1 }, '7 days', 'every week'],
+    [{ duration_days: 1, duration_months: 1 }, '1 day', 'every day'],
+    [MONTHLY, '1 month', 'every month'],
+    [YEARLY, '12 months', 'every year'],
+    // Paystack has no such period, so these are paid for one at a time.
+    [{ duration_days: 14, duration_months: 1 }, '14 days', null],
+    [{ duration_days: null, duration_months: 2 }, '2 months', null],
+  ])('%j is %s and renews %s', (plan, length, every) => {
+    expect(planLength(plan)).toBe(length);
+    expect(renewsEvery(plan)).toBe(every);
   });
 });
 

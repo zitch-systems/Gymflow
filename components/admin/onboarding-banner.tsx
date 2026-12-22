@@ -1,8 +1,11 @@
 import type { Route } from 'next';
 import Link from 'next/link';
+import { unstable_rethrow } from 'next/navigation';
 import { CheckCircle2, Circle, AlertCircle } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { getGymPrivateSettings } from '@/lib/auth/dal';
+import { redactOperationalText } from '@/lib/operational-core';
 
 export type OnboardingStep = {
   key: string;
@@ -19,7 +22,7 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
   // paystack_subaccount_code is a private gym column; owners/managers get it
   // from gym_private_settings (null for other roles, where payouts_locked —
   // set whenever an active payout account is mirrored — decides alone).
-  const [{ data: gym }, { count: plans }, { count: classes }, { data: hours }, priv] = await Promise.all([
+  const [{ data: gym }, { count: plans }, { count: classes }, { data: hours }, priv] = await loadAll([
     supabase.from('gyms').select('name, address, city, phone, logo_url, brand_color, description, tagline, payouts_locked').eq('id', gymId).maybeSingle(),
     supabase.from('membership_plans').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
     supabase.from('classes').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
@@ -79,9 +82,18 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
 // Sticky top banner shown on every /admin/* page until every step is done.
 // Not dismissable by design — the ask was "only go away when they've
 // completed onboarding".
+//
+// When the checklist can't be worked out the console carries on without it. It
+// used to count what it couldn't read as not done, and told gyms that had
+// finished to set up their plans and payouts again.
 export async function OnboardingBanner({ gymId }: { gymId: string }) {
-  const { steps, done, total } = await computeOnboarding(gymId);
-  if (done >= total) return null;
+  const progress = await computeOnboarding(gymId).catch((e: unknown) => {
+    unstable_rethrow(e);
+    console.error('[onboarding] the checklist could not be read:', redactOperationalText(e, 500));
+    return null;
+  });
+  if (!progress || progress.done >= progress.total) return null;
+  const { steps, done, total } = progress;
   const nextStep = steps.find((s) => !s.done);
   return (
     <div className="onboarding-banner" role="status">

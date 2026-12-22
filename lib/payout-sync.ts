@@ -1,14 +1,15 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { createSubaccount, DEFAULT_PLATFORM_COMMISSION_PCT } from '@/lib/paystack';
+import { createSubaccount, getSubaccount, updateSubaccountCommission } from '@/lib/paystack';
+import { planGymSplitFix } from '@/lib/reconcile-core';
 
-// Shared "make sure this payout account has a live Paystack subaccount, and
-// keep gyms mirrored to it" logic — used by the gym-facing payout-account
-// actions (lib/actions/payout-accounts.ts) and by the reconciliation sweep
-// (lib/reconcile.ts reconcileGymSplits), which needs to force a fresh
-// subaccount when the stored code no longer resolves at Paystack. One
-// implementation, two callers, so the recreate path can never drift from the
-// original create path.
+// Where a gym's member payments go: the payout account marked active, the
+// Paystack subaccount behind it, and the copy of both on the gym's own row,
+// which is what every checkout reads.
+//
+// Used by the owner's payout settings (lib/actions/payout-accounts.ts) and by
+// the reconciliation sweep (lib/reconcile.ts reconcileGymSplits). One
+// implementation, so the sweep's repair can't drift from the original setup.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // See lib/checkin-core.ts for why the client type is loose here: this runs
@@ -22,48 +23,76 @@ export type PayoutAccount = {
   paystack_subaccount_code: string | null;
 };
 
-// Mirror the gym's active payout account onto the gyms row (bank_* +
-// paystack_subaccount_code) so member billing, which reads gyms, keeps working.
-// A gym with no active account has its payout fields cleared.
-export async function syncGymFromActive(supabase: Sb, gymId: string): Promise<void> {
-  const { data } = await supabase.from('gym_payout_accounts')
-    .select('bank_name, bank_code, account_number, account_name, paystack_subaccount_code')
-    .eq('gym_id', gymId).eq('is_active', true).maybeSingle();
-  const a = data as unknown as Pick<PayoutAccount, 'bank_name' | 'bank_code' | 'account_number' | 'account_name' | 'paystack_subaccount_code'> | null;
-  await supabase.from('gyms').update({
-    bank_name: a?.bank_name ?? null,
-    bank_code: a?.bank_code ?? null,
-    account_number: a?.account_number ?? null,
-    account_name: a?.account_name ?? null,
-    paystack_subaccount_code: a?.paystack_subaccount_code ?? null,
-    // "Payout configured" flag used by the onboarding checklist.
-    payouts_locked: !!a,
-  } as never).eq('id', gymId);
-}
+export const PAYOUT_ACCOUNT_COLUMNS =
+  'id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code';
 
-// Ensure the given account has a Paystack subaccount (needed for split payouts).
-// Best-effort by default: without Paystack keys, or when creation fails, the
-// account is still saved so the gym has its details on file — the caller gets
-// the reason back rather than a bare null, so the reconciliation sweep can
-// record why a recreate attempt failed. `force` bypasses the "already has a
-// code" short-circuit — the sweep uses it to replace a code that no longer
-// resolves at Paystack (created under a different key/mode, or deleted there).
-export async function ensureSubaccount(
-  supabase: Sb,
-  account: PayoutAccount, businessName: string, commissionPct: number | null,
-  opts?: { force?: boolean },
-): Promise<{ ok: true; subaccountCode: string } | { ok: false; error: string }> {
-  if (account.paystack_subaccount_code && !opts?.force) {
-    return { ok: true, subaccountCode: account.paystack_subaccount_code };
-  }
+/** `error` can hold Paystack's own words. It is for GymFlow's operators. */
+export type Connected = { ok: true; subaccountCode: string } | { ok: false; error: string };
+
+/** Open a Paystack subaccount for this bank account and save its code. */
+export async function createAccountSubaccount(
+  supabase: Sb, account: PayoutAccount, businessName: string, commissionPct: number,
+): Promise<Connected> {
   if (!process.env.PAYSTACK_SECRET_KEY) return { ok: false, error: 'PAYSTACK_SECRET_KEY is not set' };
   const sub = await createSubaccount({
     businessName,
     bankCode: account.bank_code,
     accountNumber: account.account_number,
-    percentageCharge: commissionPct == null ? DEFAULT_PLATFORM_COMMISSION_PCT : Number(commissionPct),
+    percentageCharge: commissionPct,
   });
   if (!sub.ok) return sub;
-  await supabase.from('gym_payout_accounts').update({ paystack_subaccount_code: sub.subaccountCode } as never).eq('id', account.id);
-  return sub;
+  // A code we didn't manage to keep is a subaccount no checkout will ever use.
+  const { data: saved, error } = await supabase.from('gym_payout_accounts')
+    .update({ paystack_subaccount_code: sub.subaccountCode } as never)
+    .eq('id', account.id).select('id').maybeSingle();
+  if (error || !saved) {
+    return { ok: false, error: `Paystack connected the account, but its code could not be saved: ${error?.message ?? 'the account is no longer there'}` };
+  }
+  return { ok: true, subaccountCode: sub.subaccountCode };
+}
+
+/** Make sure Paystack can send this account its share of a payment, on the
+ *  gym's current terms, before anything is pointed at it.
+ *
+ *  An account the gym used before keeps the subaccount it had then. Since that
+ *  time the gym's commission may have changed, which is only ever pushed to the
+ *  subaccount in use, and Paystack may no longer know the code at all. */
+export async function connectAccount(
+  supabase: Sb, account: PayoutAccount, businessName: string, commissionPct: number,
+): Promise<Connected> {
+  const code = account.paystack_subaccount_code;
+  if (!code) return createAccountSubaccount(supabase, account, businessName, commissionPct);
+
+  const lookup = await getSubaccount(code);
+  const plan = planGymSplitFix({
+    subaccountStatus: lookup.ok ? 'found' : lookup.status === 404 ? 'not_found' : 'lookup_failed',
+    livePct: lookup.ok ? lookup.data.percentageCharge : null,
+    dbPct: commissionPct,
+  });
+  if (plan === 'recreate') return createAccountSubaccount(supabase, account, businessName, commissionPct);
+  if (plan === 'retry_later') return { ok: false, error: lookup.ok ? 'the subaccount could not be checked' : lookup.error };
+  if (plan === 'push_commission') {
+    const push = await updateSubaccountCommission(code, commissionPct);
+    if (!push.ok) return push;
+  }
+  return { ok: true, subaccountCode: code };
+}
+
+/** What the database said when it didn't make the change. `refused` means it
+ *  answered, so nothing changed. Without an answer the change may have gone
+ *  through. */
+export type SwitchFailure = { refused: boolean; error: { message: string; code?: string | null } };
+
+/** Make one of the gym's saved accounts the one member payments go to, or none,
+ *  and copy it to the gym's row. `remove` deletes another account in the same
+ *  step. Either all of it happens or none of it does (public.use_payout_account). */
+export async function switchPayoutAccount(
+  supabase: Sb, gymId: string, change: { to: string | null; remove?: string },
+): Promise<SwitchFailure | null> {
+  const { error, status } = await supabase.rpc('use_payout_account', {
+    p_gym_id: gymId,
+    p_account_id: change.to ?? undefined,
+    p_remove_id: change.remove,
+  });
+  return error && { refused: status > 0 && Boolean(error.code), error };
 }

@@ -1,10 +1,20 @@
 import 'server-only';
 import { isChargeableKobo, subscriptionInitBody, transactionChargeKobo, type GymCommission } from '@/lib/paystack-payloads';
 import { readSplit, type SplitRecord } from '@/lib/paystack-split';
+import type { BillingInterval } from '@/lib/plan-duration';
+import { redactOperationalText } from '@/lib/operational-core';
 // Paystack server helpers. Uses PAYSTACK_SECRET_KEY (server-only). All calls
 // are no-throw on missing key at module load — callers check + surface errors.
 
 const PAYSTACK_BASE = 'https://api.paystack.co';
+
+// How long to wait for Paystack before giving up. A stuck connection used to
+// hold the member's page, or the whole reconciliation run, until the server
+// killed it. Giving up means "we don't know", never "it failed": the request
+// may have been acted on, and each caller already treats it that way.
+const TIMEOUT_MS = 20_000;
+/** For checks a person is watching. */
+const QUICK_TIMEOUT_MS = 15_000;
 
 function secret(): string {
   const k = process.env.PAYSTACK_SECRET_KEY;
@@ -15,6 +25,38 @@ function secret(): string {
 export type InitResult =
   | { ok: true; authorization_url: string; reference: string }
   | { ok: false; error: string; definiteFailure?: boolean };
+
+// Where a member's money settles: the gym's own bank, less our commission. With
+// no payout account there is nothing to split, and the whole amount lands in the
+// platform account.
+function gymRouting(params: {
+  amountKobo: number;
+  metadata: Record<string, unknown>;
+  subaccount?: string | null;
+  commission?: GymCommission | null;
+}): { metadata: Record<string, unknown>; routing: Record<string, unknown> } {
+  if (!params.subaccount) return { metadata: params.metadata, routing: {} };
+  const flatKobo = transactionChargeKobo({ commission: params.commission, amountKobo: params.amountKobo });
+  return {
+    // Our own record of what we ASKED for, carried on the charge's metadata.
+    // Paystack echoes metadata back on charge.success verbatim, and it is the
+    // only field in the payload we control — whether the charge event also
+    // repeats `transaction_charge` is Paystack's choice, and lib/paystack-split
+    // must not have to guess a basis when it doesn't. Kobo, matching the field
+    // it mirrors.
+    metadata: flatKobo !== null ? { ...params.metadata, platform_commission_flat_kobo: flatKobo } : params.metadata,
+    routing: {
+      // Settle this charge to the gym's subaccount (its own bank); the platform
+      // keeps its commission and the subaccount bears the fees.
+      subaccount: params.subaccount,
+      bearer: 'subaccount',
+      // Flat commission for this charge, in kobo. Paystack sends exactly this
+      // much to the main account and the remainder to the subaccount,
+      // overriding the subaccount's percentage_charge for this transaction.
+      ...(flatKobo !== null ? { transaction_charge: flatKobo } : {}),
+    },
+  };
+}
 
 // Initialize a transaction. amountKobo = naira × 100. metadata carries the
 // member/gym/plan so the webhook can record the payment + extend the sub.
@@ -45,21 +87,7 @@ export async function initTransaction(params: {
   commission?: GymCommission | null;
 }): Promise<InitResult> {
   try {
-    // Only meaningful alongside a subaccount: with no split there is nothing
-    // to route a flat charge away from — the whole amount already lands in the
-    // platform account.
-    const flatKobo = params.subaccount
-      ? transactionChargeKobo({ commission: params.commission, amountKobo: params.amountKobo })
-      : null;
-    // Our own record of what we ASKED for, carried on the charge's metadata.
-    // Paystack echoes metadata back on charge.success verbatim, and it is the
-    // only field in the payload we control — whether the charge event also
-    // repeats `transaction_charge` is Paystack's choice, and lib/paystack-split
-    // must not have to guess a basis when it doesn't. Kobo, matching the field
-    // it mirrors.
-    const metadata = flatKobo !== null
-      ? { ...params.metadata, platform_commission_flat_kobo: flatKobo }
-      : params.metadata;
+    const { metadata, routing } = gymRouting(params);
     const res = await fetch(`${PAYSTACK_BASE}/transaction/initialize`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${secret()}`, 'Content-Type': 'application/json' },
@@ -70,15 +98,10 @@ export async function initTransaction(params: {
         currency: 'NGN',
         metadata,
         callback_url: params.callbackUrl,
-        // When set, settle this charge to the gym's Paystack subaccount (its own
-        // bank); the platform keeps its commission and the subaccount bears fees.
-        ...(params.subaccount ? { subaccount: params.subaccount, bearer: 'subaccount' } : {}),
-        // Flat commission for this charge, in kobo. Paystack sends exactly this
-        // much to the main account and the remainder to the subaccount,
-        // overriding the subaccount's percentage_charge for this transaction.
-        ...(flatKobo !== null ? { transaction_charge: flatKobo } : {}),
+        ...routing,
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Paystack init failed' };
@@ -96,6 +119,10 @@ export async function initTransaction(params: {
 // The amount is sent even though the plan defines the price: /transaction/
 // initialize requires it, and omitting it failed every plan checkout with
 // "Invalid Amount Sent". Paystack charges the plan's amount regardless.
+//
+// `subaccount` is for member auto-renew, whose money belongs to the gym. It was
+// missing, so every automatic charge would have settled to GymFlow instead of
+// the gym's bank. A gym paying GymFlow for its own plan sends none.
 export async function initSubscription(params: {
   reference?: string;
   email: string;
@@ -106,11 +133,14 @@ export async function initSubscription(params: {
   amountKobo: number;
   metadata: Record<string, unknown>;
   callbackUrl?: string;
+  subaccount?: string | null;
+  commission?: GymCommission | null;
 }): Promise<InitResult> {
   if (!isChargeableKobo(params.amountKobo)) {
     return { ok: false, error: 'This plan has no price set, so it can’t be billed.', definiteFailure: true };
   }
   try {
+    const { metadata, routing } = gymRouting(params);
     const res = await fetch(`${PAYSTACK_BASE}/transaction/initialize`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${secret()}`, 'Content-Type': 'application/json' },
@@ -118,10 +148,11 @@ export async function initSubscription(params: {
         email: params.email,
         planCode: params.planCode,
         amountKobo: params.amountKobo,
-        metadata: params.metadata,
+        metadata,
         callbackUrl: params.callbackUrl,
-      }), ...(params.reference ? { reference: params.reference } : {}) }),
+      }), ...routing, ...(params.reference ? { reference: params.reference } : {}) }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) {
@@ -140,13 +171,12 @@ export async function initSubscription(params: {
 // membership_plans row on first opt-in and caches the code. Paystack Plan
 // intervals are fixed to a small vocabulary — we pick the closest match to
 // the membership plan's duration.
-export type PlanInterval = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'biannually' | 'annually';
 export type CreatePlanResult = { ok: true; planCode: string } | { ok: false; error: string };
 
 export async function createPlan(params: {
   name: string;
   amountKobo: number;
-  interval: PlanInterval;
+  interval: BillingInterval;
 }): Promise<CreatePlanResult> {
   try {
     const res = await fetch(`${PAYSTACK_BASE}/plan`, {
@@ -159,6 +189,7 @@ export async function createPlan(params: {
         currency: 'NGN',
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Paystack plan creation failed' };
@@ -166,35 +197,6 @@ export async function createPlan(params: {
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
-}
-
-// Map a membership plan's duration to a Paystack interval. Paystack only bills
-// on its own fixed schedule (daily/weekly/monthly/quarterly/biannually/annually),
-// so auto-renew is offered only when the plan's length IS one of those periods.
-// Returns null otherwise and the caller refuses auto-renew for that plan.
-//
-// This used to snap to the nearest interval, which charged on a different
-// rhythm from the access being sold: a 24-month plan was billed every year
-// (twice the price), a 14-day plan monthly, a 2-month plan quarterly — leaving
-// the member paid-up but locked out between the plan ending and the next debit.
-export function planIntervalFor(durationDays: number | null, durationMonths: number | null): PlanInterval | null {
-  if (durationDays && durationDays > 0) {
-    if (durationDays === 1) return 'daily';
-    if (durationDays === 7) return 'weekly';
-    if (durationDays >= 28 && durationDays <= 31) return 'monthly';
-    if (durationDays >= 89 && durationDays <= 92) return 'quarterly';
-    if (durationDays >= 181 && durationDays <= 184) return 'biannually';
-    if (durationDays === 365 || durationDays === 366) return 'annually';
-    return null;
-  }
-  if (durationMonths && durationMonths > 0) {
-    if (durationMonths === 1) return 'monthly';
-    if (durationMonths === 3) return 'quarterly';
-    if (durationMonths === 6) return 'biannually';
-    if (durationMonths === 12) return 'annually';
-    return null;
-  }
-  return null;
 }
 
 export type SubscriptionInfo = { subscriptionCode: string; emailToken: string; status: string };
@@ -205,6 +207,7 @@ export async function getSubscription(code: string): Promise<{ ok: true; data: S
     const res = await fetch(`${PAYSTACK_BASE}/subscription/${encodeURIComponent(code)}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     // The HTTP status rides along on failures: a 4xx here means Paystack has
@@ -227,6 +230,7 @@ export async function disableSubscription(code: string, emailToken: string): Pro
       headers: { Authorization: `Bearer ${secret()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, token: emailToken }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status) return { ok: false, error: json.message ?? 'Disable failed', status: res.status };
@@ -264,6 +268,7 @@ export async function createSubaccount(params: {
         percentage_charge: params.percentageCharge,
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Subaccount creation failed' };
@@ -283,6 +288,7 @@ export async function updateSubaccountCommission(subaccountCode: string, percent
       headers: { Authorization: `Bearer ${secret()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ percentage_charge: percentageCharge }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status) return { ok: false, error: json.message ?? 'Subaccount update failed' };
@@ -311,6 +317,7 @@ export async function getSubaccount(code: string): Promise<{ ok: true; data: Sub
     const res = await fetch(`${PAYSTACK_BASE}/subaccount/${encodeURIComponent(code)}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Subaccount fetch failed', status: res.status };
@@ -327,7 +334,7 @@ export async function getSubaccount(code: string): Promise<{ ok: true; data: Sub
   }
 }
 
-export type RecipientResult = { ok: true; recipientCode: string } | { ok: false; error: string };
+export type RecipientResult = { ok: true; recipientCode: string } | { ok: false; error: string; status?: number };
 
 // Create a transfer recipient (NUBAN) for instructor payouts. Paystack
 // de-duplicates identical recipients server-side, so calling this twice with
@@ -349,9 +356,10 @@ export async function createTransferRecipient(params: {
         currency: 'NGN',
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
-    if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Recipient creation failed' };
+    if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Recipient creation failed', status: res.status };
     return { ok: true, recipientCode: json.data.recipient_code };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -368,8 +376,10 @@ export type TransferResult =
 // Move money from the Paystack balance to a recipient. `reference` is OUR
 // idempotency key — Paystack rejects a duplicate reference, so retrying a
 // payout can never double-pay. Status comes back 'success' (instant),
-// 'pending'/'queued' (webhook will confirm), or 'otp' (the account has
-// OTP-gated transfers enabled, which no server can complete — surface it).
+// 'pending'/'queued' (webhook will confirm), or 'otp' (someone with access to
+// the Paystack account has to approve it; Paystack abandons it after 30
+// minutes). An 'otp' transfer exists and can still pay out, so it is not a
+// failure.
 export async function initiateTransfer(params: {
   amountKobo: number;
   recipientCode: string;
@@ -389,7 +399,7 @@ export async function initiateTransfer(params: {
         currency: 'NGN',
       }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     let json: { status?: boolean; message?: string; data?: { status?: string; transfer_code?: string } };
     try { json = await res.json(); } catch {
@@ -397,9 +407,6 @@ export async function initiateTransfer(params: {
     }
     if (res.status >= 500) return { ok: false, error: json.message ?? `Paystack error ${res.status}`, ambiguous: true };
     if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Transfer failed' };
-    if (json.data.status === 'otp') {
-      return { ok: false, error: 'This Paystack account requires an OTP for transfers. Disable "Confirm transfers with OTP" in Paystack settings to pay from the app.' };
-    }
     return { ok: true, transferCode: json.data.transfer_code ?? '', status: json.data.status ?? '' };
   } catch (e) {
     // Network failure or timeout after the request was sent: outcome unknown.
@@ -414,31 +421,48 @@ export type Bank = { name: string; code: string };
 // changes). Returns [] if Paystack isn't configured or the call fails — the
 // payout form then falls back to manual bank-code entry.
 export async function listBanks(): Promise<Bank[]> {
-  try {
-    const out: Bank[] = [];
-    const seen = new Set<string>();
-    let url: string | null = `${PAYSTACK_BASE}/bank?currency=NGN&use_cursor=true&perPage=100`;
-    for (let page = 0; url && page < 6; page++) {
-      const res: Response = await fetch(url, {
-        headers: { Authorization: `Bearer ${secret()}` },
-        next: { revalidate: 86400 },
-      });
-      const json = await res.json();
-      if (!res.ok || !json.status || !Array.isArray(json.data)) break;
-      for (const b of json.data) {
-        if (b?.code && b?.name && !seen.has(b.code)) { seen.add(String(b.code)); out.push({ name: b.name, code: String(b.code) }); }
-      }
-      const next = json.meta?.next;
-      url = next ? `${PAYSTACK_BASE}/bank?currency=NGN&use_cursor=true&perPage=100&next=${encodeURIComponent(next)}` : null;
+  if (!process.env.PAYSTACK_SECRET_KEY) return [];
+  // One limit for the whole list, because the page is waiting for it.
+  const signal = AbortSignal.timeout(8_000);
+  const banks = new Map<string, Bank>();
+  let next: string | null = '';
+  for (let page = 0; next !== null && page < 6; page++) {
+    const cursor: string = next && `&next=${encodeURIComponent(next)}`;
+    // Asked for twice: stopping here leaves out every bank after this page, and
+    // its owner would think we don't support it.
+    const answer = await bankPage(cursor, signal) ?? await bankPage(cursor, signal);
+    if (!answer) break;
+    for (const b of answer.data) {
+      if (b?.code && b?.name && !banks.has(String(b.code))) banks.set(String(b.code), { name: b.name, code: String(b.code) });
     }
-    out.sort((a, b) => a.name.localeCompare(b.name));
-    return out;
-  } catch {
-    return [];
+    next = answer.next;
   }
+  return [...banks.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+async function bankPage(cursor: string, signal: AbortSignal): Promise<{ data: Array<{ code?: string | number; name?: string }>; next: string | null } | null> {
+  let reason: unknown;
+  try {
+    const res = await fetch(`${PAYSTACK_BASE}/bank?currency=NGN&use_cursor=true&perPage=100${cursor}`, {
+      headers: { Authorization: `Bearer ${secret()}` },
+      next: { revalidate: 86400 },
+      signal,
+    });
+    const json = await res.json();
+    if (res.ok && json.status && Array.isArray(json.data)) return { data: json.data, next: json.meta?.next || null };
+    reason = json.message ?? `HTTP ${res.status}`;
+  } catch (e) {
+    reason = e;
+  }
+  console.error('[paystack] bank list not complete:', redactOperationalText(reason));
+  return null;
+}
+
+/** `error` here is written for the person filling in the form. */
 export type ResolveResult = { ok: true; accountName: string } | { ok: false; error: string };
+
+const ACCOUNT_NOT_FOUND = 'We couldn’t find that account. Check the number and the bank, then try again.';
+const ACCOUNT_NOT_CHECKED = 'We couldn’t check this account with the bank just now. Please try again in a few minutes.';
 
 // Verify a bank account ("resolve") — returns the real account-holder name for a
 // given account number + bank code, so payouts can't be saved to a typo'd account.
@@ -447,12 +471,20 @@ export async function resolveAccount(accountNumber: string, bankCode: string): P
     const res = await fetch(`${PAYSTACK_BASE}/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(QUICK_TIMEOUT_MS),
     });
     const json = await res.json();
-    if (!res.ok || !json.status || !json.data) return { ok: false, error: json.message ?? 'Could not verify this account' };
+    if (!res.ok || !json.status || !json.data) {
+      // 400 and 422 are about the details typed in. Anything else (our key, a
+      // limit, an outage) is not something retyping the number would fix.
+      const wrongDetails = res.status === 400 || res.status === 422;
+      console.error(`[paystack] account check refused (${res.status}):`, redactOperationalText(json.message ?? ''));
+      return { ok: false, error: wrongDetails ? ACCOUNT_NOT_FOUND : ACCOUNT_NOT_CHECKED };
+    }
     return { ok: true, accountName: json.data.account_name };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    console.error('[paystack] account check failed:', redactOperationalText(e));
+    return { ok: false, error: ACCOUNT_NOT_CHECKED };
   }
 }
 
@@ -495,6 +527,7 @@ export async function listTransactionsPage(params: {
     const res = await fetch(`${PAYSTACK_BASE}/transaction?${qs}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !Array.isArray(json.data)) {
@@ -533,50 +566,39 @@ export async function listTransactionsPage(params: {
 }
 
 export type TransferVerifyResult =
-  | { ok: true; status: string; transferCode: string | null; reason: string | null }
-  | { ok: false; error: string };
+  | { ok: true; status: string; transferCode: string | null }
+  // `neverReceived` is true only when Paystack itself says it has no transfer
+  // with that reference. A payout is sent again on the strength of it, so an
+  // error, an outage or wording we don't recognise must not set it.
+  | { ok: false; error: string; neverReceived?: boolean };
 
-// Fetch a transfer's current status by its transfer_code (stored on the payout
-// row at initiation). Payout completion normally arrives via the
-// transfer.success webhook; when that delivery is dropped the payout sits in
-// 'approved' forever (and blocks the instructor's next request via the
-// one-open-payout guard). Reconciliation polls this to resolve stuck rows.
-export async function getTransfer(codeOrId: string): Promise<TransferVerifyResult> {
+// Look up a transfer: by its transfer_code when Paystack gave us one, otherwise
+// by the reference we saved before sending it. Payout completion normally
+// arrives via the transfer.success webhook; when that delivery is dropped the
+// payout sits in 'approved' forever (and blocks the instructor's next request
+// via the one-open-payout guard). Reconciliation polls this to resolve them.
+// The `reason` Paystack returns is the text WE sent with the transfer, not why
+// it failed, so it is not read.
+export async function getTransfer(by: { code: string } | { reference: string }): Promise<TransferVerifyResult> {
+  const byCode = 'code' in by;
+  const path = byCode ? `/transfer/${encodeURIComponent(by.code)}` : `/transfer/verify/${encodeURIComponent(by.reference)}`;
   try {
-    const res = await fetch(`${PAYSTACK_BASE}/transfer/${encodeURIComponent(codeOrId)}`, {
+    const res = await fetch(`${PAYSTACK_BASE}${path}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const json = await res.json();
-    if (!res.ok || !json.status) return { ok: false, error: json.message ?? 'Transfer fetch failed' };
-    const d = json.data ?? {};
-    return {
-      ok: true,
-      status: String(d.status ?? ''),
-      transferCode: d.transfer_code ? String(d.transfer_code) : null,
-      reason: d.reason ? String(d.reason) : null,
-    };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
-  }
-}
-
-export type BalanceResult = { ok: true; balanceKobo: number } | { ok: false; error: string };
-
-// Available NGN balance on the Paystack account. Lets staff see "top up your
-// Paystack balance" instead of a generic transfer failure when paying payouts.
-export async function getBalance(): Promise<BalanceResult> {
-  try {
-    const res = await fetch(`${PAYSTACK_BASE}/balance`, {
-      headers: { Authorization: `Bearer ${secret()}` },
-      cache: 'no-store',
-    });
-    const json = await res.json();
-    if (!res.ok || !json.status || !Array.isArray(json.data)) {
-      return { ok: false, error: json.message ?? 'Balance fetch failed' };
+    if (!res.ok || !json.status) {
+      const error = String(json.message ?? `Transfer lookup failed (${res.status})`);
+      return {
+        ok: false, error,
+        neverReceived: !byCode && (res.status === 404 || res.status === 400)
+          && /(?:transfer|reference).*(?:not found|does not exist)/i.test(error),
+      };
     }
-    const ngn = json.data.find((b: { currency?: string }) => b?.currency === 'NGN');
-    return { ok: true, balanceKobo: Number(ngn?.balance ?? 0) };
+    const d = json.data ?? {};
+    return { ok: true, status: String(d.status ?? ''), transferCode: d.transfer_code ? String(d.transfer_code) : null };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -597,7 +619,7 @@ export async function verifyTransaction(reference: string): Promise<VerifyResult
     const res = await fetch(`${PAYSTACK_BASE}/transaction/verify/${encodeURIComponent(reference)}`, {
       headers: { Authorization: `Bearer ${secret()}` },
       cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(QUICK_TIMEOUT_MS),
     });
     const json = await res.json();
     if (!res.ok || !json.status || !json.data) {

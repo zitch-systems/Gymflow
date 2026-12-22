@@ -3,11 +3,16 @@ import type { Gym } from '@/lib/gym-columns';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isOfflineGym } from '@/lib/gym-status';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
-import { initSubscription, createPlan, planIntervalFor } from '@/lib/paystack';
+import { initSubscription, createPlan } from '@/lib/paystack';
+import { planIntervalFor } from '@/lib/plan-duration';
 import { LIVE_SUB_STATUSES, hasLiveMandate } from '@/lib/member-sub-core';
 import { offersTrainer, planTotalKobo } from '@/lib/plan-addon';
 import { reserveAutoRenewalCheckout, finishAutoRenewalInitialization } from '@/lib/member-checkout';
-import { captureServerEvent } from '@/lib/server-error';
+import { loadGymSettlement } from '@/lib/gym-settlement';
+import { saveExtra } from '@/lib/load';
+import { gymCommission } from '@/lib/paystack-payloads';
+import { flagLostPayoutAccount, payoutAccountRefused } from '@/lib/gym-checkout';
+import { CHECKOUT_NOT_OPENED, PAY_AT_THE_DESK, reportProviderProblem } from '@/lib/provider-problem';
 
 export type StartResult = { ok: true; url: string; reference?: string } | { ok: false; error: string };
 
@@ -56,14 +61,17 @@ async function ensurePlanCode(
     amountKobo,
     interval,
   });
-  if (!res.ok) return { ok: false, error: res.error };
+  if (!res.ok) {
+    await reportProviderProblem('auto-renew plan could not be created', res.error, { gymId, source: 'auto-renew' });
+    return { ok: false, error: 'We couldn’t set up auto-renew just now. You haven’t been charged. Please try again in a few minutes.' };
+  }
 
   // Cache. If two callers race, second write is a no-op (both share the same
   // eventual code) — Paystack will just have two Plan objects with the same
   // config, harmless.
-  await admin.from('membership_plans')
+  await saveExtra('a plan’s auto-renew code', admin.from('membership_plans')
     .update(trainerAddon ? { paystack_plan_code_trainer: res.planCode } : { paystack_plan_code: res.planCode })
-    .eq('id', plan.id);
+    .eq('id', plan.id));
   return { ok: true, code: res.planCode, amountKobo, trainerAddon, ...period };
 }
 
@@ -78,7 +86,8 @@ export async function startAutoRenewalCore(
 ): Promise<StartResult> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(planId)) return { ok: false, error: 'Choose a valid plan.' };
   if (!process.env.PAYSTACK_SECRET_KEY) {
-    return { ok: false, error: 'Payments are not configured yet (missing PAYSTACK_SECRET_KEY).' };
+    await reportProviderProblem('member payments are not set up', 'PAYSTACK_SECRET_KEY is not set', { gymId: gym.id, source: 'auto-renew' });
+    return { ok: false, error: PAY_AT_THE_DESK };
   }
   // See the same guard in renew.ts. This one matters more, not less: a
   // subscription keeps charging on a schedule, so one that slips through
@@ -121,6 +130,14 @@ export async function startAutoRenewalCore(
     return { ok: false, error: 'Auto-renew is already on for your membership. Turn it off first, then switch it on for the plan you want.' };
   }
 
+  // Same rule as a one-off renewal (lib/renew-core.ts): without the gym's payout
+  // account the money would settle to GymFlow, and here it would keep doing so
+  // on every cycle. So refuse rather than guess.
+  const settlement = await loadGymSettlement(gym.id);
+  if (!settlement) {
+    return { ok: false, error: 'Payments are temporarily unavailable. Please try again shortly.' };
+  }
+
   const codeResult = await ensurePlanCode(planId, gym.id, withTrainer);
   if (!codeResult.ok) return { ok: false, error: codeResult.error };
   const checkout = await reserveAutoRenewalCheckout({
@@ -149,12 +166,19 @@ export async function startAutoRenewalCore(
       trainer_addon: codeResult.trainerAddon,
     },
     callbackUrl,
+    subaccount: (settlement.paystack_subaccount_code ?? '').trim() || null,
+    commission: gymCommission(settlement),
   });
   const saved = await finishAutoRenewalInitialization(admin, res.ok
     ? { reference: checkout.reference, url: res.authorization_url }
     : { reference: checkout.reference, definiteFailure: res.definiteFailure, error: 'Provider initialization not confirmed' });
   if (!res.ok || !saved) {
-    await captureServerEvent('member auto-renew initialization not confirmed', { reference: checkout.reference, source: 'auto-renew' });
+    // Unlike a one-off payment, never fall back to charging without the payout
+    // account: every later cycle would miss the gym's bank too.
+    if (!res.ok && payoutAccountRefused(res.error)) await flagLostPayoutAccount(gym.id, 'auto-renew', res.error);
+    else await reportProviderProblem('member auto-renew initialization not confirmed', res.ok ? 'the checkout link could not be saved' : res.error, { reference: checkout.reference, source: 'auto-renew' });
+    // Paystack said no, so there is no checkout and no mandate to worry about.
+    if (!res.ok && res.definiteFailure && saved) return { ok: false, error: CHECKOUT_NOT_OPENED };
     return { ok: false, error: res.ok
       ? 'Your checkout could not be confirmed. Contact the gym before starting another payment.'
       : 'Your checkout could not be confirmed. Retry shortly; if it stays pending, contact the gym before starting another payment.' };

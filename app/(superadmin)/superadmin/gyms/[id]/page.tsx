@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { load, loadAll, loadExtra } from '@/lib/load';
+import { readBoundedPages } from '@/lib/paged-query';
+import { isUuid } from '@/lib/uuid';
 import { GYM_COLUMNS, readGymBillingStatus, readGymPrivateSettings } from '@/lib/gym-columns';
 import type { Database } from '@/lib/database.types';
 import { fmtNaira, fmtDate, fmtDateTime, initialsOf, roleLabel } from '@/lib/format';
@@ -16,6 +20,7 @@ import {
   monthlyEquivalentKobo, CYCLE_SUFFIX, type BillingState, type PlanTier,
 } from '@/lib/platform-plans';
 import { arrangementLabel, estimatedCommission, refundAdjustedCommission } from '@/lib/commission-breakdown';
+import { monthlyEquivalent, planLength } from '@/lib/plan-duration';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { CommissionEditor } from '@/components/superadmin/commission-editor';
 import { GymControls } from '@/components/superadmin/gym-controls';
@@ -28,8 +33,6 @@ import { parseGymReportingSummary, type GymReportingSummary, type ReportingRpcCl
 export const metadata = { title: 'Gym' };
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PAID = new Set(['success', 'successful', 'completed', 'paid']);
 
@@ -46,12 +49,12 @@ const BILLING_BADGE: Record<BillingState, [string, string]> = {
   suspended: ['gf-badge-danger', 'Billing suspended'],
 };
 
+// The four statuses the instructor_payouts check constraint allows.
 const PAYOUT_BADGE: Record<string, [string, string]> = {
-  pending: ['gf-badge-warning', 'Pending'],
+  requested: ['gf-badge-warning', 'Requested'],
   approved: ['gf-badge-brand', 'Approved'],
   paid: ['gf-badge-success', 'Paid'],
   rejected: ['gf-badge-danger', 'Rejected'],
-  failed: ['gf-badge-danger', 'Failed'],
 };
 
 const TICKET_BADGE: Record<string, [string, string]> = {
@@ -60,15 +63,6 @@ const TICKET_BADGE: Record<string, [string, string]> = {
   closed: ['gf-badge-neutral', 'Closed'],
   resolved: ['gf-badge-success', 'Resolved'],
 };
-
-/** Monthly-equivalent price, so a 12-month membership contributes a twelfth of
- *  its price to MRR rather than the whole thing. */
-function perMonth(price: number | null, months: number | null, days: number | null): number {
-  const p = Number(price ?? 0);
-  if (!p) return 0;
-  const m = months ?? (days ? days / 30 : null);
-  return m && m > 0 ? p / m : p;
-}
 
 /** Rows the platform operator needs to see but must not be able to read in
  *  full — bank account numbers on a cross-tenant screen. */
@@ -89,10 +83,8 @@ type ExtraGymCols = {
 // The commission columns postdate the generated database.types.ts, so naming
 // them in a select() poisons the whole row type. Query the table untyped and
 // state the shape here instead — same pattern as gym_payout_accounts below.
-type PayRow = {
-  id: string; amount: number | null; refunded_amount: number | null; status: string | null; payment_status: string | null;
-  payment_date: string | null; created_at: string | null; paystack_reference: string | null;
-  plan_id: string | null; payment_method: string | null;
+type PaidRow = {
+  amount: number | null; refunded_amount: number | null;
   platform_settlement: string | null; platform_commission_amount: number | null;
 };
 
@@ -109,7 +101,7 @@ type PayoutAccount = {
 // live. Read-only except for the Platform controls panel.
 export default async function SuperGymDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!UUID_RE.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   await requirePlatformAdmin();
   const supabase = await createClient();
 
@@ -117,7 +109,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   // columns are not granted); a platform admin reads those through
   // gym_private_settings and gym_billing_status, and the parts are merged
   // back into one row.
-  const [{ data: publicRow }, privateById, billingById] = await Promise.all([
+  const [{ data: publicRow }, privateById, billingById] = await loadAll([
     supabase.from('gyms').select(GYM_COLUMNS).eq('id', id).maybeSingle(),
     readGymPrivateSettings(supabase, [id]),
     readGymBillingStatus(supabase, [id]),
@@ -130,34 +122,43 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   const extra = gymRow as unknown as ExtraGymCols;
 
   const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  // instructor_payouts is readable only by the coach and the gym's own owner or
+  // manager. On the operator's session it came back empty for every gym, and
+  // this page said nobody had asked for a payout.
+  const admin = createAdminClient();
 
+  // Totals are counted by the database, or read page by page where they are
+  // sums: the lists below them stop at a handful of rows.
   const [
-    { data: memberLinks }, { data: staffLinks }, { data: plans }, { count: classCount },
-    { count: checkIns30 }, { data: payments }, { data: platPay }, summaryRes,
-    { data: payoutAccounts }, { data: payouts }, { count: zoneCount }, { count: hoursCount },
-    { data: audit }, { data: tickets },
-  ] = await Promise.all([
-    supabase.from('gym_member_links').select('member_id, user_id, joined_at, is_active, status').eq('gym_id', id).order('joined_at', { ascending: false }).limit(400),
+    { count: activeMembers }, { count: newMembers30 }, { data: staffLinks }, { data: plans }, { count: classCount },
+    { count: checkIns30 }, { data: payments, count: paymentCount }, { rows: paidPays }, { data: platPay }, summaryRes,
+    { data: payoutAccounts }, { data: payouts }, { data: unpaidPayouts }, { count: zoneCount }, { count: hoursCount },
+    { data: audit }, { data: tickets }, { count: openTickets },
+  ] = await loadAll([
+    supabase.from('gym_member_links').select('id', { count: 'exact', head: true }).eq('gym_id', id).eq('is_active', true),
+    supabase.from('gym_member_links').select('id', { count: 'exact', head: true }).eq('gym_id', id).gte('joined_at', monthAgo),
     supabase.from('gym_staff_links').select('user_id, role, is_active, joined_at, created_at').eq('gym_id', id).order('created_at', { ascending: true }),
     supabase.from('membership_plans').select('id, name, price, duration_months, duration_days, is_active').eq('gym_id', id).order('price', { ascending: true }),
     supabase.from('classes').select('id', { count: 'exact', head: true }).eq('gym_id', id).eq('is_active', true),
     supabase.from('check_ins').select('id', { count: 'exact', head: true }).eq('gym_id', id).gte('checked_in_at', monthAgo),
-    supabase.from('payments').select('id, amount, refunded_amount, status, payment_status, payment_date, created_at, paystack_reference, plan_id, payment_method, platform_settlement, platform_commission_amount').eq('gym_id', id).order('payment_date', { ascending: false }).limit(200),
-    supabase.from('platform_payments').select('id, amount, refunded_amount, plan, payment_status, paystack_reference, billing_period_start, billing_period_end, created_at').eq('gym_id', id).order('created_at', { ascending: false }).limit(12),
+    supabase.from('payments').select('id, amount, refunded_amount, status, payment_status, payment_date, created_at, paystack_reference, plan_id, payment_method', { count: 'exact' }).eq('gym_id', id).order('payment_date', { ascending: false }).limit(10),
+    readBoundedPages<PaidRow>((from, to) => supabase.from('payments').select('id, amount, refunded_amount, platform_settlement, platform_commission_amount').eq('gym_id', id).eq('payment_status', 'successful').order('id').range(from, to) as unknown as PromiseLike<{ data: PaidRow[] | null; error: { message: string } | null }>, 50_000),
+    // Every charge, not the newest dozen: "all-time" is their sum. A gym is
+    // billed a few times a year.
+    supabase.from('platform_payments').select('id, amount, refunded_amount, plan, payment_status, paystack_reference, billing_period_start, billing_period_end, created_at').eq('gym_id', id).order('created_at', { ascending: false }).limit(1000),
     // member_subscriptions is not readable by a platform admin under RLS, so the
     // active plan mix comes from the staff/platform-gated reporting RPC.
-    (supabase as unknown as ReportingRpcClient).rpc('gym_reporting_summary', { p_gym_id: id }),
+    loadExtra('the plan mix', (supabase as unknown as ReportingRpcClient).rpc('gym_reporting_summary', { p_gym_id: id })),
     supabase.from('gym_payout_accounts').select('id, bank_name, account_number, account_name, verified, is_active, paystack_subaccount_code').eq('gym_id', id),
-    supabase.from('instructor_payouts').select('id, amount, status, requested_at, instructor_id').eq('gym_id', id).order('requested_at', { ascending: false }).limit(10),
+    admin.from('instructor_payouts').select('id, amount, status, requested_at, instructor_id').eq('gym_id', id).order('requested_at', { ascending: false }).limit(10),
+    admin.from('instructor_payouts').select('amount').eq('gym_id', id).in('status', ['requested', 'approved']),
     supabase.from('gym_zones').select('id', { count: 'exact', head: true }).eq('gym_id', id),
     supabase.from('business_hours').select('id', { count: 'exact', head: true }).eq('gym_id', id),
     supabase.from('audit_logs').select('id, action, table_name, actor_id, created_at, record_id').eq('gym_id', id).order('created_at', { ascending: false }).limit(12),
     supabase.from('support_tickets').select('id, subject, status, priority, created_at').eq('gym_id', id).order('created_at', { ascending: false }).limit(8),
+    supabase.from('support_tickets').select('id', { count: 'exact', head: true }).eq('gym_id', id).neq('status', 'resolved'),
   ]);
 
-  const links = memberLinks ?? [];
-  const activeMembers = links.filter((l) => l.is_active).length;
-  const newMembers30 = links.filter((l) => (l.joined_at ?? '') >= monthAgo).length;
   const staff = (staffLinks ?? []).filter((s) => s.is_active !== false);
   const planList = plans ?? [];
   const planById = new Map(planList.map((p) => [p.id, p]));
@@ -167,16 +168,15 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   // memberships. This is the gym's revenue, NOT GymFlow's — the platform earns
   // the subscription plus its commission on these.
   let planMix: GymReportingSummary['planMix'] | null = null;
-  if (!summaryRes.error) {
+  if (summaryRes) {
     try { planMix = parseGymReportingSummary(summaryRes.data).planMix; } catch { planMix = null; }
   }
   const memberMrr = planMix === null ? null : planMix.reduce((s, r) => {
     const p = r.planId ? planById.get(r.planId) : null;
-    return s + (p ? perMonth(p.price, p.duration_months, p.duration_days) * r.total : 0);
+    return s + (p ? monthlyEquivalent(Number(p.price ?? 0), p) * r.total : 0);
   }, 0);
 
-  const pays = ((payments ?? []) as unknown as PayRow[]);
-  const paidPays = pays.filter((p) => PAID.has(String(p.status ?? p.payment_status ?? '').toLowerCase()));
+  const pays = payments ?? [];
   const memberGmv = paidPays.reduce((s, p) => s + paymentAmounts(p).net, 0);
   // Refund-adjusted commission estimate, based on the amount originally
   // recorded at fulfilment and scaled by net charge / gross charge. Rows written
@@ -211,21 +211,19 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   const platPaid = (platPay ?? []).filter((p) => String(p.payment_status ?? '') === 'successful');
   const platCollected = platPaid.reduce((s, p) => s + paymentAmounts(p).net, 0);
 
-  const pendingPayouts = (payouts ?? []).filter((p) => p.status === 'pending');
+  const pendingPayouts = unpaidPayouts ?? [];
   const pendingPayoutTotal = pendingPayouts.reduce((s, p) => s + Number(p.amount ?? 0), 0);
-  const openTickets = (tickets ?? []).filter((t) => t.status === 'open' || t.status === 'pending').length;
 
-  // Names for the staff / member / audit lists. profiles is readable
+  // Names for the staff / payout / audit lists. profiles is readable
   // cross-tenant for a platform admin (can_see_profile), same as
   // /superadmin/members.
   const peopleIds = [...new Set([
     ...staff.map((s) => s.user_id),
-    ...links.slice(0, 8).map((l) => l.member_id ?? l.user_id),
     ...(audit ?? []).map((a) => a.actor_id),
     ...(payouts ?? []).map((p) => p.instructor_id),
   ].filter((v): v is string => !!v))];
   const { data: people } = peopleIds.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', peopleIds)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', peopleIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const personById = new Map((people ?? []).map((p) => [p.id, p]));
   const nameOf = (uid: string | null) => {
@@ -246,7 +244,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   const host = `${gym.slug}.${ROOT_DOMAIN}`;
 
   const KPIS = [
-    { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: String(activeMembers), lbl: `Active members · ${newMembers30} joined in 30d` },
+    { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: String(activeMembers ?? 0), lbl: `Active members · ${newMembers30 ?? 0} joined in 30d` },
     { icon: Coins, fg: '#4080ff', bg: '#4080ff1f', val: memberMrr === null ? '—' : fmtNaira(memberMrr), lbl: 'Member MRR (the gym’s own)' },
     { icon: Activity, fg: '#c6f24e', bg: '#c6f24e24', val: String(checkIns30 ?? 0), lbl: 'Check-ins · last 30 days' },
     { icon: Wallet, fg: '#ffb020', bg: '#ffb0201f', val: fmtNaira(platformMrr), lbl: planName ? `Platform MRR · ${planName}` : 'Platform MRR · no plan' },
@@ -281,7 +279,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
     { label: 'Training zones', done: (zoneCount ?? 0) > 0, hint: 'Zones section is hidden without any' },
     { label: 'Floor capacity', done: extra.capacity != null, hint: 'Live-occupancy bar is hidden without it' },
     { label: 'Day pass price', done: extra.day_pass_price != null, hint: 'Optional hero fact' },
-    { label: 'Payouts connected', done: !!gym.paystack_subaccount_code, hint: 'Needed before members can pay online' },
+    { label: 'Payouts connected', done: !!gym.paystack_subaccount_code, hint: 'GymFlow holds online payments until then' },
   ];
   const readyCount = readiness.filter((r) => r.done).length;
 
@@ -353,7 +351,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 <table className="tbl">
                   <thead><tr><th>Period</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
-                    {platPay.map((p) => {
+                    {platPay.slice(0, 12).map((p) => {
                       const amounts = paymentAmounts(p);
                       return <tr key={p.id}>
                         <td><div className="cell-2"><strong>{fmtDate(p.billing_period_start ?? p.created_at)}</strong><small>{p.paystack_reference ?? '—'}</small></div></td>
@@ -364,6 +362,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                     })}
                   </tbody>
                 </table>
+                {platPay.length > 12 && <div className="md-sub-hist">Showing 12 of {platPay.length}</div>}
               </div>
             ) : (
               <div className="md-sub-hist">No platform charges on record yet.</div>
@@ -396,6 +395,16 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 </div>
               )}
               <div><span>Paystack subaccount</span><b>{splitLive ? 'Connected' : 'Not connected'}</b></div>
+              {splitLive && (
+                <div>
+                  <span>Last checked with Paystack</span>
+                  <b style={{ fontWeight: 500, fontSize: '0.76rem', lineHeight: 1.4 }}>
+                    {gym.paystack_sync_error
+                      ? <span style={{ color: 'var(--gf-danger)' }}>Problem: {gym.paystack_sync_error}. GymFlow tries again every 15 minutes.</span>
+                      : gym.paystack_sync_checked_at ? `In order · ${fmtDateTime(gym.paystack_sync_checked_at)}` : 'Not checked yet'}
+                  </b>
+                </div>
+              )}
               {!splitLive && (
                 <div>
                   <span>Why no commission?</span>
@@ -499,7 +508,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                     {planList.map((p) => (
                       <tr key={p.id}>
                         <td><strong>{p.name}</strong>{p.is_active === false && <small style={{ color: 'var(--gf-text-muted)', display: 'block' }}>Inactive</small>}</td>
-                        <td style={{ color: 'var(--gf-text-secondary)' }}>{p.duration_months ? `${p.duration_months} month${p.duration_months === 1 ? '' : 's'}` : p.duration_days ? `${p.duration_days} days` : '—'}</td>
+                        <td style={{ color: 'var(--gf-text-secondary)' }}>{planLength(p)}</td>
                         <td className="naira" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.price ?? 0))}</td>
                       </tr>
                     ))}
@@ -520,7 +529,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 <table className="tbl">
                   <thead><tr><th>Date</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
-                    {pays.slice(0, 10).map((p) => {
+                    {pays.map((p) => {
                       const paid = PAID.has(String(p.status ?? p.payment_status ?? '').toLowerCase());
                       const amounts = paymentAmounts(p);
                       return (
@@ -534,7 +543,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                     })}
                   </tbody>
                 </table>
-                {pays.length > 10 && <div className="md-sub-hist">Showing 10 of {pays.length}</div>}
+                {(paymentCount ?? 0) > pays.length && <div className="md-sub-hist">Showing {pays.length} of {paymentCount}</div>}
               </div>
             ) : (
               <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No member payments</h2><p>Nothing has been collected through this gym yet.</p></div>
@@ -543,10 +552,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
           <div className="panel">
             <div className="panel-h">
-              <div><h2>Instructor payouts</h2><div className="sub">{pendingPayouts.length ? `${pendingPayouts.length} awaiting approval` : 'Nothing pending'}</div></div>
-              {pendingPayouts.length > 0 && (
-                <Link href={sa('/payout-approvals')} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Review</Link>
-              )}
+              <div><h2>Instructor payouts</h2><div className="sub">{pendingPayouts.length ? `${pendingPayouts.length} not paid yet · the gym approves and pays these` : 'Nothing waiting'}</div></div>
             </div>
             {payouts?.length ? (
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Instructor payouts table">
@@ -574,8 +580,8 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
 
           <div className="panel">
             <div className="panel-h">
-              <div><h2>Support</h2><div className="sub">{openTickets ? `${openTickets} open` : 'No open tickets'}</div></div>
-              <Link href={sa('/support')} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Inbox</Link>
+              <div><h2>Support</h2><div className="sub">{openTickets ? `${openTickets} open` : 'No open tickets linked to this gym'}</div></div>
+              <Link href={sa(`/support?${new URLSearchParams({ q: gym.name })}`)} className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Search inbox</Link>
             </div>
             {tickets?.length ? (
               <div className="infolist">
@@ -591,7 +597,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                 })}
               </div>
             ) : (
-              <div className="empty sm"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h2>No tickets</h2><p>This gym hasn’t raised a support request.</p></div>
+              <div className="empty sm"><div className="eic"><LifeBuoy strokeWidth={1.6} /></div><h2>No linked tickets</h2><p>Messages from the contact form aren’t linked to a gym. Search the inbox for this gym’s name instead.</p></div>
             )}
           </div>
 

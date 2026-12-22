@@ -1,5 +1,6 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { finishLater } from '@/lib/finish-later';
 import { forwardToSentry } from '@/lib/sentry';
 import {
   incidentDedupeKey,
@@ -27,7 +28,13 @@ type ErrorContext = { routerKind: string; routePath: string; routeType: string }
 // These were previously console.error-only, which scrolls by unseen; this
 // forwards them to Sentry as grouped events. Inert without SENTRY_DSN, never
 // throws — safe to `void` from any server context.
-export async function captureServerEvent(message: string, extra?: Record<string, unknown>): Promise<void> {
+export function captureServerEvent(message: string, extra?: Record<string, unknown>): Promise<void> {
+  const reported = report(message, extra);
+  finishLater(reported);
+  return reported;
+}
+
+async function report(message: string, extra?: Record<string, unknown>): Promise<void> {
   const safeMessage = redactOperationalText(message, 500);
   const safeContext = safeIncidentContext(extra);
   const reference = incidentReference(extra);
@@ -69,7 +76,7 @@ export async function captureServerError(err: unknown, request: RequestInfo, con
   try {
     const admin = createAdminClient();
     const ua = request.headers['user-agent'];
-    await admin.from('client_errors').insert({
+    const { error } = await admin.from('client_errors').insert({
       page: context.routePath?.slice(0, 300) ?? null,
       page_url: safePath || null,
       error_type: `server:${context.routeType ?? 'unknown'}`,
@@ -78,6 +85,7 @@ export async function captureServerError(err: unknown, request: RequestInfo, con
       severity: 'fatal', // reached the top of the request without being handled
       user_agent: (Array.isArray(ua) ? ua[0] : ua)?.slice(0, 300) ?? null,
     });
+    if (error) throw new Error(error.message);
   } catch (captureErr) {
     // Last resort: at least leave it in the platform logs.
     console.error('[server-error] capture failed:', redactOperationalText((captureErr as Error).message));

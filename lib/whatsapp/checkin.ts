@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { numericCode } from '@/lib/crypto/secret-box';
 import { isOfflineGym } from '@/lib/gym-status';
 import { gymCanUse } from '@/lib/entitlements';
+import { load, save } from '@/lib/load';
 import { membershipSnapshot } from '@/lib/whatsapp/membership';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import type { Database } from '@/lib/database.types';
@@ -45,13 +46,13 @@ export type CodeOutcome = { ok: true; code: string; expiresAt: string } | { ok: 
 
 /** The member's open visit today, in gym-local (WAT) terms. */
 async function openVisit(admin: Admin, gymId: string, memberId: string) {
-  const { data } = await admin
+  const { data } = await load(admin
     .from('check_ins')
     .select('id, checked_in_at')
     .eq('member_id', memberId).eq('gym_id', gymId)
     .eq('status', 'active').is('checked_out_at', null)
     .order('checked_in_at', { ascending: false })
-    .limit(1).maybeSingle();
+    .limit(1).maybeSingle());
   return data as { id: string; checked_in_at: string | null } | null;
 }
 
@@ -73,10 +74,10 @@ async function eligibility(
     return { ok: false, error: `${gym.name} is not open on GymFlow right now. Please see the front desk.` };
   }
 
-  const { data: link } = await admin
+  const { data: link } = await load(admin
     .from('gym_member_links').select('is_active')
     .eq('gym_id', gym.id).or(`member_id.eq.${memberId},user_id.eq.${memberId}`)
-    .maybeSingle();
+    .maybeSingle());
   if (!link || (link as { is_active: boolean | null }).is_active !== true) {
     return { ok: false, error: 'Your membership is suspended. Please see the front desk.' };
   }
@@ -178,9 +179,9 @@ export async function whatsappCheckinCode(
 
   // Void any live code first, so reception can never hold two working codes for
   // the same person.
-  await admin.from('checkin_codes')
+  await save(admin.from('checkin_codes')
     .update({ used_at: new Date().toISOString() })
-    .eq('member_id', params.memberId).eq('gym_id', params.gym.id).is('used_at', null);
+    .eq('member_id', params.memberId).eq('gym_id', params.gym.id).is('used_at', null));
 
   const expiresAt = new Date(Date.now() + CODE_TTL_MS).toISOString();
   for (let attempt = 0; attempt < 5; attempt++) {

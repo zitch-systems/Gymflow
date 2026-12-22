@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Bell, CalendarX, Coffee } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll, loadExtra } from '@/lib/load';
 import { watNow } from '@/lib/format';
 import { nextOccurrenceDate } from '@/lib/class-dates';
 import { loadMemberBookings } from '@/lib/member-bookings';
@@ -36,14 +37,13 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const selectedDay = week.find((day) => day.selected)!;
   const selDow = selectedDay.dow;
 
-  const [{ data: classes, error: classError }, { data: schedules, error: scheduleError }, { data: bookings, error: bookingError }, { count: unread }] = await Promise.all([
+  const [{ data: classes }, { data: schedules }, { data: bookings }, unread] = await loadAll([
     supabase.from('classes').select('id, name, instructor, max_capacity, duration_minutes').eq('gym_id', gym.id),
     supabase.from('class_schedules').select('id, day_of_week, start_time, room, class_id').eq('gym_id', gym.id).eq('is_active', true).order('start_time', { ascending: true }),
     // Upcoming first, then recent past; bounded. See lib/member-bookings.ts.
     loadMemberBookings(supabase, gym.id, user.id, todayStr),
-    supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
+    loadExtra('the unread count', supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)),
   ]);
-  if (classError || scheduleError || bookingError) throw new Error('Your class schedule could not be loaded. Please try again.');
 
   const classMap = new Map((classes ?? []).map((c) => [c.id, c]));
   const schedMap = new Map((schedules ?? []).map((s) => [s.id, s]));
@@ -55,7 +55,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   const selSlots = (schedules ?? []).filter((s) => s.day_of_week === selDow
     && nextOccurrenceDate(s.day_of_week, s.start_time, today) === selectedDay.date);
   const myBookings = bookings;
-  const unreadCount = unread ?? 0;
+  const unreadCount = unread?.count ?? 0;
 
   return (
     <section className="view on" data-v="schedule">

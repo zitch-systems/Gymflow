@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Dumbbell, CalendarCheck, AlertTriangle, Banknote, ChevronRight } from 'lucide-react';
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll } from '@/lib/load';
 import { fmtNaira, fmtDate, daysLeft, watDayStartUtc, watMonthStartISO } from '@/lib/format';
 
 export const metadata = { title: 'PT clients · Instructor' };
@@ -12,7 +13,7 @@ export default async function CoachClients() {
 
   const monthStart = new Date(watDayStartUtc(watMonthStartISO()));
   const monthStartISO = watMonthStartISO();
-  const [{ data: subs, error: subsError }, { data: sessions, error: sessionsError }] = await Promise.all([
+  const [{ data: subs }, { data: sessions }] = await loadAll([
     supabase.from('instructor_subscriptions')
       .select('id, member_id, status, end_date, amount_paid, start_date')
       .eq('instructor_id', user.id).eq('gym_id', gym.id)
@@ -22,15 +23,13 @@ export default async function CoachClients() {
       .eq('instructor_id', user.id).eq('gym_id', gym.id).gte('scheduled_at', monthStart.toISOString()),
   ]);
 
-  if (subsError || sessionsError) throw new Error('Could not load this page. Please retry.');
-
   const active = (subs ?? []).filter((s) => s.status === 'active');
   const expiringSoon = active.filter((s) => s.end_date && daysLeft(s.end_date) <= 7).length;
   const ptRevenueMo = (subs ?? []).filter((s) => s.start_date && s.start_date >= monthStartISO).reduce((sum, s) => sum + Number(s.amount_paid ?? 0), 0);
 
   const ids = [...new Set(active.map((s) => s.member_id).filter(Boolean) as string[])];
   const { data: profiles } = ids.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', ids)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', ids))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 

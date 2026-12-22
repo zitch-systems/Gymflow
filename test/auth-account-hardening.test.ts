@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
     existing,
     created,
     signUpResult: { data: existing as unknown, error: null as { message: string } | null },
-    updateUser: vi.fn(async () => ({ error: null as { message: string } | null })),
+    updateUser: vi.fn(async () => ({ data: { user: { id: 'user' } }, error: null as { message: string; code?: string; status?: number } | null })),
     signOut: vi.fn(async () => ({ error: null as { message: string } | null })),
     provisionMember: vi.fn(async () => ({ ok: true, created: true })),
     gym: { id: 'gym', name: 'Iron', slug: 'iron', brand_color: null, logo_url: null, member_code: 'IRON', plan_tier: 'pro', status: 'active' },
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
+  unstable_rethrow: (e: Error) => { if (e.message.startsWith('REDIRECT')) throw e; },
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -28,6 +29,11 @@ vi.mock('@/lib/rate-limit', () => ({ clientIp: async () => '203.0.113.9', rateLi
 vi.mock('@/lib/auth/two-factor', () => ({}));
 vi.mock('@/lib/provision', () => ({ provisionOwner: vi.fn() }));
 vi.mock('@/lib/email/send', () => ({ sendGymEmail: vi.fn(), memberAppUrl: () => 'https://iron.example' }));
+// Nobody signed up with this address before (test/repeat-signup.test.ts).
+vi.mock('@/lib/auth/repeat-signup', () => ({
+  replaceEarlierSignup: async (_email: string, _password: string, details: unknown) => details,
+  passwordChosen: async () => false,
+}));
 vi.mock('@/lib/entitlements', () => ({ gymCanUse: () => true, memberLockedMessage: () => '' }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
@@ -88,8 +94,9 @@ describe('updatePassword', () => {
   });
 
   it('revokes nothing when the password change itself fails', async () => {
-    mocks.updateUser.mockImplementationOnce(async () => ({ error: { message: 'weak' } }));
-    expect(await updatePassword({ error: null }, form({ password: PASSWORD }))).toEqual({ error: 'weak' });
+    mocks.updateUser.mockImplementationOnce(async () => ({ data: { user: { id: 'user' } }, error: { message: 'Password is known to be weak', code: 'weak_password', status: 422 } }));
+    expect(await updatePassword({ error: null }, form({ password: PASSWORD })))
+      .toEqual({ error: 'That password is too easy to guess. Please choose a different one.' });
     expect(mocks.signOut).not.toHaveBeenCalled();
   });
 });

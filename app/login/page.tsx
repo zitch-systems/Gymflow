@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { loadExtra } from '@/lib/load';
+import { adminOrNull } from '@/lib/email/recipients';
 import { gymSlugFromHost } from '@/lib/tenant';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { LoginClient, type LoginNotice, type LoginGym } from './login-client';
@@ -32,19 +33,15 @@ export const dynamic = 'force-dynamic';
 // branded shopfront for a gym the platform had taken down, complete with a live
 // "Join <gym>" link. Existing members can still sign in here — the wall they
 // meet is in the app shell, not at the sign-in form.
+//
+// So does a gym that can't be read: its colours are not worth refusing someone
+// a sign-in form that works without them.
 async function loadGym(slug: string): Promise<LoginGym | null> {
-  const cols = 'name, slug, logo_url, tagline, brand_color';
-  try {
-    const admin = createAdminClient();
-    const { data } = await admin.from('gyms').select(cols).eq('slug', slug)
-      .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle();
-    return (data as unknown as LoginGym) ?? null;
-  } catch {
-    const supabase = await createClient();
-    const { data } = await supabase.from('gyms').select(cols).eq('slug', slug)
-      .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle();
-    return (data as unknown as LoginGym) ?? null;
-  }
+  const db = adminOrNull() ?? await createClient();
+  const gym = await loadExtra('the gym’s sign-in branding', db.from('gyms')
+    .select('name, slug, logo_url, tagline, brand_color').eq('slug', slug)
+    .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle());
+  return gym?.data ?? null;
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -60,6 +57,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     // bouncing them to the marketing page — see lib/auth/dal.ts.
     : sp.denied === 'platform' ? 'platform-denied'
     : sp.error === 'link_expired' ? 'link-expired'
+    : sp.error === 'link_unchecked' ? 'link-unchecked'
     : null;
 
   const slug = gymSlugFromHost((await headers()).get('host'));

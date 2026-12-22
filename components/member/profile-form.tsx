@@ -1,10 +1,10 @@
 'use client';
 
-import { useActionState } from 'react';
 import Link from 'next/link';
 import { Save, AlertCircle } from 'lucide-react';
 import { updateMemberProfile, type SaveState } from '@/lib/actions/profile';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: SaveState = { ok: false, error: null };
 
@@ -14,7 +14,7 @@ type P = {
 };
 
 export function MemberProfileForm({ profile }: { profile: P }) {
-  const [state, action, pending] = useActionState(updateMemberProfile, INIT);
+  const [state, action, pending] = useServerAction(updateMemberProfile, INIT);
   const keep = useKeepFormValues(state);
   // The error is form-level (name, phone, date of birth or emergency phone),
   // announced through the role="alert" paragraph below.

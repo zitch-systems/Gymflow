@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useActionState } from 'react';
+import { useState } from 'react';
 import { ScanLine, LogOut, CreditCard, RefreshCw, UserX, UserCheck, Check, AlertCircle } from 'lucide-react';
 import { manualCheckIn, manualCheckOut, recordPayment, renewMembership, setMemberActive, type ActionState } from '@/lib/actions/admin-member';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 type Plan = { id: string; name: string; price: number };
@@ -12,10 +14,15 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
   const [payOperation, setPayOperation] = useState('');
   const [renewOperation, setRenewOperation] = useState('');
   // Check-in / check-out toggles with the member's live state (open visit today).
-  const [ci, ciAction, ciPending] = useActionState(checkedIn ? manualCheckOut : manualCheckIn, INIT);
-  const [pay, payAction, payPending] = useActionState(recordPayment, INIT);
-  const [ren, renAction, renPending] = useActionState(renewMembership, INIT);
-  const [st, stAction, stPending] = useActionState(setMemberActive, INIT);
+  const [ci, ciAction, ciPending] = useServerAction(checkedIn ? manualCheckOut : manualCheckIn, INIT);
+  const [pay, payAction, payPending] = useServerAction(recordPayment, INIT);
+  const [ren, renAction, renPending] = useServerAction(renewMembership, INIT);
+  const [st, stAction, stPending] = useServerAction(setMemberActive, INIT);
+
+  // An unconfirmed save asks for a retry with the same receipt number, so the
+  // number has to still be in the box.
+  const payKeep = useKeepFormValues(pay);
+  const renKeep = useKeepFormValues(ren);
 
   const states = [ci, pay, ren, st];
   const fb = states.find((s) => s.error) ?? states.find((s) => s.message);
@@ -50,7 +57,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
       </div>
 
       {panel === 'pay' && (
-        <form action={payAction} className="act-form" key="pay">
+        <form {...payKeep} action={payAction} className="act-form" key="pay" aria-busy={payPending}>
           <input type="hidden" name="memberId" value={memberId} />
           <input type="hidden" name="operationId" value={payOperation} />
           <div className="af-grid">
@@ -76,7 +83,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
       )}
 
       {panel === 'renew' && (
-        <form action={renAction} className="act-form" key="renew">
+        <form {...renKeep} action={renAction} className="act-form" key="renew" aria-busy={renPending}>
           <input type="hidden" name="memberId" value={memberId} />
           <input type="hidden" name="operationId" value={renewOperation} />
           <div className="af-grid">
@@ -95,7 +102,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
       )}
 
       {fb && (fb.error || fb.message) && (
-        <p className={`act-fb ${fb.error ? 'err' : 'ok'}`}>
+        <p className={`act-fb ${fb.error ? 'err' : 'ok'}`} role={fb.error ? 'alert' : 'status'}>
           {fb.error ? <AlertCircle size={15} strokeWidth={2} /> : <Check size={15} strokeWidth={2.5} />} {fb.error ?? fb.message}
         </p>
       )}

@@ -1,5 +1,7 @@
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { loadAll } from '@/lib/load';
+import { readBoundedPages, type PageResult } from '@/lib/paged-query';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { WhatsAppConsole, type GymChannelRow } from './whatsapp-client';
 
@@ -23,6 +25,11 @@ function envStatus() {
   };
 }
 
+// The most rows of one kind this page tallies. A plain read stops at 1,000
+// without saying so, and every number here would have been quietly too low.
+const MOST_ROWS = 20_000;
+const everyRow = <Row,>(page: (from: number, to: number) => PromiseLike<PageResult<Row>>) => readBoundedPages<Row>(page, MOST_ROWS);
+
 export default async function SuperWhatsApp() {
   await requirePlatformAdmin();
 
@@ -32,55 +39,48 @@ export default async function SuperWhatsApp() {
   const db = createAdminClient();
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
-  const [
-    { data: gymRows },
-    { data: settingRows },
-    { data: contactRows },
-    { data: messageRows },
-    { data: intentRows },
-    { count: totalMessages },
-  ] = await Promise.all([
-    db.from('gyms').select('id, name, slug, status, phone').not('status', 'in', '("terminated")').order('name', { ascending: true }),
-    db.from('gym_whatsapp_settings').select('gym_id, enabled, ai_enabled, qr_checkin_enabled, support_phone'),
-    db.from('whatsapp_contacts').select('active_gym_id, profile_id'),
-    db.from('whatsapp_messages').select('gym_id, direction').gte('created_at', since),
-    db.from('whatsapp_payment_intents').select('gym_id').eq('status', 'pending'),
-    db.from('whatsapp_messages').select('id', { count: 'exact', head: true }),
-  ]);
-
   type Gym = { id: string; name: string; slug: string; status: string | null; phone: string | null };
   type Setting = { gym_id: string; enabled: boolean; ai_enabled: boolean; qr_checkin_enabled: boolean; support_phone: string | null };
+  const countOf = { count: 'exact', head: true } as const;
 
-  const settings = new Map<string, Setting>();
-  for (const s of ((settingRows ?? []) as Setting[])) settings.set(s.gym_id, s);
+  const [
+    gymRows, settingRows, contactRows, messageRows, intentRows,
+    { count: totalContacts }, { count: linkedContacts }, { count: totalMessages }, { count: inbound7d },
+  ] = await loadAll([
+    everyRow<Gym>((from, to) => db.from('gyms').select('id, name, slug, status, phone')
+      .not('status', 'in', '("terminated")').order('name', { ascending: true }).order('id').range(from, to)),
+    everyRow<Setting>((from, to) => db.from('gym_whatsapp_settings').select('gym_id, enabled, ai_enabled, qr_checkin_enabled, support_phone')
+      .order('gym_id').range(from, to)),
+    // Everyone who has written to a gym, which is who that gym's own WhatsApp
+    // tab lists. Counting by the gym a person last talked to took them away
+    // from every other gym they belong to.
+    everyRow<{ gym_id: string; whatsapp_contacts: { profile_id: string | null } }>((from, to) => db.from('whatsapp_contact_gyms')
+      .select('gym_id, whatsapp_contacts!inner(profile_id)').order('contact_id').order('gym_id').range(from, to)),
+    everyRow<{ gym_id: string | null }>((from, to) => db.from('whatsapp_messages').select('gym_id')
+      .gte('created_at', since).not('gym_id', 'is', null).order('id').range(from, to)),
+    everyRow<{ gym_id: string | null }>((from, to) => db.from('whatsapp_payment_intents').select('gym_id')
+      .eq('status', 'pending').order('id').range(from, to)),
+    db.from('whatsapp_contacts').select('id', countOf),
+    db.from('whatsapp_contacts').select('id', countOf).not('profile_id', 'is', null),
+    db.from('whatsapp_messages').select('id', countOf),
+    db.from('whatsapp_messages').select('id', countOf).eq('direction', 'inbound').gte('created_at', since),
+  ]);
 
-  // Counts are tallied here rather than with one grouped query per metric:
-  // PostgREST has no GROUP BY, and six round-trips of counts per gym is worse
-  // than three list reads folded in memory at this scale.
-  const contacts = new Map<string, { total: number; linked: number }>();
-  for (const c of ((contactRows ?? []) as { active_gym_id: string | null; profile_id: string | null }[])) {
-    if (!c.active_gym_id) continue;
-    const e = contacts.get(c.active_gym_id) ?? { total: 0, linked: 0 };
-    e.total += 1;
-    if (c.profile_id) e.linked += 1;
-    contacts.set(c.active_gym_id, e);
-  }
+  const settings = new Map(settingRows.rows.map((s) => [s.gym_id, s]));
 
-  const msgs = new Map<string, number>();
-  let inbound7d = 0;
-  for (const m of ((messageRows ?? []) as { gym_id: string | null; direction: string }[])) {
-    if (m.direction === 'inbound') inbound7d += 1;
-    if (!m.gym_id) continue;
-    msgs.set(m.gym_id, (msgs.get(m.gym_id) ?? 0) + 1);
-  }
+  // Tallied here rather than with one grouped query per number: the API has no
+  // GROUP BY, and a count per gym per number is far more round trips.
+  const tally = (rows: { gym_id: string | null }[]) => {
+    const n = new Map<string, number>();
+    for (const { gym_id } of rows) if (gym_id) n.set(gym_id, (n.get(gym_id) ?? 0) + 1);
+    return n;
+  };
+  const contacts = tally(contactRows.rows);
+  const linked = tally(contactRows.rows.filter((c) => c.whatsapp_contacts.profile_id));
+  const msgs = tally(messageRows.rows);
+  const intents = tally(intentRows.rows);
 
-  const intents = new Map<string, number>();
-  for (const i of ((intentRows ?? []) as { gym_id: string | null }[])) {
-    if (!i.gym_id) continue;
-    intents.set(i.gym_id, (intents.get(i.gym_id) ?? 0) + 1);
-  }
-
-  const gyms: GymChannelRow[] = ((gymRows ?? []) as Gym[]).map((g) => {
+  const gyms: GymChannelRow[] = gymRows.rows.map((g) => {
     const s = settings.get(g.id);
     return {
       id: g.id,
@@ -95,8 +95,8 @@ export default async function SuperWhatsApp() {
       aiEnabled: s?.ai_enabled ?? false,
       qrCheckinEnabled: s?.qr_checkin_enabled ?? true,
       supportPhone: s?.support_phone ?? g.phone,
-      contacts: contacts.get(g.id)?.total ?? 0,
-      linkedContacts: contacts.get(g.id)?.linked ?? 0,
+      contacts: contacts.get(g.id) ?? 0,
+      linkedContacts: linked.get(g.id) ?? 0,
       messages7d: msgs.get(g.id) ?? 0,
       pendingIntents: intents.get(g.id) ?? 0,
     };
@@ -107,7 +107,8 @@ export default async function SuperWhatsApp() {
       gyms={gyms}
       env={envStatus()}
       businessNumber={process.env.WHATSAPP_BUSINESS_NUMBER ?? null}
-      totals={{ messagesAllTime: totalMessages ?? 0, inbound7d }}
+      totals={{ contacts: totalContacts ?? 0, linkedContacts: linkedContacts ?? 0, messagesAllTime: totalMessages ?? 0, inbound7d: inbound7d ?? 0 }}
+      tooManyToCount={[contactRows, messageRows, intentRows].some((r) => r.truncated)}
     />
   );
 }

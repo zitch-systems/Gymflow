@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useActionState } from 'react';
+import { useState } from 'react';
 import { Check, AlertCircle, Trash2, Plus, Star } from 'lucide-react';
 import {
   addPayoutAccount, setActivePayoutAccount, removePayoutAccount, type PayoutState,
@@ -9,6 +9,7 @@ import { verifyBankAccount } from '@/lib/actions/gym';
 import type { Bank } from '@/lib/paystack';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const INIT: PayoutState = { ok: false, error: null };
 const MAX_ACCOUNTS = 4;
@@ -29,13 +30,17 @@ type PayoutMeta = { payouts_connected: boolean; commission_label: string };
 export function PayoutAccounts({ accounts, meta, banks }: { accounts: PayoutAccount[]; meta: PayoutMeta; banks: Bank[] }) {
   const hasBankList = banks.length > 0;
   const atMax = accounts.length >= MAX_ACCOUNTS;
+  // Who takes over when the active account is removed: the newest other one the
+  // bank has confirmed, as removePayoutAccount picks it. The list comes oldest
+  // first after the active one.
+  const successor = accounts.filter((a) => !a.is_active && (a.verified || !hasBankList)).at(-1) ?? null;
 
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="panel">
         <div className="panel-title">Payout accounts</div>
         <div className="panel-desc">
-          Where member dues settle. Save up to {MAX_ACCOUNTS} bank accounts and pick which one is active — collections settle to the active account (T+1).
+          Where your members’ online payments go. Save up to {MAX_ACCOUNTS} bank accounts and choose which one is active. Paystack usually pays into it the next working day.
           {meta.commission_label ? ` Platform fee: ${meta.commission_label}.` : ''}
         </div>
         <div style={{ marginTop: 12 }}>
@@ -44,7 +49,7 @@ export function PayoutAccounts({ accounts, meta, banks }: { accounts: PayoutAcco
 
         {accounts.length > 0 ? (
           <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
-            {accounts.map((a) => <AccountRow key={a.id} account={a} />)}
+            {accounts.map((a) => <AccountRow key={a.id} account={a} successor={successor} />)}
           </div>
         ) : (
           <div className="panel-desc" style={{ marginTop: 16 }}>No payout account yet — add your bank below to start receiving member payments.</div>
@@ -67,15 +72,24 @@ export function PayoutAccounts({ accounts, meta, banks }: { accounts: PayoutAcco
 // reveals a password field; only submitting that confirms it. The server
 // actions re-check the password themselves; this is just so a stray click
 // can't fire either action.
-function AccountRow({ account }: { account: PayoutAccount }) {
-  const [activeState, activeAction, activePending] = useActionState(setActivePayoutAccount, INIT);
-  const [removeState, removeAction, removePending] = useActionState(removePayoutAccount, INIT);
+function AccountRow({ account, successor }: { account: PayoutAccount; successor: PayoutAccount | null }) {
+  const [activeState, activeAction, activePending] = useServerAction(setActivePayoutAccount, INIT);
+  const [removeState, removeAction, removePending] = useServerAction(removePayoutAccount, INIT);
   const [armed, setArmed] = useState<'active' | 'remove' | null>(null);
   const [pw, setPw] = useState('');
   const last4 = account.account_number.slice(-4);
 
   function arm(which: 'active' | 'remove') { setArmed(which); setPw(''); }
   function disarm() { setArmed(null); setPw(''); }
+
+  // What confirming will do to the money, said before the password goes in.
+  const consequence = armed === 'active'
+    ? 'Your members’ online payments will go to this account.'
+    : armed === 'remove' && account.is_active
+      ? successor
+        ? `Your members’ online payments will go to ${successor.bank_name} ••••${successor.account_number.slice(-4)} instead.`
+        : 'No other account can take over, so GymFlow will hold your members’ online payments until you make one active.'
+      : null;
 
   return (
     <div
@@ -111,7 +125,7 @@ function AccountRow({ account }: { account: PayoutAccount }) {
           <form action={activeAction} onSubmit={disarm} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <input type="hidden" name="account_id" value={account.id} />
             <PasswordInput
-              name="password" className="gf-input" placeholder="Your password" autoFocus required
+              name="password" className="gf-input" placeholder="Your password" aria-label="Your password" autoFocus required
               value={pw} onChange={(e) => setPw(e.target.value)}
               style={{ width: 140, padding: '6px 10px', fontSize: '0.82rem' }}
             />
@@ -128,7 +142,7 @@ function AccountRow({ account }: { account: PayoutAccount }) {
           <form action={removeAction} onSubmit={disarm} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <input type="hidden" name="account_id" value={account.id} />
             <PasswordInput
-              name="password" className="gf-input" placeholder="Your password" autoFocus required
+              name="password" className="gf-input" placeholder="Your password" aria-label="Your password" autoFocus required
               value={pw} onChange={(e) => setPw(e.target.value)}
               style={{ width: 140, padding: '6px 10px', fontSize: '0.82rem' }}
             />
@@ -143,8 +157,11 @@ function AccountRow({ account }: { account: PayoutAccount }) {
           </button>
         )}
       </div>
+      {consequence && (
+        <div role="status" style={{ flexBasis: '100%', color: 'var(--gf-text-muted)', fontSize: '0.8rem' }}>{consequence}</div>
+      )}
       {(activeState.error || removeState.error) && (
-        <div style={{ flexBasis: '100%', color: 'var(--gf-danger)', fontSize: '0.8rem', fontWeight: 600 }}>
+        <div role="alert" style={{ flexBasis: '100%', color: 'var(--gf-danger)', fontSize: '0.8rem', fontWeight: 600 }}>
           {activeState.error || removeState.error}
         </div>
       )}
@@ -153,7 +170,7 @@ function AccountRow({ account }: { account: PayoutAccount }) {
 }
 
 function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: boolean }) {
-  const [addState, addAction, addPending] = useActionState(addPayoutAccount, INIT);
+  const [addState, addAction, addPending] = useServerAction(addPayoutAccount, INIT);
   const addKeep = useKeepFormValues(addState);
 
   const [bankName, setBankName] = useState('');
@@ -163,6 +180,15 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
   const [verified, setVerified] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  // Saved: the account is in the list above, so the form is ready for another.
+  const [answered, setAnswered] = useState(addState);
+  if (answered !== addState) {
+    setAnswered(addState);
+    if (addState.ok) {
+      setBankName(''); setBankCode(''); setAccountNumber(''); setAccountName(''); setVerified(false); setVerifyError(null);
+    }
+  }
 
   // Pick by the bank's Paystack code so a valid bank_code is always submitted.
   function pickBankByCode(code: string) {
@@ -177,7 +203,7 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
 
   async function verify() {
     setVerifying(true); setVerifyError(null);
-    const r = await verifyBankAccount(accountNumber, bankCode);
+    const r = await callAction(() => verifyBankAccount(accountNumber, bankCode));
     setVerifying(false);
     if (r.ok) { setAccountName(r.accountName); setVerified(true); }
     else { setVerifyError(r.error); setVerified(false); setAccountName(''); }
@@ -259,7 +285,8 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
         <button className="gf-btn gf-btn-primary" type="submit" disabled={!canSubmit}>
           {addPending ? 'Saving…' : 'Add account'}
         </button>
-        {addState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
+        {addState.ok && !addState.note && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Added ✓</span>}
+        {addState.ok && addState.note && <span role="status" style={{ color: 'var(--gf-warning)', fontSize: '0.84rem', fontWeight: 600 }}>{addState.note}</span>}
         {addState.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.84rem', fontWeight: 600 }}>{addState.error}</span>}
       </div>
     </form>

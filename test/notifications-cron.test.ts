@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   admin: null as unknown, responder: vi.fn(), gym: vi.fn(), platform: vi.fn(), reminder: vi.fn(), expired: vi.fn(),
   started: vi.fn(), succeeded: vi.fn(), failed: vi.fn(), contacts: vi.fn(), owners: vi.fn(), classesToday: vi.fn(),
+  event: vi.fn(),
 }));
 
 function query(table: string) {
@@ -37,6 +38,7 @@ vi.mock('@/lib/email/recipients', () => ({
 vi.mock('@/lib/operational-jobs', () => ({
   markJobStarted: h.started, markJobSucceeded: h.succeeded, markJobFailed: h.failed,
 }));
+vi.mock('@/lib/server-error', () => ({ captureServerEvent: h.event }));
 vi.mock('@/lib/whatsapp/payments', () => ({ expireStaleIntents: vi.fn(async () => 0) }));
 vi.mock('@/lib/email/templates/member', () => ({
   classesToday: h.classesToday, freezeResumed: vi.fn(),
@@ -65,6 +67,7 @@ describe('notifications cron correctness controls', () => {
     h.owners.mockResolvedValue([]);
     h.gym.mockResolvedValue({ ok: true });
     h.platform.mockResolvedValue({ ok: true });
+    h.reminder.mockResolvedValue({ email: false, whatsapp: false });
     h.classesToday.mockImplementation((facts) => ({ subject: 'Classes', html: JSON.stringify(facts.classes), text: JSON.stringify(facts.classes) }));
   });
 
@@ -130,7 +133,7 @@ describe('notifications cron correctness controls', () => {
     expect(h.failed).not.toHaveBeenCalled();
   });
 
-  it('requests strict recipient lookups for optional email branches', async () => {
+  it('counts a failed recipient lookup as a warning', async () => {
     h.contacts.mockRejectedValueOnce(new Error('recipient database unavailable'));
     h.responder.mockImplementation((table: string) => {
       if (table === 'class_bookings') return { data: [
@@ -148,7 +151,7 @@ describe('notifications cron correctness controls', () => {
     const response = await GET(request());
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ bestEffortWarnings: 1, classDigestsSent: 0 });
-    expect(h.contacts).toHaveBeenCalledWith(expect.anything(), ['member-1'], { throwOnError: true });
+    expect(h.contacts).toHaveBeenCalledWith(expect.anything(), ['member-1']);
   });
 
   it('warns on provider email failures but not intentional skips', async () => {

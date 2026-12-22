@@ -1,11 +1,11 @@
 import Link from 'next/link';
 import { Wallet, QrCode, Bell, FileText, LifeBuoy, Settings, LogOut, ChevronRight, CalendarDays, UserRoundX, MessageCircle } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { ThemeToggleRow } from '@/components/theme-toggle';
 import { FreezeRequest } from '@/components/member/freeze-request';
 import { AutoRenewRow } from '@/components/member/auto-renew-row';
 import { requireMember, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 export const metadata = { title: 'Profile' };
 
@@ -108,13 +108,13 @@ export default async function ProfilePage() {
       </div>
 
       <div className="group">
-        <form action={signOut}>
+        <SignOutForm>
           <button type="submit" className="row" style={{ color: 'var(--gf-danger)', width: '100%', background: 'none', border: 'none', cursor: 'pointer' }}>
             <span className="ic" style={{ background: 'var(--gf-danger-soft)', color: 'var(--gf-danger)' }}><LogOut strokeWidth={1.9} /></span>
             <div className="m"><strong style={{ color: 'var(--gf-danger)' }}>Sign out</strong></div>
             <ChevronRight className="chev" strokeWidth={1.9} />
           </button>
-        </form>
+        </SignOutForm>
       </div>
     </section>
   );

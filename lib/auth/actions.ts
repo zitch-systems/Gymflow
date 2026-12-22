@@ -2,20 +2,33 @@
 
 import { redirect } from 'next/navigation';
 import type { Route } from 'next';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { actionError } from '@/lib/action-error';
 import { gymSignInUrl, isPlatformWebsite, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { provisionOwner } from '@/lib/provision';
+import { GYM_NAME_MAX } from '@/lib/tenant';
 import { createApiAuthClient } from '@/lib/gym-signup';
 import { validatePassword } from '@/lib/auth/password';
 import {
+  alreadyAnswered, authErrorCode, CANT_CREATE_ACCOUNT, emailHeldBack, friendlyAuthError, SIGN_IN_EXPIRED, signUpUnavailable,
+  WRONG_CREDENTIALS, type AuthFailure,
+} from '@/lib/auth/auth-error';
+import { passwordChosen, replaceEarlierSignup, type SignupDetails } from '@/lib/auth/repeat-signup';
+import { accountUnavailable, authUnreachable } from '@/lib/auth/unreachable';
+import { confirmationHandoff } from '@/lib/auth/confirmation';
+import { captureServerEvent } from '@/lib/server-error';
+import {
   clearPendingChallenge, establishSession, grantTrustedSession, issueChallenge, readPendingChallenge,
   rememberDevice, revokeCurrentPrivilegedSession, trustedDeviceForUser,
-  twoFactorRequiredForUser, twoFactorTargetByEmail, verifyPendingCode,
+  twoFactorRequiredForUser, twoFactorTargetByEmail, verifyPendingCode, type PendingChallenge,
 } from '@/lib/auth/two-factor';
 import { isWellFormedCode } from '@/lib/two-factor';
+import { normalizeNgPhone } from '@/lib/format';
+import { load, loadAll } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { afterLoginPath, rememberAfterLogin, takeAfterLogin } from '@/lib/auth/after-login';
 
@@ -36,21 +49,29 @@ export type AuthState = {
 // on its way" line without overloading `error` with success messages.
 export type TwoFactorState = { error: string | null; sent?: boolean };
 
-function friendlySignInError(message: string): AuthState {
-  if (/email not confirmed/i.test(message)) {
+function signInRefused(error: AuthFailure): AuthState {
+  if (authErrorCode(error) === 'email_not_confirmed') {
     return { error: 'Your email isn’t confirmed yet. Check your inbox (and spam) for the confirmation link, or resend it below.', code: 'unconfirmed' };
   }
-  if (/invalid login credentials/i.test(message)) {
-    return { error: 'Wrong email or password. Try again, or use “Forgot password?”.' };
-  }
-  return { error: message };
+  return { error: friendlyAuthError(error, 'We couldn’t sign you in. Please try again.') };
 }
+
+// RFC 5321's limit. Longer is never a real address, and it would become part of
+// a rate-limit key.
+const EMAIL_MAX = 254;
+const isEmail = (value: string) => value.length <= EMAIL_MAX && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+
+// Undo only the sign-in that was just made. Supabase signs out every device by
+// default, so dropping one session here ended the person's others: a member who
+// tried GymFlow's own website was signed out of the phone app.
+const THIS_SIGN_IN = { scope: 'local' } as const;
 
 // Sign in with email + password, then route by role (member/staff/platform).
 export async function signIn(_prev: AuthState, formData: FormData): Promise<AuthState> {
   const email = String(formData.get('email') ?? '').trim();
   const password = String(formData.get('password') ?? '');
   if (!email || !password) return { error: 'Enter your email and password.' };
+  if (email.length > EMAIL_MAX || password.length > 1024) return { error: WRONG_CREDENTIALS };
   // Only a staff-invite link may be returned to; see lib/auth/after-login.ts.
   const afterLogin = afterLoginPath(formData.get('next'));
 
@@ -78,8 +99,8 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
     // where no app-layer check applies — the challenge would be theatre.
     const headless = createApiAuthClient();
     const { error } = await headless.auth.signInWithPassword({ email, password });
-    if (error) return friendlySignInError(error.message);
-    await headless.auth.signOut();
+    if (error) return signInRefused(error);
+    await headless.auth.signOut(THIS_SIGN_IN);
 
     const issued = await issueChallenge({ userId: target.userId, email: target.email });
     if (!issued.ok) return { error: issued.error ?? 'Could not send your sign-in code.' };
@@ -89,7 +110,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
 
   const supabase = await createClient();
   const { data: signedIn, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return friendlySignInError(error.message);
+  if (error) return signInRefused(error);
 
   // Safety net: the pre-check resolves the account by profiles.email, so an
   // account whose profile row is missing or holds a different address would
@@ -97,25 +118,25 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
   // if the answer is yes, drop the session we just created and challenge.
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut(THIS_SIGN_IN);
     return { error: 'Could not validate this sign-in. Please try again.' };
   }
   if (user && await twoFactorRequiredForUser(user.id)) {
     const trustedDeviceId = precheckedDeviceId ?? await trustedDeviceForUser(user.id);
     if (!trustedDeviceId) {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut(THIS_SIGN_IN);
       const issued = await issueChallenge({ userId: user.id, email: user.email ?? email });
       if (!issued.ok) return { error: issued.error ?? 'Could not send your sign-in code.' };
       await rememberAfterLogin(afterLogin);
       redirect('/verify');
     }
     if (!signedIn.session) {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut(THIS_SIGN_IN);
       return { error: 'Could not verify this sign-in session. Please sign in again.' };
     }
     const proof = await grantTrustedSession(supabase, user.id, signedIn.session, trustedDeviceId);
     if (!proof.ok) {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut(THIS_SIGN_IN);
       return { error: proof.error ?? 'Could not complete two-factor verification.' };
     }
   }
@@ -127,7 +148,7 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
   if (user) {
     const target = await memberSiteFor(user.id);
     if (target) {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut(THIS_SIGN_IN);
       return {
         error: null,
         code: 'member_site',
@@ -165,7 +186,7 @@ async function memberSiteFor(userId: string): Promise<{ url: string; gymName: st
 
   try {
     const admin = createAdminClient();
-    const [{ data: pa }, { data: staff }, { data: member }] = await Promise.all([
+    const [{ data: pa }, { data: staff }, { data: member }] = await loadAll([
       admin.from('platform_admins').select('id').eq('user_id', userId).eq('is_active', true).limit(1).maybeSingle(),
       admin.from('gym_staff_links').select('id').eq('user_id', userId).eq('is_active', true).limit(1).maybeSingle(),
       admin.from('gym_member_links').select('gym_id').eq('user_id', userId).eq('is_active', true)
@@ -173,12 +194,15 @@ async function memberSiteFor(userId: string): Promise<{ url: string; gymName: st
     ]);
     if (pa || staff || !member?.gym_id) return null;
 
-    const { data: gym } = await admin.from('gyms').select('slug, name').eq('id', member.gym_id).maybeSingle();
+    const { data: gym } = await load(admin.from('gyms').select('slug, name').eq('id', member.gym_id).maybeSingle());
     const slug = (gym as { slug?: string | null } | null)?.slug ?? null;
     if (!memberBelongsOnGymSite(host, { isPlatformAdmin: false, isStaff: false, memberGymSlug: slug })) return null;
     return { url: gymSignInUrl(slug), gymName: (gym as { name?: string | null } | null)?.name ?? null };
-  } catch {
-    return null; // no service key here — let them through, the DAL still gates
+  } catch (e) {
+    // No service key here, or the roles couldn't be read. Let them through: the
+    // DAL still gates.
+    console.error('[auth] where this member signs in could not be worked out:', redactOperationalText((e as Error).message, 300));
+    return null;
   }
 }
 
@@ -216,7 +240,8 @@ export async function verifyTwoFactor(_prev: TwoFactorState, formData: FormData)
  *  Takes neither the previous state nor the form: the challenge it re-sends is
  *  identified by the httpOnly cookie, never by anything the client posts. */
 export async function resendTwoFactor(): Promise<TwoFactorState> {
-  const pending = await readPendingChallenge();
+  let pending: PendingChallenge | null;
+  try { pending = await readPendingChallenge(); } catch (e) { return { error: actionError(e) }; }
   if (!pending) return { error: 'Your verification session expired. Sign in again.' };
   const issued = await issueChallenge({ userId: pending.userId, email: pending.email });
   if (!issued.ok) return { error: issued.error ?? 'Could not send a new code.' };
@@ -244,7 +269,9 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
   const confirmPassword = String(formData.get('confirm_password') ?? '');
   const gymName = String(formData.get('gym') ?? '').trim();
   if (!gymName) return { error: 'Enter your gym’s name.' };
+  if (gymName.length > GYM_NAME_MAX) return { error: `Your gym’s name must be ${GYM_NAME_MAX} characters or fewer.` };
   if (!email || !password) return { error: 'Enter your email and password.' };
+  if (!isEmail(email)) return { error: 'Enter a valid email address.' };
   const pwErr = validatePassword(password);
   if (pwErr) return { error: pwErr };
   // Checked server-side as well as in the browser: the client comparison is a
@@ -262,6 +289,13 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
   ]);
   if (!ipOk || !emailOk) return { error: 'Too many sign-up attempts. Please wait an hour and try again.' };
 
+  let details: SignupDetails;
+  try {
+    details = await replaceEarlierSignup(email, password, { gym_name: gymName });
+  } catch (e) {
+    return { error: signUpUnavailable('sign-up', e) };
+  }
+
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email,
@@ -272,10 +306,13 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
       // and their gym is provisioned on the spot instead of asking them to
       // type the password they just chose all over again.
       emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=/launch`,
-      data: { gym_name: gymName },
+      data: details,
     },
   });
-  if (error) return { error: error.message };
+  if (error) {
+    if (await alreadyAnswered(error, 'sign-up')) redirect('/login?check-email=1');
+    return { error: friendlyAuthError(error, CANT_CREATE_ACCOUNT) };
+  }
 
   // With confirmations enabled Supabase obfuscates "email already registered"
   // by returning a user with no identities. Keep it obfuscated: answering
@@ -294,11 +331,19 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
   redirect('/login?check-email=1');
 }
 
+/** The email could not be sent at all. Someone is locked out until it can, and
+ *  every person who tries meets the same thing, so the operators hear of it. */
+async function emailNotSent(error: AuthFailure, source: string): Promise<string> {
+  await captureServerEvent('a sign-in email could not be sent', { source, error: error?.message ?? 'no reason given' });
+  return friendlyAuthError(error, 'We couldn’t send the email just now. Please try again in a few minutes.');
+}
+
 // Resend the signup confirmation email (for accounts created before
 // auto-confirm, or when the service-role key isn't configured).
 export async function resendConfirmation(_prev: AuthState, formData: FormData): Promise<AuthState> {
   const email = String(formData.get('email') ?? '').trim();
   if (!email) return { error: 'Enter your email above first, then resend.' };
+  if (!isEmail(email)) return { error: 'Enter a valid email address.' };
   // Each call sends a real (now branded) confirmation email to an arbitrary
   // address with no auth — throttle per target inbox and per caller IP so it
   // can't be turned into a free mail cannon that torches the sending domain's
@@ -313,9 +358,11 @@ export async function resendConfirmation(_prev: AuthState, formData: FormData): 
   const { error } = await supabase.auth.resend({
     type: 'signup',
     email,
-    options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/login?confirmed=1` },
+    // Same landing as the first email: the link signs them in, so asking for
+    // the password again ("Email confirmed — sign in below") is a wasted step.
+    options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=/launch` },
   });
-  if (error) return { error: error.message };
+  if (error && !(await emailHeldBack(error, 'confirmation'))) return { error: await emailNotSent(error, 'confirmation') };
   return { error: null };
 }
 
@@ -325,18 +372,33 @@ export async function signOut() {
   // runs and the user is stranded on the error boundary, still signed in. Best-
   // effort the revoke + challenge cleanup, then redirect regardless. redirect()
   // itself throws NEXT_REDIRECT by design, so it stays OUTSIDE the try/catch.
+  //
+  // This device only. "Sign out" on the front-desk computer used to sign the
+  // same person out of their phone as well. A password reset is what ends the
+  // sessions on every other device (updatePassword).
   try {
     const supabase = await createClient();
     await revokeCurrentPrivilegedSession();
-    await supabase.auth.signOut();
-  } catch { /* revoke is best-effort; the cookie clear below still signs them out */ }
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch { /* revoke is best-effort; forgetSession below still signs them out */ }
   try {
+    await forgetSession();
     // Drop any half-finished two-factor challenge too, so signing out mid-verify
     // doesn't leave a live challenge cookie for the next person at this browser.
     await clearPendingChallenge();
   } catch { /* nothing to clear */ }
   revalidatePath('/', 'layout');
   redirect('/login');
+}
+
+// Remove the session cookies whatever Supabase answered. With an expired access
+// token and Auth unreachable, its client keeps the session, so "Sign out" on a
+// shared computer left the next person signed in as the last one.
+async function forgetSession(): Promise<void> {
+  const jar = await cookies();
+  for (const { name } of jar.getAll()) {
+    if (/^sb-.+-auth-token(\.\d+)?$/.test(name)) jar.delete(name);
+  }
 }
 
 // Step-up re-authentication: confirms the signed-in user still knows their
@@ -352,8 +414,10 @@ export async function signOut() {
 export async function verifyPassword(password: string): Promise<AuthState> {
   if (!password) return { error: 'Enter your password to confirm.' };
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user?.email) return { error: 'Not signed in.' };
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (!user?.email) {
+    return { error: authUnreachable(userError) ? accountUnavailable('password check', userError).message : SIGN_IN_EXPIRED };
+  }
   // Throttle per account (defends against a stolen-session attacker
   // brute-forcing the password) and per IP (defends the check itself).
   const ip = await clientIp();
@@ -364,14 +428,21 @@ export async function verifyPassword(password: string): Promise<AuthState> {
   if (!userOk || !ipOk) return { error: 'Too many attempts. Please wait a few minutes and try again.' };
   const headless = createApiAuthClient();
   const { error } = await headless.auth.signInWithPassword({ email: user.email, password });
-  if (error) return { error: 'Wrong password.' };
-  await headless.auth.signOut({ scope: 'local' });
+  if (error) {
+    return {
+      error: authErrorCode(error) === 'invalid_credentials'
+        ? 'Wrong password.'
+        : friendlyAuthError(error, 'We couldn’t check your password just now. Please try again.'),
+    };
+  }
+  await headless.auth.signOut(THIS_SIGN_IN);
   return { error: null };
 }
 
 export async function requestPasswordReset(_prev: AuthState, formData: FormData): Promise<AuthState> {
   const email = String(formData.get('email') ?? '').trim();
   if (!email) return { error: 'Enter your email.' };
+  if (!isEmail(email)) return { error: 'Enter a valid email address.' };
   // Each call sends a real email — throttle per target address (defends the
   // victim's inbox) and per caller IP (defends the send quota).
   const ip = await clientIp();
@@ -384,7 +455,7 @@ export async function requestPasswordReset(_prev: AuthState, formData: FormData)
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=/reset-password`,
   });
-  if (error) return { error: error.message };
+  if (error && !(await emailHeldBack(error, 'password-reset'))) return { error: await emailNotSent(error, 'password-reset') };
   return { error: null };
 }
 
@@ -392,15 +463,26 @@ export async function updatePassword(_prev: AuthState, formData: FormData): Prom
   const password = String(formData.get('password') ?? '');
   const pwErr = validatePassword(password);
   if (pwErr) return { error: pwErr };
+  // Only asked as the last step of some sign-ups.
+  const phone = formData.has('phone') ? normalizeNgPhone(String(formData.get('phone'))) : null;
+  if (formData.has('phone') && !phone) return { error: 'Enter a valid phone number (e.g. 080 1234 5678).' };
   const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({ password });
-  if (error) return { error: error.message };
+  const { data, error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    const message = friendlyAuthError(error, 'We couldn’t change your password. Please try again.');
+    return { error: message === SIGN_IN_EXPIRED ? 'This reset link has expired. Go to “Forgot password?” and request a new one.' : message };
+  }
   // A reset is how someone takes their account back. Any session minted with
   // the old password (a stolen laptop, a phished login) must die with it, so
   // revoke every refresh token except the one this browser is using.
   const { error: revokeError } = await supabase.auth.signOut({ scope: 'others' });
   if (revokeError) {
     return { error: 'Your password was changed, but we could not sign out your other devices. Reset it once more (with a different password) to sign them out.' };
+  }
+  // They are signed in, and carry on to where their confirmation link was going.
+  if (await passwordChosen(data.user, phone)) {
+    const next = confirmationHandoff(String(formData.get('next') ?? ''), '/launch');
+    redirect((/^\/launch(\?|$)/.test(next) ? next : '/launch') as Route);
   }
   redirect('/login?reset=1');
 }
@@ -413,10 +495,11 @@ export async function completeSetup(_prev: AuthState, formData: FormData): Promi
   if (!gymName) return { error: 'Enter your gym’s name.' };
 
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (!user && authUnreachable(error)) return { error: accountUnavailable('setup', error).message };
   if (!user) redirect('/login');
 
   const prov = await provisionOwner({ userId: user.id, email: user.email ?? '', gymName });
-  if (!prov.ok) return { error: prov.error ?? 'Could not finish setup. Please try again.' };
+  if (!prov.ok) return { error: prov.error };
   redirect('/launch');
 }

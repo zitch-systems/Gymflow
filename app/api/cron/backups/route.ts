@@ -38,7 +38,7 @@ export async function GET(req: Request) {
       });
       await finishBackupJob(admin, job, lockToken, {
         complete: result.complete,
-        error: result.error ?? (result.complete ? undefined : result.problems.join('; ') || 'backup was incomplete'),
+        error: result.reason ?? (result.complete ? undefined : result.problems.join('; ') || 'backup was incomplete'),
       });
       results.push(result);
     }
@@ -59,7 +59,7 @@ export async function GET(req: Request) {
       return Response.json({
         ok: false, claimed: jobs.length,
         completed: results.length - incomplete.length,
-        retrying: incomplete.map((r) => ({ gym: r.gymId, error: redactOperationalText(r.error ?? r.problems[0] ?? 'incomplete', 300) })),
+        retrying: incomplete.map((r) => ({ gym: r.gymId, error: redactOperationalText(r.reason ?? r.problems[0] ?? 'incomplete', 300) })),
         queue: { ...queue, oldestAgeHours: Math.round(oldestAgeHours * 10) / 10 },
       }, { status: 500 });
     }

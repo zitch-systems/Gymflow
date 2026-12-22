@@ -1,15 +1,15 @@
 'use client';
 
-import { useActionState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { redeemCheckinCode, type ActionState } from '@/lib/actions/admin-member';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
 // Front-desk code entry — redeems the 6-digit code a member generated on their
 // check-in page, checking them in (or out if they're already inside).
 export function CodeRedeem() {
-  const [state, action, pending] = useActionState(redeemCheckinCode, INIT);
+  const [state, action, pending] = useServerAction(redeemCheckinCode, INIT);
   return (
     <form action={action} className="code-redeem">
       <input

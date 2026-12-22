@@ -1,3 +1,5 @@
+import { unstable_rethrow } from 'next/navigation';
+
 export type AttendanceSession = { id: string; name: string; status: string };
 export type AttendanceStatus = 'completed' | 'no_show';
 type MarkResult = { ok: boolean; error: string | null };
@@ -21,7 +23,8 @@ export async function saveAttendance(
       const result = await mark(session.id, status);
       if (result.ok) saved += 1;
       else errors.push(`${session.name}: ${result.error || 'Could not save attendance.'}`);
-    } catch {
+    } catch (e) {
+      unstable_rethrow(e);
       errors.push(`${session.name}: Could not connect. Please retry.`);
     }
   }

@@ -4,8 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { friendlyDbError } from '@/lib/db-error';
 import { encryptSecret, secretsConfigured } from '@/lib/crypto/secret-box';
-import { providerUsable } from '@/lib/ai/dialects';
+import { dialectFor, providerUsable } from '@/lib/ai/dialects';
 import { SUPERADMIN_ROUTE } from '@/lib/superadmin-path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -23,6 +24,15 @@ export type SettingsState = { ok: boolean; error: string | null; message?: strin
 
 const OK = (message: string): SettingsState => ({ ok: true, error: null, message });
 const FAIL = (error: string): SettingsState => ({ ok: false, error });
+const NOT_SAVED = 'That couldn’t be saved. Please try again.';
+const NO_SUCH_PROVIDER = 'That provider couldn’t be found. Refresh the page and try again.';
+
+/** The number typed in a field, or null when it was left blank. Number('') is
+ *  0, so a cleared commission field used to save a 0% commission. */
+function typedNumber(value: FormDataEntryValue | null): number | null {
+  const text = String(value ?? '').trim();
+  return text ? Number(text) : null;
+}
 
 // Revalidate the INTERNAL route paths. The console may be served from a secret
 // segment (lib/superadmin-path.ts), but the rendered route underneath is always
@@ -42,10 +52,10 @@ function revalidateConsole(...subpaths: string[]) {
 export async function setPlatformDefaults(_prev: SettingsState, formData: FormData): Promise<SettingsState> {
   const admin = await requirePlatformAdmin();
 
-  const pct = Number(formData.get('default_commission_pct'));
-  const days = Number(formData.get('default_trial_days'));
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return FAIL('Commission must be between 0 and 100%.');
-  if (!Number.isFinite(days) || days < 0 || days > 365 || !Number.isInteger(days)) {
+  const pct = typedNumber(formData.get('default_commission_pct'));
+  const days = typedNumber(formData.get('default_trial_days'));
+  if (pct === null || !(pct >= 0 && pct <= 100)) return FAIL('Commission must be between 0 and 100%.');
+  if (days === null || !(days >= 0 && days <= 365) || !Number.isInteger(days)) {
     return FAIL('Trial length must be a whole number of days, 0–365.');
   }
 
@@ -53,15 +63,16 @@ export async function setPlatformDefaults(_prev: SettingsState, formData: FormDa
   // generated at build time), so the client is widened here the same way
   // lib/platform-settings.ts widens it for the read side.
   const db = createAdminClient() as unknown as LooseDb;
-  const { error } = await db.from('platform_settings')
-    .update({
-      default_commission_pct: pct,
-      default_trial_days: days,
-      updated_at: new Date().toISOString(),
-      updated_by: admin.id,
-    })
-    .eq('id', true);
-  if (error) return FAIL(error.message);
+  // An upsert, because an update that matches no row is not an error: with the
+  // row missing this said "saved" and changed nothing.
+  const { error } = await db.from('platform_settings').upsert({
+    id: true,
+    default_commission_pct: pct,
+    default_trial_days: days,
+    updated_at: new Date().toISOString(),
+    updated_by: admin.id,
+  });
+  if (error) return FAIL(friendlyDbError(error, NOT_SAVED));
 
   logAudit({
     action: 'platform_defaults_updated', table: 'platform_settings',
@@ -79,6 +90,18 @@ export async function setPlatformDefaults(_prev: SettingsState, formData: FormDa
 // a usable key. These actions are the only way to change that, and until now
 // the console had no page for them at all.
 
+/** Write to one provider's row. No row for the slug means nothing was saved,
+ *  which the database doesn't count as an error. */
+async function updateProvider(slug: string, patch: Record<string, unknown>): Promise<{ error: string | null }> {
+  const { data, error } = await createAdminClient().from('ai_providers')
+    .update({ ...patch, updated_at: new Date().toISOString() } as never)
+    .eq('slug', slug)
+    .select('slug')
+    .maybeSingle();
+  if (error) return { error: friendlyDbError(error, NOT_SAVED) };
+  return { error: data ? null : NO_SUCH_PROVIDER };
+}
+
 /** Turn a provider on or off for every gym at once. */
 export async function setProviderEnabled(_prev: SettingsState, formData: FormData): Promise<SettingsState> {
   const admin = await requirePlatformAdmin();
@@ -93,11 +116,8 @@ export async function setProviderEnabled(_prev: SettingsState, formData: FormDat
     return FAIL('This provider needs credentials GymFlow can’t hold yet (see the note on its row), so it can’t be enabled.');
   }
 
-  const db = createAdminClient();
-  const { error } = await db.from('ai_providers')
-    .update({ enabled, updated_at: new Date().toISOString() } as never)
-    .eq('slug', slug);
-  if (error) return FAIL(error.message);
+  const saved = await updateProvider(slug, { enabled });
+  if (saved.error) return FAIL(saved.error);
 
   logAudit({ action: enabled ? 'ai_provider_enabled' : 'ai_provider_disabled', table: 'ai_providers', actorId: admin.id, values: { slug } });
   revalidateConsole('/ai');
@@ -122,22 +142,27 @@ export async function setProviderConfig(_prev: SettingsState, formData: FormData
   const baseUrl = String(formData.get('base_url') ?? '').trim().slice(0, 300);
   const apiKey = String(formData.get('api_key') ?? '').trim();
 
-  const patch: Record<string, unknown> = {
-    default_model: model || null,
-    base_url: baseUrl || null,
-    updated_at: new Date().toISOString(),
-  };
+  // Every call to this address carries the vendor key and what members wrote.
+  // Only a self-hosted model, which has no key, may be reached without https.
+  if (baseUrl) {
+    const protocol = URL.canParse(baseUrl) ? new URL(baseUrl).protocol : null;
+    const plainAllowed = dialectFor(slug).auth === 'none';
+    if (protocol !== 'https:' && !(plainAllowed && protocol === 'http:')) {
+      return FAIL(`Base URL must be a full address starting with https://${plainAllowed ? ' or http://' : ''}.`);
+    }
+  }
+
+  const patch: Record<string, unknown> = { default_model: model || null, base_url: baseUrl || null };
 
   if (apiKey) {
     if (!secretsConfigured()) {
-      return FAIL('Secret encryption isn’t configured on this deployment (SECRET_BOX_KEY), so a key can’t be stored safely.');
+      return FAIL('Secrets encryption isn’t set up on this deployment (SECRETS_ENCRYPTION_KEY), so a key can’t be stored safely.');
     }
     patch.api_key_encrypted = encryptSecret(apiKey);
   }
 
-  const db = createAdminClient();
-  const { error } = await db.from('ai_providers').update(patch as never).eq('slug', slug);
-  if (error) return FAIL(error.message);
+  const saved = await updateProvider(slug, patch);
+  if (saved.error) return FAIL(saved.error);
 
   // The key itself never enters the audit log — only the fact that it changed.
   logAudit({
@@ -154,11 +179,8 @@ export async function clearProviderKey(_prev: SettingsState, formData: FormData)
   const slug = String(formData.get('slug') ?? '').trim();
   if (!slug) return FAIL('Missing provider.');
 
-  const db = createAdminClient();
-  const { error } = await db.from('ai_providers')
-    .update({ api_key_encrypted: null, updated_at: new Date().toISOString() } as never)
-    .eq('slug', slug);
-  if (error) return FAIL(error.message);
+  const saved = await updateProvider(slug, { api_key_encrypted: null });
+  if (saved.error) return FAIL(saved.error);
 
   logAudit({ action: 'ai_provider_key_cleared', table: 'ai_providers', actorId: admin.id, values: { slug } });
   revalidateConsole('/ai');

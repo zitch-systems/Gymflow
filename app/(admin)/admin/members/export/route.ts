@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { csvFilename, toCsv } from '@/lib/csv';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
+import { watDateISO } from '@/lib/format';
 
 // Cap on rows per export. Reached => the CSV carries a truncation notice.
 const EXPORT_LIMIT = 5000;
@@ -77,7 +78,7 @@ export async function GET() {
     if (s.member_id && !subByMember.has(s.member_id)) subByMember.set(s.member_id, s);
   }
 
-  const header = ['Name', 'Email', 'Phone', 'Plan', 'Status', 'Renews', 'Joined', 'Active'];
+  const header = ['Name', 'Email', 'Phone', 'Plan', 'Status', 'Ends', 'Joined', 'Active'];
   const body = links.map((l) => {
     const mid = (l.member_id ?? l.user_id) as string;
     const p = pById.get(mid);
@@ -86,7 +87,7 @@ export async function GET() {
     return [
       p?.full_name ?? '', p?.email ?? '', p?.phone ?? '', plan,
       sub?.status ?? '', sub?.end_date ?? '',
-      l.joined_at ? String(l.joined_at).slice(0, 10) : '', l.is_active ? 'yes' : 'no',
+      l.joined_at ? watDateISO(new Date(l.joined_at)) : '', l.is_active ? 'yes' : 'no',
     ];
   });
 

@@ -3,8 +3,10 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Users, UserPlus, ChevronRight, Power, ShieldCheck, KeyRound, Copy, Check } from 'lucide-react';
+import { Users, UserPlus, ChevronRight, Power, ShieldCheck, KeyRound } from 'lucide-react';
+import { CopyButton } from '@/components/ui/copy-button';
 import { setStaffActive, setStaffRole, resetStaffPassword, type StaffState } from '@/lib/actions/admin-staff';
+import { callAction } from '@/lib/use-server-action';
 
 export type StaffRow = { id: string; name: string; email: string | null; initial: string; role: string; isActive: boolean };
 
@@ -16,36 +18,6 @@ const ASSIGNABLE = [
   ['accountant', 'Accountant'],
   ['instructor', 'Instructor'],
 ] as const;
-
-// Copy text to the clipboard, with a document.execCommand fallback for contexts
-// where the async Clipboard API is unavailable.
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
-  } catch { /* fall through */ }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.focus(); ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch { return false; }
-}
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="gf-btn gf-btn-secondary gf-btn-sm"
-      onClick={async () => { if (await copyText(value)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }}
-      aria-label={copied ? 'Copied' : label}
-    >
-      {copied ? <><Check size={13} strokeWidth={2.4} /> Copied</> : <><Copy size={13} strokeWidth={2} /> {label}</>}
-    </button>
-  );
-}
 
 // Team table with inline role change, suspend/reactivate and password reset.
 // Owner rows and the current user's own row are read-only (the server enforces
@@ -62,7 +34,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
     setError(null); setBusyId(userId);
     const fd = new FormData(); fd.set('user_id', userId); fd.set('role', role);
     start(async () => {
-      const r = await setStaffRole(INIT, fd);
+      const r = await callAction(() => setStaffRole(INIT, fd));
       if (!r.ok) setError(r.error); else router.refresh();
       setBusyId(null);
     });
@@ -71,7 +43,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
     setError(null); setBusyId(userId);
     const fd = new FormData(); fd.set('user_id', userId); fd.set('active', active ? 'true' : 'false');
     start(async () => {
-      const r = await setStaffActive(INIT, fd);
+      const r = await callAction(() => setStaffActive(INIT, fd));
       if (!r.ok) setError(r.error); else router.refresh();
       setBusyId(null);
     });
@@ -80,7 +52,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
     setError(null); setBusyId(userId);
     const fd = new FormData(); fd.set('user_id', userId);
     start(async () => {
-      const r = await resetStaffPassword(INIT, fd);
+      const r = await callAction(() => resetStaffPassword(INIT, fd));
       if (r.ok && r.tempPassword) setResetCreds({ name, email: r.email ?? null, password: r.tempPassword });
       else setError(r.error);
       setBusyId(null);
@@ -90,7 +62,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
   return (
     <div className="panel">
       <div className="panel-h"><div><h2>Team</h2><div className="sub">Roles &amp; access · change a role, suspend or reset a password</div></div></div>
-      {error && <p className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
+      {error && <p role="alert" className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
 
       {resetCreds && (
         <div className="staff-creds" style={{ marginBottom: 12 }}>

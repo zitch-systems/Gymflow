@@ -5,6 +5,7 @@ import { ScanLine, Clock, Users, Search, Download, Printer } from 'lucide-react'
 import { requireStaff } from '@/lib/auth/dal';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll, loadExtra } from '@/lib/load';
 import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { CheckInButton } from '@/components/admin/checkin-button';
 import { CodeRedeem } from '@/components/admin/code-redeem';
@@ -41,11 +42,13 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
   // and the panel simply doesn't render.
   const waNumber = process.env.WHATSAPP_BUSINESS_NUMBER || process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || null;
   // A gym on "Live QR only" gets a time-limited code here instead of the
-  // printable one, and the page refreshes itself to keep it current.
-  const { data: waSettings } = await supabase
-    .from('gym_whatsapp_settings').select('qr_rotating').eq('gym_id', gym.id).maybeSingle();
-  const waRotating = Boolean((waSettings as { qr_rotating: boolean } | null)?.qr_rotating);
-  const waLink = waNumber ? qrDeepLink(gym, waNumber, { rotating: waRotating }) : null;
+  // printable one, and the page refreshes itself to keep it current. When the
+  // setting can't be read the panel is left out: the printable code would be
+  // refused at a gym on live codes.
+  const waSettings = await loadExtra('the WhatsApp check-in setting', supabase
+    .from('gym_whatsapp_settings').select('qr_rotating').eq('gym_id', gym.id).maybeSingle());
+  const waRotating = Boolean((waSettings?.data as { qr_rotating: boolean } | null)?.qr_rotating);
+  const waLink = waNumber && waSettings ? qrDeepLink(gym, waNumber, { rotating: waRotating }) : null;
 
   // WAT day start, matching the open-visits query below and every other
   // check-in boundary in the codebase. This was `new Date(); setHours(0,0,0,0)`
@@ -53,7 +56,7 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
   // counted against the wrong day.
   const dayStartIso = watDayStartUtc(watDateISO());
 
-  const [doorQr, waQr, { data: feed }, { data: openRows }, { count: todayCount }] = await Promise.all([
+  const [doorQr, waQr, { data: feed }, { data: openRows }, { count: todayCount }] = await loadAll([
     QRCode.toDataURL(checkinUrl, { margin: 2, width: 1024, errorCorrectionLevel: 'M', color: { dark: '#0a0b0e', light: '#ffffff' } }),
     waLink
       ? QRCode.toDataURL(waLink, { margin: 2, width: 1024, errorCorrectionLevel: 'M', color: { dark: '#0a0b0e', light: '#ffffff' } })
@@ -91,7 +94,7 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
 
   const ids = [...new Set((feed ?? []).map((c) => c.member_id).filter(Boolean) as string[])];
   const { data: profiles } = ids.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', ids)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', ids))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 
@@ -100,12 +103,12 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
     // One gym-scoped query (links !inner join + trigram-indexed ILIKE). The
     // old two-hop version fetched up to 1000 link rows first, silently
     // missing members beyond the cap in large gyms.
-    const { data: matches } = await supabase.from('profiles')
+    const { data: matches } = await load(supabase.from('profiles')
       .select('id, full_name, email, gym_member_links!inner(gym_id)')
       .eq('gym_member_links.gym_id', gym.id)
       .eq('gym_member_links.is_active', true)
       .or(`full_name.ilike.%${safe}%,email.ilike.%${safe}%`)
-      .limit(10);
+      .limit(10));
     results = (matches ?? []).map(({ id, full_name, email }) => ({ id, full_name, email }));
   }
 

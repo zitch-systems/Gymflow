@@ -1,12 +1,14 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { Bot, KeyRound, ExternalLink, Power, Trash2, AlertTriangle } from 'lucide-react';
 import {
   setProviderEnabled, setProviderConfig, clearProviderKey, type SettingsState,
 } from '@/lib/actions/platform-settings';
 import { dialectFor, providerUsable } from '@/lib/ai/dialects';
 import { fmtDateTime } from '@/lib/format';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: SettingsState = { ok: false, error: null };
 
@@ -108,15 +110,16 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub: string 
 function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
   p: ProviderCard; secretsReady: boolean; open: boolean; onToggleOpen: () => void;
 }) {
-  const [toggleState, toggleAction, togglePending] = useActionState(setProviderEnabled, INIT);
-  const [saveState, saveAction, savePending] = useActionState(setProviderConfig, INIT);
-  const [clearState, clearAction, clearPending] = useActionState(clearProviderKey, INIT);
+  const [toggleState, toggleAction, togglePending] = useServerAction(setProviderEnabled, INIT);
+  const [saveState, saveAction, savePending] = useServerAction(setProviderConfig, INIT);
+  const [clearState, clearAction, clearPending] = useServerAction(clearProviderKey, INIT);
 
   const spec = dialectFor(p.slug);
   const usable = spec.dialect !== 'unsupported';
   // Ollama is self-hosted and normally has no key at all, so "no key" is not a
   // warning for it the way it is for a hosted vendor.
   const keyOptional = spec.auth === 'none';
+  const keep = useKeepFormValues(saveState);
 
   return (
     <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
@@ -163,7 +166,7 @@ function ProviderRow({ p, secretsReady, open, onToggleOpen }: {
             </div>
           )}
 
-          <form action={saveAction}>
+          <form {...keep} action={saveAction} aria-busy={savePending}>
             <input type="hidden" name="slug" value={p.slug} />
             <div className="frow">
               <div className="gf-form-group">

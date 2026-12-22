@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/database.types';
+import { saveExtra } from '@/lib/load';
 import { withScreenFlags } from '@/lib/whatsapp/flow-json';
 
 // Thin wrapper over the WhatsApp Cloud API send endpoint.
@@ -16,7 +17,15 @@ import { withScreenFlags } from '@/lib/whatsapp/flow-json';
 
 export type WhatsAppSendResult =
   | { ok: true; messageId: string | null }
-  | { ok: false; error: string; skipped?: boolean };
+  | {
+      ok: false;
+      /** Meta's text or a setting's name. For logs and operators, not for people. */
+      error: string;
+      /** Never attempted: WhatsApp isn't set up. */
+      skipped?: boolean;
+      /** No answer came back, so the message may or may not have been sent. */
+      unconfirmed?: boolean;
+    };
 
 type Admin = SupabaseClient<Database>;
 
@@ -69,7 +78,7 @@ async function send(params: {
     } catch (e) {
       // Network failure or timeout. Surfaced as a normal error so the caller logs
       // it rather than the whole webhook rejecting and Meta retrying the batch.
-      return { ok: false, error: `WhatsApp request failed: ${(e as Error).message}` };
+      return { ok: false, unconfirmed: true, error: `WhatsApp request failed: ${(e as Error).message}` };
     }
     if (attempt === 0 && RETRYABLE_STATUS.has(res.status)) {
       await res.text().catch(() => '');
@@ -427,7 +436,7 @@ export async function logOutbound(
   },
 ): Promise<void> {
   try {
-    await admin.from('whatsapp_messages').insert({
+    await saveExtra('an outbound WhatsApp message', admin.from('whatsapp_messages').insert({
       contact_id: params.contactId,
       gym_id: params.gymId,
       wa_message_id: params.result.ok ? params.result.messageId : null,
@@ -438,12 +447,12 @@ export async function logOutbound(
       authored_by: params.authoredBy ?? 'menu',
       status: params.result.ok ? 'sent' : params.result.skipped ? 'skipped' : 'failed',
       error: params.result.ok ? null : params.result.error,
-    });
+    }));
     if (params.result.ok) {
-      await admin
+      await saveExtra('when we last wrote to a contact', admin
         .from('whatsapp_contacts')
         .update({ last_outbound_at: new Date().toISOString() })
-        .eq('id', params.contactId);
+        .eq('id', params.contactId));
     }
   } catch (e) {
     console.error('[whatsapp] outbound log failed:', (e as Error).message);

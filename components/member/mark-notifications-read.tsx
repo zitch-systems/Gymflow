@@ -1,11 +1,11 @@
 'use client';
 
-import { useActionState } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { markAllRead } from '@/lib/actions/notifications';
+import { useServerAction } from '@/lib/use-server-action';
 
 export function MarkNotificationsRead({ hasUnread }: { hasUnread: boolean }) {
-  const [state, action, pending] = useActionState(markAllRead, { ok: false, error: null });
+  const [state, action, pending] = useServerAction(markAllRead, { ok: false, error: null });
   return <form action={action} aria-busy={pending} style={{ position: 'relative' }}>
     <button type="submit" className="icon-btn" style={{ width: 34, height: 34 }} disabled={pending || !hasUnread} title="Mark all read" aria-label={pending ? 'Marking notifications read' : 'Mark all read'}>
       <CheckCheck strokeWidth={1.9} />

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { UserError } from '@/lib/action-error';
 import { isOfflineGym } from '@/lib/gym-status';
+import { friendlyDbError } from '@/lib/db-error';
 import { requireWaiverAcceptance } from '@/lib/waiver-core';
 import { daysLeft, watDateISO } from '@/lib/format';
 
@@ -46,7 +48,7 @@ export async function openVisit(supabase: Sb, gymId: string, memberId: string) {
     .eq('status', 'active').is('checked_out_at', null)
     .order('checked_in_at', { ascending: false })
     .limit(1).maybeSingle();
-  if (error) throw new Error('Your check-in status could not be loaded. Please try again.');
+  if (error) throw new UserError('Your check-in status could not be loaded. Please try again.');
   return data as { id: string; checked_in_at: string | null } | null;
 }
 
@@ -57,7 +59,7 @@ async function linkSuspended(supabase: Sb, gymId: string, memberId: string): Pro
     .from('gym_member_links').select('is_active')
     .eq('gym_id', gymId).or(`member_id.eq.${memberId},user_id.eq.${memberId}`)
     .maybeSingle();
-  if (error) throw new Error('Your membership could not be loaded. Please try again.');
+  if (error) throw new UserError('Your membership could not be loaded. Please try again.');
   return !link || (link as { is_active: boolean | null }).is_active !== true;
 }
 
@@ -77,7 +79,7 @@ async function currentEntitlement(supabase: Sb, gymId: string, memberId: string)
     .eq('member_id', memberId).eq('gym_id', gymId).in('status', ['active', 'past_due'])
     .lte('start_date', todayStr)
     .order('end_date', { ascending: false }).limit(1).maybeSingle();
-  if (error) throw new Error('Your membership could not be loaded. Please try again.');
+  if (error) throw new UserError('Your membership could not be loaded. Please try again.');
   const row = sub as { end_date: string | null } | null;
   if (!row || (row.end_date ?? '') < todayStr) return null;
   return { endDate: row.end_date };
@@ -140,7 +142,7 @@ export async function checkInCore(supabase: Sb, memberId: string, gym: GymRef): 
     // A simultaneous check-in can win after openVisit was read. The database
     // permits one open visit, so return the same successful outcome on retry.
     if (error.code === '23505' && await openVisit(supabase, gym.id, memberId)) return { ok: true, daysLeft };
-    return { ok: false, error: error.message };
+    return { ok: false, error: friendlyDbError(error, 'You could not be checked in. Please try again.') };
   }
 
   return { ok: true, daysLeft };
@@ -158,7 +160,7 @@ export async function checkOutCore(supabase: Sb, memberId: string, gymId: string
   const { error } = await supabase.from('check_ins')
     .update({ checked_out_at: new Date().toISOString(), status: 'completed' })
     .eq('id', open.id).is('checked_out_at', null);
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error, 'You could not be checked out. Please try again.') };
 
   return { ok: true };
 }
@@ -210,7 +212,7 @@ export async function generateCodeCore(supabase: Sb, memberId: string, gym: GymR
       gym_id: gym.id, member_id: memberId, code, expires_at: expiresAt,
     });
     if (!error) return { ok: true, code, expiresAt };
-    if ((error as { code?: string }).code !== '23505') return { ok: false, error: error.message };
+    if ((error as { code?: string }).code !== '23505') return { ok: false, error: friendlyDbError(error, 'Couldn’t generate a code. Please try again.') };
   }
   return { ok: false, error: 'Couldn’t generate a code. Please try again.' };
 }

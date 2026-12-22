@@ -19,6 +19,9 @@ export function isReservedSlug(slug: string): boolean {
   return RESERVED.has(slug.trim().toLowerCase());
 }
 
+/** The longest gym name any form or sign-up accepts. */
+export const GYM_NAME_MAX = 80;
+
 /** Gym name → subdomain label. Never returns a reserved label: a gym called
  *  "Admin" or "App" becomes admin-gym / app-gym rather than an unreachable site. */
 export function slugifyGymName(name: string): string {

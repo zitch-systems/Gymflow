@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 
 // Last-resort boundary: catches errors thrown by the root layout itself, which
 // the per-segment error.tsx cannot. Must render its own <html>/<body>.
-export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {
     console.error('[app/global-error]', error);
   }, [error]);
@@ -18,8 +18,10 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
             <p style={{ color: '#9a9aa8', margin: '0 0 1.5rem' }}>
               The application hit an unexpected error. Please reload the page.
             </p>
+            {/* A real reload: the root layout itself failed, so there is no
+                router left to ask for the page again. */}
             <button
-              onClick={reset}
+              onClick={() => window.location.reload()}
               style={{ cursor: 'pointer', padding: '0.7rem 1.4rem', borderRadius: 10, border: 'none', background: '#6c5ce7', color: '#fff', fontWeight: 600, fontSize: '0.95rem' }}
             >
               Reload

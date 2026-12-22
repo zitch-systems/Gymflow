@@ -3,6 +3,10 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getSubscription, disableSubscription } from '@/lib/paystack';
 import { logAudit } from '@/lib/audit';
 import { mandateGoneAtPaystack } from '@/lib/member-sub-core';
+import { reportProviderProblem } from '@/lib/provider-problem';
+import { friendlyDbError } from '@/lib/db-error';
+import { loadExtra, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { firstName, fmtDate } from '@/lib/format';
 import { getContact, getEmailGym } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
@@ -36,9 +40,9 @@ async function mailAutoRenewOff(
       getContact(admin, sub.memberId),
     ]);
     if (!gym || !contact?.email) return;
-    const { data: plan } = sub.planId
-      ? await admin.from('membership_plans').select('name').eq('id', sub.planId).maybeSingle()
-      : { data: null };
+    const plan = sub.planId
+      ? await loadExtra('a plan’s name', admin.from('membership_plans').select('name').eq('id', sub.planId).maybeSingle())
+      : null;
     const spec = MEMBER_TEMPLATES.autoRenewDisabled;
     await sendGymEmail({
       gym,
@@ -51,11 +55,15 @@ async function mailAutoRenewOff(
         byStaff,
         endDate: sub.endDate ? fmtDate(sub.endDate) : null,
         renewUrl: memberAppUrl(gym, '/dashboard/renew'),
-        planName: plan?.name ?? null,
+        planName: plan?.data?.name ?? null,
       }),
     });
-  } catch { /* bonus channel */ }
+  } catch (e) {
+    console.error('[member-billing] auto-renew off email not sent:', redactOperationalText((e as Error).message, 300));
+  }
 }
+
+const STILL_ON = 'We couldn’t turn off auto-renew just now, so it may still be on. Please try again in a few minutes.';
 
 // Shared disable path. Loads the sub via admin client (member and staff both
 // need to be able to cancel), verifies gym-scoping against the caller's gym,
@@ -64,16 +72,20 @@ export async function disableMemberSubscription(
   subId: string,
   actor: { userId: string; gymId: string; role: 'member' | 'staff' },
 ): Promise<BillingActionState> {
-  if (!process.env.PAYSTACK_SECRET_KEY) return { ok: false, error: 'Billing is not configured.' };
+  if (!process.env.PAYSTACK_SECRET_KEY) {
+    await reportProviderProblem('auto-renew could not be turned off', 'PAYSTACK_SECRET_KEY is not set', { gymId: actor.gymId, source: actor.role });
+    return { ok: false, error: STILL_ON };
+  }
 
   const admin = createAdminClient();
   // end_date and plan_id come along for the notice below: "no more automatic
   // charges" is only actionable next to the date the paid-for access runs out.
-  const { data: sub } = await admin
+  const { data: sub, error: subError } = await admin
     .from('member_subscriptions')
     .select('id, gym_id, member_id, end_date, plan_id, paystack_subscription_code, paystack_email_token, auto_debit_enabled')
     .eq('id', subId)
     .maybeSingle();
+  if (subError) return { ok: false, error: friendlyDbError(subError, STILL_ON) };
   if (!sub) return { ok: false, error: 'Subscription not found.' };
   if (sub.gym_id !== actor.gymId) return { ok: false, error: 'Subscription not found in this gym.' };
   if (actor.role === 'member' && sub.member_id !== actor.userId) {
@@ -86,6 +98,10 @@ export async function disableMemberSubscription(
     return { ok: true, error: null, message: 'Auto-renew was already off.' };
   }
 
+  const closeCheckout = () => admin.from('member_auto_renewal_intents')
+    .update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
+    .eq('gym_id', sub.gym_id).eq('member_id', sub.member_id).eq('state', 'fulfilled');
+
   // Paystack has nothing to disable under this code (4xx — see
   // mandateGoneAtPaystack). Clear the local flag rather than refusing: leaving
   // it true would trap the member between a cancel that can never succeed and
@@ -93,10 +109,13 @@ export async function disableMemberSubscription(
   // back to auto-renew at this gym. The caveat is said out loud because we
   // could not get Paystack to confirm it.
   const clearLocally = async (reason?: string): Promise<BillingActionState> => {
-    const { error } = await admin.from('member_subscriptions').update({ auto_debit_enabled: false }).eq('id', sub.id);
-    if (error) return { ok: false, error: 'Cancellation could not be saved. Please retry; do not start another mandate yet.' };
-    await admin.from('member_auto_renewal_intents').update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
-      .eq('gym_id',sub.gym_id).eq('member_id',sub.member_id).eq('state','fulfilled');
+    // The checkout record first. While it counts as in use, auto-renew can't be
+    // turned on again, and Paystack has no event left to send that would close
+    // it. Stopping here leaves the switch on the page, so they can try again.
+    const { error: checkoutError } = await closeCheckout();
+    const { error } = checkoutError ? { error: checkoutError }
+      : await admin.from('member_subscriptions').update({ auto_debit_enabled: false }).eq('id', sub.id);
+    if (error) return { ok: false, error: friendlyDbError(error, STILL_ON) };
     void logAudit({
       action: actor.role === 'member' ? 'member_auto_renew_cancelled_self' : 'member_auto_renew_cancelled_by_staff',
       table: 'member_subscriptions',
@@ -105,8 +124,13 @@ export async function disableMemberSubscription(
     });
     return {
       ok: true, error: null,
-      message: `Auto-renew turned off. Paystack no longer has this subscription (${reason ?? 'not found'}), so tell the gym if another charge lands.`,
+      message: 'Auto-renew turned off. Paystack no longer has this subscription, so tell the gym if another charge lands.',
     };
+  };
+
+  const stillOn = async (reason?: string): Promise<BillingActionState> => {
+    await reportProviderProblem('auto-renew could not be turned off', reason, { gymId: sub.gym_id, source: actor.role });
+    return { ok: false, error: STILL_ON };
   };
 
   // Paystack needs the email_token — cached from the subscription.create webhook
@@ -115,7 +139,7 @@ export async function disableMemberSubscription(
   if (!emailToken) {
     const fetched = await getSubscription(sub.paystack_subscription_code);
     if (!fetched.ok) {
-      return mandateGoneAtPaystack(fetched) ? clearLocally(fetched.error) : { ok: false, error: fetched.error };
+      return mandateGoneAtPaystack(fetched) ? clearLocally(fetched.error) : stillOn(fetched.error);
     }
     emailToken = fetched.data.emailToken;
   }
@@ -124,15 +148,15 @@ export async function disableMemberSubscription(
   if (!disabled.ok) {
     return mandateGoneAtPaystack(disabled)
       ? clearLocally(disabled.error)
-      : { ok: false, error: disabled.error ?? 'Could not cancel at Paystack.' };
+      : stillOn(disabled.error);
   }
 
   const { error: cancelError } = await admin.from('member_subscriptions')
     .update({ auto_debit_enabled: false })
     .eq('id', sub.id);
-  if (cancelError) return { ok: false, error: 'Paystack stopped the mandate, but the saved setting could not be confirmed. Retry cancellation before starting again.' };
-  await admin.from('member_auto_renewal_intents').update({ state: 'cancelled', updated_at: new Date().toISOString() } as never)
-    .eq('gym_id',sub.gym_id).eq('member_id',sub.member_id).eq('state','fulfilled');
+  if (cancelError) return { ok: false, error: friendlyDbError(cancelError, 'Paystack has stopped the automatic payments, but we couldn’t update this page. Please press it once more.') };
+  // Paystack's own "subscription disabled" event closes it too.
+  await saveExtra('that an auto-renew checkout is over', closeCheckout());
 
   void logAudit({
     action: actor.role === 'member' ? 'member_auto_renew_cancelled_self' : 'member_auto_renew_cancelled_by_staff',

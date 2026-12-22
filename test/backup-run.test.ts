@@ -25,6 +25,7 @@ const updated = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const deleted = vi.hoisted(() => [] as string[]);
 const prunable = vi.hoisted(() => ({ success: [] as Array<{ id: string; storage_path: string | null }>, partial: [] as Array<{ id: string; storage_path: string | null }> }));
 const removeFailure = vi.hoisted(() => ({ message: null as string | null }));
+const insertFailure = vi.hoisted(() => ({ message: null as string | null }));
 const archive = vi.hoisted(() => ({ current: null as unknown }));
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const backupTemplateArgs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
@@ -71,7 +72,10 @@ function fakeAdmin() {
       async maybeSingle() {
         return { data: table === 'gyms' ? { id: GYM, name: 'Gym A', slug: 'gym-a' } : null, error: null };
       },
-      then<T>(resolve: (v: { data: unknown; error: null }) => T) {
+      then<T>(resolve: (v: { data: unknown; error: { message: string } | null }) => T) {
+        if (op === 'insert' && table === 'gym_backups' && insertFailure.message) {
+          return Promise.resolve({ data: null, error: { message: insertFailure.message } }).then(resolve);
+        }
         const data = op === 'select' && table === 'gym_backups'
           ? prunable[status as keyof typeof prunable] ?? []
           : op === 'select' ? [] : null;
@@ -102,6 +106,7 @@ function madeArchive(over: Partial<BackupArchive>): BackupArchive {
     rowCounts: {},
     tables: [],
     failures: [],
+    reasons: [],
     warnings: [],
     ...over,
   };
@@ -116,6 +121,7 @@ beforeEach(() => {
   prunable.success = [];
   prunable.partial = [];
   removeFailure.message = null;
+  insertFailure.message = null;
   sent.length = 0;
   backupTemplateArgs.length = 0;
   delete process.env.RESEND_API_KEY;
@@ -124,7 +130,8 @@ beforeEach(() => {
 describe('a run where nothing could be read', () => {
   beforeEach(() => {
     archive.current = madeArchive({
-      failures: ['members: permission denied', 'payments: permission denied'],
+      failures: ['members could not be read', 'payments could not be read'],
+      reasons: ['members: permission denied for table members', 'payments: permission denied for table payments'],
       rowCounts: {},
     });
   });
@@ -134,7 +141,10 @@ describe('a run where nothing could be read', () => {
     expect(res.ok).toBe(false);
     expect(inserted).toHaveLength(1);
     expect(inserted[0].status).toBe('failed');
-    expect(String(inserted[0].error)).toContain('no table could be read');
+    // The gym reads this in Settings: what it means for them, not the cause.
+    expect(inserted[0].error).toBe('This backup didn’t finish, so there is no file from it.');
+    expect(res.error).toBe(inserted[0].error);
+    expect(JSON.stringify(inserted)).not.toContain('permission denied');
   });
 
   it('does not upload an empty archive that nobody should be offered', async () => {
@@ -147,7 +157,10 @@ describe('a run where nothing could be read', () => {
   it('reports it, rather than only writing a row nobody opens', async () => {
     await runGymBackup(GYM, { trigger: 'scheduled', cadence: 'weekly', email: false });
     expect(captured.map((c) => c.message)).toContain('gym backup failed');
-    expect(captured[0].extra).toMatchObject({ gymId: GYM, trigger: 'scheduled' });
+    expect(captured[0].extra).toMatchObject({
+      gymId: GYM, trigger: 'scheduled',
+      error: 'no table could be read: members: permission denied for table members; payments: permission denied for table payments',
+    });
   });
 });
 
@@ -155,7 +168,8 @@ describe('a run that partly worked', () => {
   beforeEach(() => {
     archive.current = madeArchive({
       rowCounts: { members: 12, payments: 50_000 },
-      failures: ['check-ins: permission denied'],
+      failures: ['check-ins could not be read'],
+      reasons: ['check-ins: permission denied for table check_ins'],
       warnings: ['payments: only the most recent 50,000 rows are included'],
     });
   });
@@ -172,7 +186,7 @@ describe('a run that partly worked', () => {
     // NOT downgrade; only archive.failures do.
     expect(inserted[0].status).toBe('partial');
     expect(inserted[0].problems).toEqual([
-      'check-ins: permission denied',
+      'check-ins could not be read',
       'payments: only the most recent 50,000 rows are included',
     ]);
   });
@@ -186,6 +200,13 @@ describe('a run that partly worked', () => {
   it('is reported even though the run succeeded', async () => {
     await runGymBackup(GYM, { trigger: 'scheduled', cadence: 'weekly', email: false });
     expect(captured.map((c) => c.message)).toContain('gym backup completed with problems');
+  });
+
+  it('keeps the database’s own words for the operators', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    await runGymBackup(GYM, { trigger: 'scheduled', cadence: 'weekly', email: true });
+    expect(String(captured[0].extra?.error)).toContain('permission denied for table check_ins');
+    expect(JSON.stringify([inserted, backupTemplateArgs])).not.toContain('permission denied');
   });
 
   it('does not mark an incomplete archive as the last completed backup', async () => {
@@ -248,6 +269,14 @@ describe('a clean run', () => {
     expect(backupTemplateArgs[0]).toMatchObject({
       backupsUrl: 'https://gymflow.test/admin/settings?section=backups',
     });
+  });
+
+  it('says so when a file nobody can find could not be removed', async () => {
+    insertFailure.message = 'connection reset';
+    removeFailure.message = 'storage unavailable';
+    expect((await runGymBackup(GYM, { trigger: 'scheduled', cadence: 'weekly', email: false })).ok).toBe(false);
+    const report = captured.find((c) => c.message === 'gym backup could not be logged');
+    expect(report?.extra?.error).toBe(`connection reset; ${uploaded[0]} is still in storage: storage unavailable`);
   });
 
   it('keeps the database index when deleting an old object fails', async () => {

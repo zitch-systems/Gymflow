@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { CreditCard, MessageCircle, Mail, BarChart3, ShieldCheck, Bot, KeyRound } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getPlatformSettings } from '@/lib/platform-settings';
+import { loadAll } from '@/lib/load';
+import { getPlatformSettingsOrThrow } from '@/lib/platform-settings';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { arrangementLabel, isDefaultArrangement } from '@/lib/commission-breakdown';
 import { sa } from '@/lib/superadmin-path';
@@ -24,9 +25,9 @@ export default async function SuperSettings() {
   // RLS-scoped client would show "1 active" no matter how many admins exist.
   // Safe here because the page is already gated by requirePlatformAdmin().
   const supabase = createAdminClient();
-  const [{ data: admins }, defaults, { data: gymRates }] = await Promise.all([
+  const [{ data: admins }, defaults, { data: gymRates }] = await loadAll([
     supabase.from('platform_admins').select('name, email, is_active').eq('is_active', true),
-    getPlatformSettings(supabase),
+    getPlatformSettingsOrThrow(supabase),
     // What every live gym is ACTUALLY on. The default above only decides what a
     // new gym starts at, and the two drifting apart silently is exactly how the
     // console ended up claiming a rate nobody was charged.

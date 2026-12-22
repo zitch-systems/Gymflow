@@ -27,8 +27,9 @@ import type { Plan, Plans } from '@/api/types';
 const RETURN_URL = 'gymflow://pay/callback';
 
 function planPeriod(p: Plan): string {
-  if (p.duration_months) return plural(p.duration_months, 'month');
+  // Days first: a plan sold by the day can still carry a number of months.
   if (p.duration_days) return plural(p.duration_days, 'day');
+  if (p.duration_months) return plural(p.duration_months, 'month');
   return 'per period';
 }
 

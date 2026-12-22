@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, ChevronLeft, ChevronRight, Users, Gauge, CalendarCheck, GraduationCap, MapPin, Clock, Pencil } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll } from '@/lib/load';
+import { isUuid } from '@/lib/uuid';
 import { fmtDate, watNow } from '@/lib/format';
 import { rosterSessionDate, shiftWeeks } from '@/lib/class-dates';
 import { AttendanceButtons } from '@/components/admin/attendance-buttons';
@@ -18,10 +20,11 @@ export default async function ClassRoster({ params, searchParams }: { params: Pr
   const { id } = await params;
   const { date: requestedDate } = await searchParams;
   const { gym, role } = await requireStaff();
+  if (!isUuid(id)) notFound();
   const canManage = (MANAGER_ROLES as readonly string[]).includes(role);
   const supabase = await createClient();
 
-  const { data: sched } = await supabase.from('class_schedules').select('id, class_id, day_of_week, start_time, end_time, room').eq('id', id).eq('gym_id', gym.id).maybeSingle();
+  const { data: sched } = await load(supabase.from('class_schedules').select('id, class_id, day_of_week, start_time, end_time, room').eq('id', id).eq('gym_id', gym.id).maybeSingle());
   if (!sched) notFound();
 
   // One session of the weekly slot: capacity is per session. A member holds one
@@ -32,7 +35,7 @@ export default async function ClassRoster({ params, searchParams }: { params: Pr
   const sessionDate = requested < currentSession ? currentSession : requested;
   const prevSession = shiftWeeks(sessionDate, -1);
 
-  const [{ data: cls }, { data: bookings }] = await Promise.all([
+  const [{ data: cls }, { data: bookings }] = await loadAll([
     sched.class_id ? supabase.from('classes').select('id, name, instructor, category, duration_minutes, max_capacity').eq('id', sched.class_id).maybeSingle() : Promise.resolve({ data: null }),
     supabase.from('class_bookings').select('id, member_id, status, booking_date').eq('class_schedule_id', id).eq('gym_id', gym.id).eq('booking_date', sessionDate).order('booked_at', { ascending: true }),
   ]);
@@ -40,7 +43,7 @@ export default async function ClassRoster({ params, searchParams }: { params: Pr
   const bks = bookings ?? [];
   const memberIds = [...new Set(bks.map((b) => b.member_id).filter(Boolean) as string[])];
   const { data: profiles } = memberIds.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', memberIds)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', memberIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 

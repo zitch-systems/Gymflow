@@ -6,6 +6,9 @@ import { createClient } from '@/lib/supabase/server';
 import { sendPlatformEmail } from '@/lib/email/send';
 import { twoFactorCode as twoFactorCodeEmail } from '@/lib/email/templates/auth';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
+import { accountUnavailable, tryTwice } from '@/lib/auth/unreachable';
+import { loadExtra, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import {
   CODE_TTL_SECONDS, MAX_ATTEMPTS, TRUST_DAYS,
@@ -54,9 +57,10 @@ export async function twoFactorTargetByEmail(email: string): Promise<TwoFactorTa
   // % and _ escaped: unescaped, a submitted "%@%" would be a wildcard that
   // matches an unrelated account and resolves the wrong user id.
   const pattern = email.trim().replace(/[\\%_]/g, (ch) => `\\${ch}`);
-  const { data: profile, error } = await admin
-    .from('profiles').select('id, email').ilike('email', pattern).limit(1).maybeSingle();
-  if (error || !profile?.id) return null;
+  // Not knowing is safe: signIn asks again by user id once the password is right.
+  const profile = (await loadExtra('who is signing in', admin
+    .from('profiles').select('id, email').ilike('email', pattern).limit(1).maybeSingle()))?.data;
+  if (!profile?.id) return null;
 
   const required = await twoFactorRequiredForUser(profile.id);
   return { userId: profile.id, email: profile.email ?? email, required };
@@ -101,6 +105,12 @@ export async function twoFactorRequiredForUser(userId: string): Promise<boolean>
 
 export type IssueResult = { ok: boolean; error?: string };
 
+/** Staff who can't get past this step can't work, so why it failed is logged. */
+function failed(what: string, reason: { code?: unknown; message?: unknown } | null, error: string): { ok: false; error: string } {
+  console.error(`[two-factor] ${what}:`, redactOperationalText([reason?.code, reason?.message].filter(Boolean).join(' ') || 'nothing came back', 300));
+  return { ok: false, error };
+}
+
 /**
  * Issue a challenge: create the row, email the code, set the cookie.
  *
@@ -133,7 +143,7 @@ export async function issueChallenge(target: { userId: string; email: string }):
     .select('id')
     .maybeSingle();
   const challengeId = (row as { id?: string } | null)?.id;
-  if (error || !challengeId) return { ok: false, error: 'Could not start two-factor verification. Please try again.' };
+  if (error || !challengeId) return failed('code not saved', error, 'Could not start two-factor verification. Please try again.');
 
   // The hash is salted with the id, which only exists after the insert — hence
   // the two-step write rather than a single insert.
@@ -142,8 +152,8 @@ export async function issueChallenge(target: { userId: string; email: string }):
     .update({ code_hash: hashCode(challengeId, code) } as never)
     .eq('id', challengeId);
   if (hashErr) {
-    await admin.from('auth_challenges').delete().eq('id', challengeId);
-    return { ok: false, error: 'Could not start two-factor verification. Please try again.' };
+    await saveExtra('the removal of an unusable sign-in code', admin.from('auth_challenges').delete().eq('id', challengeId));
+    return failed('code not saved', hashErr, 'Could not start two-factor verification. Please try again.');
   }
 
   const sent = await sendPlatformEmail({
@@ -154,7 +164,7 @@ export async function issueChallenge(target: { userId: string; email: string }):
   if (!sent.ok) {
     // Nothing was delivered — retire the challenge so a later guess can't land
     // on a code nobody ever received.
-    await admin.from('auth_challenges').delete().eq('id', challengeId);
+    await saveExtra('the removal of an undelivered sign-in code', admin.from('auth_challenges').delete().eq('id', challengeId));
     return {
       ok: false,
       error: sent.skipped
@@ -170,7 +180,8 @@ export async function issueChallenge(target: { userId: string; email: string }):
 
 export type PendingChallenge = { id: string; userId: string; email: string };
 
-/** The challenge this browser is currently answering, if any. */
+/** The challenge this browser is currently answering, if any. Throws when that
+ *  can't be read: null sent people whose code had just arrived back to sign in. */
 export async function readPendingChallenge(): Promise<PendingChallenge | null> {
   const jar = await cookies();
   const id = jar.get(CHALLENGE_COOKIE)?.value;
@@ -178,11 +189,12 @@ export async function readPendingChallenge(): Promise<PendingChallenge | null> {
 
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch { return null; }
-  const { data } = await admin
+  const { data, error } = await tryTwice(() => admin
     .from('auth_challenges')
     .select('id, user_id, email, consumed_at')
     .eq('id', id)
-    .maybeSingle();
+    .maybeSingle());
+  if (error) throw accountUnavailable('reading the sign-in code', error);
   const row = data as { id: string; user_id: string; email: string; consumed_at: string | null } | null;
   if (!row || row.consumed_at) return null;
   return { id: row.id, userId: row.user_id, email: row.email };
@@ -215,7 +227,7 @@ export async function verifyPendingCode(code: string): Promise<VerifyResult> {
     p_challenge_id: id,
     p_expected_hash: hashCode(id, code),
   } as never);
-  if (error) return { ok: false, error: 'Two-factor verification is unavailable right now. Please try again.' };
+  if (error) return failed('code not checked', error, 'Two-factor verification is unavailable right now. Please try again.');
   const row = (Array.isArray(data) ? data[0] : data) as {
     accepted?: boolean; reason?: string; user_id?: string | null; email?: string | null; attempts?: number;
   } | null;
@@ -244,17 +256,18 @@ export async function trustedDeviceForUser(userId: string): Promise<string | nul
 
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch { return null; }
-  const { data } = await admin
+  // Unknown counts as "not trusted": they are asked for a code.
+  const found = await loadExtra('whether a device is trusted', admin
     .from('trusted_devices')
     .select('id, expires_at')
     .eq('user_id', userId)
     .eq('token_hash', hashDeviceToken(token))
     .gt('expires_at', new Date().toISOString())
-    .maybeSingle();
-  const row = data as { id: string } | null;
+    .maybeSingle());
+  const row = found?.data as { id: string } | null | undefined;
   if (!row) return null;
 
-  await admin.from('trusted_devices').update({ last_used_at: new Date().toISOString() } as never).eq('id', row.id);
+  await saveExtra('when a trusted device was last used', admin.from('trusted_devices').update({ last_used_at: new Date().toISOString() } as never).eq('id', row.id));
   return row.id;
 }
 
@@ -272,10 +285,10 @@ export async function rememberDevice(userId: string): Promise<void> {
   let label = 'Browser';
   try { label = deviceLabel((await headers()).get('user-agent')); } catch { /* header-less context */ }
 
-  const { error } = await admin
+  const saved = await saveExtra('a trusted device', admin
     .from('trusted_devices')
-    .insert({ user_id: userId, token_hash: hashDeviceToken(token), label, expires_at: expiresAt } as never);
-  if (error) return; // trusting the device is a convenience, never a gate
+    .insert({ user_id: userId, token_hash: hashDeviceToken(token), label, expires_at: expiresAt } as never));
+  if (!saved) return; // trusting the device is a convenience, never a gate
 
   const jar = await cookies();
   jar.set(DEVICE_COOKIE, token, { ...COOKIE_BASE, maxAge: TRUST_DAYS * 86_400 });
@@ -319,7 +332,7 @@ async function grantSessionProof(
   // session id is live in auth.sessions and belongs to this user.
   const { data: { user }, error: userError } = await supabase.auth.getUser(session.access_token);
   if (userError || !user || user.id !== expectedUserId) {
-    return { ok: false, error: 'Could not verify this sign-in session. Please sign in again.' };
+    return failed('session not recognised', userError, 'Could not verify this sign-in session. Please sign in again.');
   }
 
   let admin: ReturnType<typeof createAdminClient>;
@@ -332,7 +345,7 @@ async function grantSessionProof(
     p_method: method,
     p_trusted_device_id: trustedDeviceId,
   } as never);
-  if (error) return { ok: false, error: 'Could not complete two-factor verification. Please try again.' };
+  if (error) return failed('session not marked as verified', error, 'Could not complete two-factor verification. Please try again.');
   return { ok: true };
 }
 
@@ -361,11 +374,11 @@ export async function establishSession(userId: string, email: string): Promise<{
 
   const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
   const tokenHash = data?.properties?.hashed_token;
-  if (error || !tokenHash) return { ok: false, error: 'Could not complete sign-in. Please try again.' };
+  if (error || !tokenHash) return failed('no session link', error, 'Could not complete sign-in. Please try again.');
 
   const { data: verified, error: otpErr } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' });
   if (otpErr || !verified.user || !verified.session || verified.user.id !== userId) {
-    return { ok: false, error: 'Could not complete sign-in. Please try again.' };
+    return failed('no session', otpErr, 'Could not complete sign-in. Please try again.');
   }
   return grantSessionProof(supabase, userId, verified.session, 'email_code');
 }
@@ -377,10 +390,10 @@ export async function revokeCurrentPrivilegedSession(): Promise<void> {
     const sessionId = session ? sessionIdFromAccessToken(session.access_token) : null;
     if (!session || !sessionId) return;
     const admin = createAdminClient();
-    await admin.rpc('revoke_privileged_session_verification' as never, {
+    await saveExtra('that a verified session ended', admin.rpc('revoke_privileged_session_verification' as never, {
       p_session_id: sessionId,
       p_user_id: session.user.id,
-    } as never);
+    } as never));
   } catch {
     // Auth session deletion cascades the row; this is best-effort immediate
     // revocation for providers that delete GoTrue sessions asynchronously.

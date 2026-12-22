@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
+import { RetryButton } from '@/components/ui/retry-button';
 
 // Route-segment error boundary. Catches render/data errors in any page below
-// the root layout and offers a recovery (reset) without a full reload.
-export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+// the root layout and offers a retry without a full reload.
+export default function Error({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     // Surface to the server logs / monitoring; the digest correlates with the
     // server-side stack Next records for this error.
@@ -23,9 +24,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
             Reference: <code>{error.digest}</code>
           </p>
         )}
-        <button onClick={reset} className="gf-btn gf-btn-primary gf-btn-lg" style={{ cursor: 'pointer' }}>
-          Try again
-        </button>
+        <RetryButton retry={retry} className="gf-btn gf-btn-primary gf-btn-lg" />
       </div>
     </main>
   );

@@ -5,6 +5,7 @@ import { PrintReceiptButton } from './print-button';
 import { ShareReceiptButton } from './share-button';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { fmtNaira, fmtDateTime } from '@/lib/format';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 import { paymentMethodLabel } from '@/lib/method-labels';
@@ -21,17 +22,16 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   if (!UUID_RE.test(id)) notFound();
   const supabase = await createClient();
 
-  const { data: p, error: paymentError } = await supabase
+  const { data: p } = await load(supabase
     .from('payments')
     .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, paystack_reference')
     .eq('id', id).eq('member_id', user.id).eq('gym_id', gym.id)
-    .maybeSingle();
-  if (paymentError) throw new Error('Your receipt could not be loaded. Please try again.');
+    .maybeSingle());
   if (!p) notFound();
 
   let planLabel = 'Membership payment';
   if (p.plan_id) {
-    const { data: plan } = await supabase.from('membership_plans').select('name').eq('id', p.plan_id).maybeSingle();
+    const { data: plan } = await load(supabase.from('membership_plans').select('name').eq('id', p.plan_id).maybeSingle());
     if (plan?.name) planLabel = plan.name;
   }
 

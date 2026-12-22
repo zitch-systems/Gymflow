@@ -2,8 +2,10 @@ import Link from 'next/link';
 import { Repeat, Users, CreditCard, Check, Pencil, PlusCircle, UserRoundCheck } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
+import { readBoundedPages } from '@/lib/paged-query';
 import { fmtNaira } from '@/lib/format';
-import { planPeriodLabel, planCadenceLabel, monthlyEquivalent } from '@/lib/plan-duration';
+import { planPeriodLabel, planCadenceLabel, monthlyEquivalent, renewsEvery } from '@/lib/plan-duration';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 
 export const metadata = { title: 'Pricing & plans' };
@@ -12,15 +14,14 @@ export default async function AdminPricing() {
   const { gym } = await requireStaff(MANAGER_ROLES);
   const supabase = await createClient();
 
-  const [{ data: plans, error: plansError }, { data: activeSubs, error: activeSubsError }] = await Promise.all([
+  // Counted here plan by plan, so every row is needed: one read stops at 1,000.
+  const [{ data: plans }, activeSubs] = await loadAll([
     supabase.from('membership_plans').select('id, name, price, duration_days, duration_months, description, is_active, features, trainer_addon_enabled, trainer_addon_price').eq('gym_id', gym.id).order('price', { ascending: true }),
-    supabase.from('member_subscriptions').select('plan_id').eq('gym_id', gym.id).eq('status', 'active'),
+    readBoundedPages((from, to) => supabase.from('member_subscriptions').select('id, plan_id').eq('gym_id', gym.id).eq('status', 'active').order('id').range(from, to), 50_000),
   ]);
 
-  if (plansError || activeSubsError) throw new Error('Could not load this page. Please retry.');
-
   const countByPlan = new Map<string, number>();
-  for (const s of activeSubs ?? []) if (s.plan_id) countByPlan.set(s.plan_id, (countByPlan.get(s.plan_id) ?? 0) + 1);
+  for (const s of activeSubs.rows) if (s.plan_id) countByPlan.set(s.plan_id, (countByPlan.get(s.plan_id) ?? 0) + 1);
 
   const rows = (plans ?? []).map((p) => {
     const members = countByPlan.get(p.id) ?? 0;
@@ -50,7 +51,8 @@ export default async function AdminPricing() {
       ) : (
         <div className="plans">
           {rows.map((p) => {
-            const feats = Array.isArray(p.features) ? (p.features as string[]) : ['Full gym access', 'Class booking', 'Auto-renew'];
+            const feats = Array.isArray(p.features) ? (p.features as string[]) : [];
+            const renews = renewsEvery(p);
             const pop = p.id === popularId && p.members > 0;
             return (
               <div className={`plan${pop ? ' pop' : ''}`} key={p.id}>
@@ -76,7 +78,10 @@ export default async function AdminPricing() {
                   <div><div className="v">{p.members}</div><div className="l">Members</div></div>
                   <div><div className="v">{fmtNaira(Math.round(p.mrr))}</div><div className="l">MRR</div></div>
                 </div>
-                <ul>{feats.slice(0, 3).map((f, i) => <li key={i}><Check strokeWidth={2.2} /> {f}</li>)}</ul>
+                <ul>
+                  {feats.slice(0, 3).map((f, i) => <li key={i}><Check strokeWidth={2.2} /> {f}</li>)}
+                  <li><Repeat strokeWidth={2.2} /> {renews ? `Members can auto-renew ${renews}` : 'Paid one period at a time'}</li>
+                </ul>
                 <div className="acts">
                   <Link href={`/admin/pricing/${p.id}/edit`} className={`gf-btn gf-btn-${pop ? 'primary' : 'secondary'} gf-btn-sm gf-btn-full`} style={{ textDecoration: 'none' }}>Edit plan</Link>
                 </div>

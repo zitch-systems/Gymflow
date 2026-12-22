@@ -1,5 +1,5 @@
 import { Lock, LogOut } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 // Full-screen wall for a Growth-only surface (the member app, the instructor
 // portal) on a Starter gym. Distinct from SuspendedWall (a platform-level
@@ -61,11 +61,11 @@ export function FeatureLockWall({
               Go to Billing
             </a>
           )}
-          <form action={signOut}>
+          <SignOutForm>
             <button type="submit" className="gf-btn gf-btn-ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <LogOut size={15} strokeWidth={1.8} /> Sign out
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </div>

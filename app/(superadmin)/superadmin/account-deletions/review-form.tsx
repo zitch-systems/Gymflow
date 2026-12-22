@@ -1,13 +1,15 @@
 'use client';
 
-import { useActionState } from 'react';
 import { reviewAccountDeletion } from '@/lib/actions/account-deletion';
 import type { AccountDeletionQueueRow } from '@/lib/account-deletion';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 export function DeletionReviewForm({ request }: { request: AccountDeletionQueueRow }) {
-  const [state, action, pending] = useActionState(reviewAccountDeletion, { ok: false, error: null });
+  const [state, action, pending] = useServerAction(reviewAccountDeletion, { ok: false, error: null });
+  const keep = useKeepFormValues(state);
   if (request.status === 'completed') return null;
-  return <form action={action} style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+  return <form {...keep} action={action} aria-busy={pending} style={{ display: 'grid', gap: 12, marginTop: 12 }}>
     <input type="hidden" name="request_id" value={request.id} />
     <input type="hidden" name="expected_status" value={request.status} />
     <input type="hidden" name="status" value={request.status === 'pending' ? 'processing' : 'completed'} />

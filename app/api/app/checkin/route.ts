@@ -34,7 +34,7 @@ export async function GET(req: Request) {
       openVisit(supabase, gym.id, user.id),
     ]);
 
-    if (error) return dataUnavailable();
+    if (error) return dataUnavailable(error);
 
     const history = (data ?? []) as Visit[];
 
@@ -49,8 +49,8 @@ export async function GET(req: Request) {
         method: v.check_in_method,
       })),
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }
 
@@ -112,7 +112,6 @@ export async function POST(req: Request) {
 
     return json({ error: 'Unknown action.' }, 400);
   } catch (e) {
-    console.error(`[app/checkin] ${(e as Error).message}`);
-    return dataUnavailable();
+    return dataUnavailable(e);
   }
 }

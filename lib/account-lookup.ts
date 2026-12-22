@@ -1,4 +1,5 @@
 import 'server-only';
+import { loadExtra } from '@/lib/load';
 import type { createAdminClient } from '@/lib/supabase/admin';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -16,11 +17,11 @@ export type AccountLookup =
  * address on their own profile and be linked as staff/owner in their place.
  */
 export async function findAccountByEmail(admin: Admin, email: string): Promise<AccountLookup> {
-  const { data: uid, error } = await admin.rpc('auth_user_id_for_email' as never, { p_email: email } as never);
-  if (error) return { ok: false };
-  if (!uid) return { ok: true, account: null };
-  const id = uid as unknown as string;
-  const { data: profile, error: pErr } = await admin.from('profiles').select('gym_id').eq('id', id).maybeSingle();
-  if (pErr) return { ok: false };
-  return { ok: true, account: { id, gym_id: (profile as { gym_id: string | null } | null)?.gym_id ?? null } };
+  const found = await loadExtra<{ data: string | null }>('the account behind an email address', admin.rpc('auth_user_id_for_email' as never, { p_email: email } as never));
+  if (!found) return { ok: false };
+  const id = found.data;
+  if (!id) return { ok: true, account: null };
+  const profile = await loadExtra('the gym of an account', admin.from('profiles').select('gym_id').eq('id', id).maybeSingle());
+  if (!profile) return { ok: false };
+  return { ok: true, account: { id, gym_id: profile.data?.gym_id ?? null } };
 }

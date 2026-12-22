@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Repeat, Banknote, CreditCard, Building2, Coins } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { fmtNaira } from '@/lib/format';
 import { PLATFORM_PLANS, isPlanTier, PLAN_TIERS, normalizeCycle, monthlyEquivalentKobo, type PlanTier } from '@/lib/platform-plans';
 import {
@@ -38,7 +39,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
   const supabase = await createClient();
 
   const rpc = supabase as unknown as ReportingRpcClient;
-  const [gymSummaryRes, revenueRes, commissionRes] = await Promise.all([
+  const [gymSummaryRes, revenueRes, commissionRes] = await loadAll([
     rpc.rpc('platform_gym_summary'),
     // Summed in Postgres: a fetched row list is capped at PostgREST's max-rows,
     // which froze these totals once there were more than 1000 payments.
@@ -52,8 +53,6 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
       p_limit: GYM_ROWS,
     }),
   ]);
-  if (gymSummaryRes.error) throw new Error(`platform_gym_summary failed: ${gymSummaryRes.error.message}`);
-  if (commissionRes.error) throw new Error(`platform_commission_summary failed: ${commissionRes.error.message}`);
   const gymSummary = parsePlatformGymSummary(gymSummaryRes.data);
 
   const commission = parsePlatformCommissionSummary(commissionRes.data);
@@ -73,7 +72,6 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
 
   // Platform collections are bucketed on billing_period_start (the self-heal
   // billing callback can insert a row days after the charge).
-  if (revenueRes.error) throw new Error(`platform_revenue_summary failed: ${revenueRes.error.message}`);
   const revenue = parseRevenueSummary(revenueRes.data);
   const platMonth = revenue.platformThisMonth;
   const platAllTime = revenue.platformAllTime;

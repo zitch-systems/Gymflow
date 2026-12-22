@@ -6,6 +6,7 @@ import { platformAppUrl, sendPlatformEmail } from '@/lib/email/send';
 import { getGymOwnerEmails } from '@/lib/email/recipients';
 import { gymBackupReady } from '@/lib/email/templates/platform';
 import { fmtDate, watDateISO } from '@/lib/format';
+import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
 
 // Running one gym's backup end to end: build the archive, store it, log the
@@ -25,12 +26,19 @@ export type BackupRunResult = {
   /** Bytes of the produced archive, 0 on failure. */
   size: number;
   emailed: boolean;
+  /** Why there is no file, in words for the gym. */
   error?: string;
+  /** What actually went wrong, for GymFlow's operators. Never shown to a gym. */
+  reason?: string;
   /** Everything wrong with this run that isn't the run failing: tables that
    *  could not be read, and tables cut short by the row cap. Stored on the row,
    *  shown in Settings, and put in the email. */
   problems: string[];
 };
+
+/** All a gym can act on: there is no file from this run. The cause is ours, and
+ *  goes to the operators. */
+const NO_FILE = 'This backup didn’t finish, so there is no file from it.';
 
 /** Cadence in the voice the email uses. */
 const CADENCE: Record<string, string> = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', manual: 'On demand' };
@@ -49,13 +57,14 @@ async function logFailure(
   admin: ReturnType<typeof createAdminClient>,
   gymId: string,
   trigger: string,
-  error: string,
+  reason: string,
   problems: string[] = [],
 ) {
-  void captureServerEvent('gym backup failed', { gymId, trigger, error, problems });
-  await admin.from('gym_backups').insert({
-    gym_id: gymId, status: 'failed', error: error.slice(0, 500), trigger, problems,
+  await captureServerEvent('gym backup failed', { gymId, trigger, error: reason });
+  const { error } = await admin.from('gym_backups').insert({
+    gym_id: gymId, status: 'failed', error: NO_FILE, trigger, problems,
   } as never);
+  if (error) console.error('[backup] failed run could not be recorded:', error.message);
 }
 
 /** Keep a bounded history of both complete and partial archives.
@@ -98,16 +107,17 @@ export async function runGymBackup(
   gymId: string,
   opts: { trigger: 'scheduled' | 'manual'; cadence: string; email: boolean },
 ): Promise<BackupRunResult> {
+  const noFile = (reason: string, size = 0, problems: string[] = []): BackupRunResult =>
+    ({ ok: false, complete: false, gymId, size, emailed: false, error: NO_FILE, reason, problems });
+
   let admin: ReturnType<typeof createAdminClient>;
   try { admin = createAdminClient(); } catch (e) {
-    return { ok: false, complete: false, gymId, size: 0, emailed: false, error: (e as Error).message, problems: [] };
+    return noFile((e as Error).message);
   }
 
   const now = new Date();
-  const { data: gym } = await admin.from('gyms').select('id, name, slug').eq('id', gymId).maybeSingle();
-  if (!gym) {
-    return { ok: false, complete: false, gymId, size: 0, emailed: false, error: 'gym not found', problems: [] };
-  }
+  const { data: gym, error: gymError } = await admin.from('gyms').select('id, name, slug').eq('id', gymId).maybeSingle();
+  if (!gym) return noFile(gymError?.message ?? 'gym not found');
   const gymName = (gym.name ?? '').trim() || 'Your gym';
 
   let archive: BackupArchive;
@@ -116,7 +126,7 @@ export async function runGymBackup(
   } catch (e) {
     const msg = (e as Error).message;
     await logFailure(admin, gymId, opts.trigger, msg);
-    return { ok: false, complete: false, gymId, size: 0, emailed: false, error: msg, problems: [] };
+    return noFile(msg);
   }
   const problems = [...archive.failures, ...archive.warnings];
 
@@ -127,9 +137,9 @@ export async function runGymBackup(
   // run, and is recorded as one; the alternative is the false confidence this
   // whole feature exists to remove.
   if (archive.failures.length > 0 && Object.keys(archive.rowCounts).length === 0) {
-    const msg = `no table could be read: ${archive.failures.join('; ')}`;
+    const msg = `no table could be read: ${archive.reasons.join('; ')}`;
     await logFailure(admin, gymId, opts.trigger, msg, problems);
-    return { ok: false, complete: false, gymId, size: 0, emailed: false, error: msg, problems };
+    return noFile(msg, 0, problems);
   }
 
   // Store first — see the note at the top of this file.
@@ -138,8 +148,9 @@ export async function runGymBackup(
     contentType: 'application/zip', upsert: false,
   });
   if (upErr) {
-    await logFailure(admin, gymId, opts.trigger, `upload failed: ${upErr.message}`, problems);
-    return { ok: false, complete: false, gymId, size: archive.bytes.byteLength, emailed: false, error: upErr.message, problems };
+    const msg = `upload failed: ${upErr.message}`;
+    await logFailure(admin, gymId, opts.trigger, msg, problems);
+    return noFile(msg, archive.bytes.byteLength, problems);
   }
 
   // Distinguish a complete run from a partial one at the row level, not just
@@ -164,10 +175,14 @@ export async function runGymBackup(
   } as never);
   if (logErr) {
     // The file is in storage but unlisted, so nobody can reach it. Remove it
-    // rather than leave an orphan nothing points at.
-    await admin.storage.from(BUCKET).remove([path]);
-    void captureServerEvent('gym backup could not be logged', { gymId, trigger: opts.trigger, error: logErr.message });
-    return { ok: false, complete: false, gymId, size: archive.bytes.byteLength, emailed: false, error: logErr.message, problems };
+    // rather than leave an orphan nothing points at: prune() only knows the
+    // listed ones, and this holds the whole gym's personal data.
+    const { error: removeError } = await admin.storage.from(BUCKET).remove([path]);
+    await captureServerEvent('gym backup could not be logged', {
+      gymId, trigger: opts.trigger,
+      error: removeError ? `${logErr.message}; ${path} is still in storage: ${removeError.message}` : logErr.message,
+    });
+    return noFile(logErr.message, archive.bytes.byteLength, problems);
   }
 
   // Only a complete archive satisfies the schedule. Advancing this timestamp
@@ -177,7 +192,7 @@ export async function runGymBackup(
     const { error: stampError } = await admin.from('gyms')
       .update({ backup_last_run_at: now.toISOString() } as never).eq('id', gymId);
     if (stampError) {
-      void captureServerEvent('gym backup completion timestamp failed', {
+      await captureServerEvent('gym backup completion timestamp failed', {
         gymId, trigger: opts.trigger, error: stampError.message,
       });
     }
@@ -187,7 +202,9 @@ export async function runGymBackup(
   // like a backup, and it is missing whatever failed. Reported even though the
   // run succeeded, because nothing else asks GymFlow to go and look.
   if (problems.length) {
-    void captureServerEvent('gym backup completed with problems', { gymId, trigger: opts.trigger, problems });
+    await captureServerEvent('gym backup completed with problems', {
+      gymId, trigger: opts.trigger, error: [...archive.reasons, ...archive.warnings].join('; '),
+    });
   }
 
   // Email is a notification channel only. These archives contain member PII,
@@ -217,13 +234,16 @@ export async function runGymBackup(
         });
         emailed = res.ok;
       }
-    } catch { /* delivery is a bonus channel — the backup is already safe */ }
+    } catch (e) {
+      // Delivery is a bonus channel — the backup is already safe.
+      console.error('[backup] owners could not be told by email:', redactOperationalText((e as Error).message, 300));
+    }
   }
 
-  await prune(admin, gymId).catch((e) => {
+  await prune(admin, gymId).catch(async (e) => {
     // The archive itself is valid, but a retention failure leaves sensitive
     // exports beyond their intended lifetime and therefore needs an alert.
-    void captureServerEvent('gym backup retention failed', {
+    await captureServerEvent('gym backup retention failed', {
       gymId, trigger: opts.trigger, error: (e as Error).message,
     });
   });

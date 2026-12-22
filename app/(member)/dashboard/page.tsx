@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { requireMember, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll, loadExtra } from '@/lib/load';
 import { fmtDate, daysLeft, firstName, fmtNaira, watNow, watDateISO, watDayStartUtc } from '@/lib/format';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { nextMemberBooking } from '@/lib/member-schedule';
@@ -43,13 +44,13 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   const monthStartIso = watDayStartUtc(`${today.slice(0, 7)}-01`); // UTC instant of WAT month start
   const since = new Date(now.getTime() - 70 * 86_400_000).toISOString();
 
-  const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: futureBookings }] = await Promise.all([
+  const [{ data: sub }, unread, { data: allCheckins }, { count: classesAttended }, { data: futureBookings }] = await loadAll([
     // Include past_due so the dunning banner renders when Paystack failed the
     // last auto-charge; downstream code treats past_due as "still has access"
     // until the invoice.payment_failed grace window closes.
-    supabase.from('member_subscriptions').select('status, start_date, end_date, plan_id, pause_start, pause_end')
+    supabase.from('member_subscriptions').select('status, start_date, end_date, plan_id, pause_start, pause_end, auto_debit_enabled')
       .eq('member_id', user.id).eq('gym_id', gym.id).in('status', ['active', 'past_due', 'paused', 'pause_requested']).order('end_date', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
+    loadExtra('the unread count', supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)),
     supabase.from('check_ins').select('checked_in_at, checked_out_at, check_in_method')
       .eq('member_id', user.id).eq('gym_id', gym.id).gte('checked_in_at', since).order('checked_in_at', { ascending: false }),
     supabase.from('class_bookings').select('id', { count: 'exact', head: true }).eq('member_id', user.id).eq('gym_id', gym.id).eq('status', 'attended'),
@@ -62,7 +63,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   const nextBooking = nextMemberBooking(futureBookings ?? [], wnow);
 
   // Resolve plan name + next-class name without relying on PostgREST embeds.
-  const [{ data: plan }, { data: nextClass }] = await Promise.all([
+  const [{ data: plan }, { data: nextClass }] = await loadAll([
     sub?.plan_id ? supabase.from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle() : Promise.resolve({ data: null }),
     nextBooking?.class_id ? supabase.from('classes').select('name').eq('id', nextBooking.class_id).eq('gym_id', gym.id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
@@ -129,7 +130,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   const progressPct = isActive && termDays > 0
     ? Math.min(100, Math.max(0, Math.round((remaining / termDays) * 100)))
     : 0;
-  const unreadCount = unread ?? 0;
+  const unreadCount = unread?.count ?? 0;
   const recent = checkins.slice(0, 3);
 
   // Receipt for the payment just completed. Read back from the DB rather than
@@ -138,17 +139,17 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   // ever surface a payment that is genuinely theirs — or nothing.
   let paidReceipt: PaidReceipt | null = null;
   if (paidRef) {
-    const { data: paidRow } = await supabase
+    const { data: paidRow } = await load(supabase
       .from('payments')
       .select('id, amount, payment_method, plan_id, payment_status')
       .eq('paystack_reference', paidRef)
       .eq('member_id', user.id)
       .eq('gym_id', gym.id)
-      .maybeSingle();
+      .maybeSingle());
     const paid = paidRow as { id: string; amount: number | null; payment_method: string | null; plan_id: string | null; payment_status: string | null } | null;
     if (paid && paid.payment_status === 'successful') {
       const { data: planRow } = paid.plan_id
-        ? await supabase.from('membership_plans').select('name').eq('id', paid.plan_id).maybeSingle()
+        ? await load(supabase.from('membership_plans').select('name').eq('id', paid.plan_id).maybeSingle())
         : { data: null };
       paidReceipt = {
         reference: paidRef,
@@ -221,7 +222,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
           <div className={`status${isFrozen || isPauseRequested ? ' frozen' : ''}`}>
             <span className="tag"><span className="gf-dot" style={{ background: '#fff' }} /> {isFrozen ? 'Frozen' : isPauseRequested ? 'Freeze pending' : isScheduled ? 'Scheduled' : isActive ? 'Active' : sub ? 'Expired' : 'No plan'}</span>
             <div className="plan">{planName}</div>
-            <div className="meta">{isFrozen ? `Frozen${sub?.pause_end ? ` until ${fmtDate(sub.pause_end)}` : ''}` : isPauseRequested ? 'Waiting for staff approval' : isScheduled ? `Starts ${fmtDate(sub!.start_date)}` : isActive ? `Renews ${fmtDate(sub!.end_date)}` : sub ? 'Renew to keep training' : 'No active membership'}</div>
+            <div className="meta">{isFrozen ? `Frozen${sub?.pause_end ? ` until ${fmtDate(sub.pause_end)}` : ''}` : isPauseRequested ? 'Waiting for staff approval' : isScheduled ? `Starts ${fmtDate(sub!.start_date)}` : isActive ? `${sub!.auto_debit_enabled && !isPastDue ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}` : sub ? 'Renew to keep training' : 'No active membership'}</div>
             <div className="barwrap"><div className="bar" style={{ width: `${progressPct}%` }} /></div>
             <div className="days"><span>{sub?.start_date ? fmtDate(sub.start_date) : '—'}</span><span>{isScheduled ? `Starts ${fmtDate(sub!.start_date)}` : sub ? `${remaining} day${remaining === 1 ? '' : 's'} left` : 'Not subscribed'}</span></div>
             {/* A member who has never subscribed is starting a membership, not

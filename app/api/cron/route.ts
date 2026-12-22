@@ -11,19 +11,24 @@ import { trialEnded, trialEnding } from '@/lib/email/templates/platform';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { markJobFailed, markJobStarted, markJobSucceeded } from '@/lib/operational-jobs';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
+import { loadAll } from '@/lib/load';
+import { REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
+import { redactOperationalText } from '@/lib/operational-core';
+import { captureServerEvent } from '@/lib/server-error';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 type Admin = NonNullable<ReturnType<typeof adminOrNull>>;
 
-// Renewal reminders: how many subscriptions one run will look at, how many it
-// claims and delivers at a time, and how long it may spend doing so before the
-// rest is left for the next run (the route has 60s for everything it does).
-const RENEWAL_SCAN_MAX = 20_000;
-const RENEWAL_BATCH = 100;
-const RENEWAL_BUDGET_MS = 30_000;
-const EXPIRED_BUDGET_MS = 12_000;
+// The most rows one read may bring in, how many people are written to at a time,
+// and how long each fan-out may take so that everything after it still runs
+// inside the route's limit. Reminders left over go out on the next run.
+const SCAN_MAX = 20_000;
+const SEND_BATCH = 100;
+const RENEWAL_BUDGET_MS = 120_000;
+const DIGEST_BUDGET_MS = 60_000;
+const EXPIRED_BUDGET_MS = 60_000;
 
 /** The WAT calendar date `offset` days from now. Day boundaries are Lagos ones
  *  everywhere in this route — the server clock is UTC, an hour behind. */
@@ -47,7 +52,7 @@ async function emailTargets(admin: Admin, gymIds: string[], memberIds: string[])
     // subdomain — a subdomain whose landing page now 404s.
     admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', [...new Set(gymIds)])
       .not('status', 'in', OFFLINE_GYM_FILTER),
-    getContacts(admin, memberIds, { throwOnError: true }),
+    getContacts(admin, memberIds),
   ]);
   if (gymsError) throw new Error(`Email gym lookup failed: ${gymsError.message}`);
   return {
@@ -81,7 +86,25 @@ export async function GET(req: Request) {
   // preview environments and this route must degrade to the keep-warm ping
   // rather than 500.
   const admin = adminOrNull();
-  let bestEffortWarnings = 0;
+
+  // What went wrong. Nothing here stops the run: one bad row used to end it, so
+  // every gym lost whatever came after, day after day. A failure still fails the
+  // job once the rest is done; a warning doesn't, and is reported on its own.
+  const failures: string[] = [];
+  const warnings: string[] = [];
+  const note = (list: string[], what: string, error?: unknown) => {
+    if (!error) { list.push(what); return; }
+    const reason = redactOperationalText((error as Error).message ?? error, 300);
+    list.push(`${what}: ${reason}`);
+    console.error(`[cron] ${what}:`, reason);
+  };
+  const failed = (what: string, error?: unknown) => note(failures, what, error);
+  const warn = (what: string, error?: unknown) => note(warnings, what, error);
+  const required = async (what: string, run: (admin: Admin) => Promise<void>) => {
+    if (!admin) return;
+    try { await run(admin); } catch (e) { failed(what, e); }
+  };
+
   try {
     if (admin) await markJobStarted(admin, 'notifications');
 
@@ -94,7 +117,7 @@ export async function GET(req: Request) {
 
   // Renewal reminders — needs service role (writes notifications across users).
   let remindersCreated = 0;
-  if (admin) {
+  await required('renewal reminders', async (admin) => {
     // watDay (defined above, and already used by the class-reminder block) —
     // end_date is a WAT date-only column, so a UTC "today" silently drops
     // memberships expiring today whenever this runs after 23:00 UTC.
@@ -110,7 +133,9 @@ export async function GET(req: Request) {
       ({ rows: subs } = await readBoundedPages<DueSub>((from, to) => admin.from('member_subscriptions')
         .select('id, member_id, gym_id, end_date')
         .eq('status', 'active').gte('end_date', today).lte('end_date', in3)
-        .order('id', { ascending: true }).range(from, to), RENEWAL_SCAN_MAX));
+        // Someone whose card renews it automatically would pay twice.
+        .not('auto_debit_enabled', 'is', true)
+        .order('id', { ascending: true }).range(from, to), SCAN_MAX));
     } catch (e) {
       throw new Error(`Renewal scan failed: ${(e as Error).message}`);
     }
@@ -124,67 +149,91 @@ export async function GET(req: Request) {
     // heard nothing.) When the time budget runs out the rest stay unclaimed
     // and the next run picks them up.
     const renewalDeadline = Date.now() + RENEWAL_BUDGET_MS;
-    for (const batch of chunksOf(due, RENEWAL_BATCH)) {
-      if (Date.now() > renewalDeadline) { bestEffortWarnings++; break; }
-      // Dedup per batch: one bounded `in` list instead of every due member in
-      // a single URL, which outgrew the request-line limit.
-      const { data: dupes, error: dupesError } = await admin.from('notifications')
-        .select('user_id, metadata->>subscription_id')
-        // Renewal reminders only: other warnings (payouts, expiry notices)
-        // share the type, and counting them could push an earlier reminder
-        // past the row cap and send it twice.
-        .eq('type', 'warning').eq('metadata->>kind', 'renewal_reminder').gte('created_at', cutoff)
-        .in('user_id', [...new Set(batch.map((s) => s.member_id as string))])
-        .limit(1000);
-      if (dupesError) throw new Error(`Renewal deduplication failed: ${dupesError.message}`);
-      const seen = new Set(
-        (dupes ?? []).map((d: { user_id: string | null; subscription_id?: string | null }) => `${d.user_id}:${d.subscription_id}`),
-      );
-      const fresh = batch.filter((s) => !seen.has(`${s.member_id}:${s.id}`));
-      if (!fresh.length) continue;
-      const daysLeft = (s: DueSub) => daysUntilDate(s.end_date as string);
-
-      // Resolve delivery prerequisites before claiming the reminder in the
-      // dedupe ledger. A failed lookup can then be retried on the next run.
-      const gymIds = [...new Set(fresh.map((s) => s.gym_id as string))];
-      const [{ data: contacts, error: contactsError }, { data: gyms, error: gymsError }] = await Promise.all([
-        admin.from('profiles').select('id, email, phone, full_name, notification_email').in('id', [...new Set(fresh.map((s) => s.member_id as string))]),
-        admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', gymIds).not('status', 'in', OFFLINE_GYM_FILTER),
-      ]);
-      if (contactsError) throw new Error(`Renewal contact lookup failed: ${contactsError.message}`);
-      if (gymsError) throw new Error(`Renewal gym lookup failed: ${gymsError.message}`);
-
-      const { error } = await admin.from('notifications').insert(fresh.map((s) => {
-        const days = daysLeft(s);
-        return {
-          gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
-          title: 'Membership expiring soon',
-          body: `Your membership ends ${endsInPhrase(days)}. Renew to keep training.`,
-          metadata: { kind: 'renewal_reminder', subscription_id: s.id },
-        };
-      }));
-      if (error) throw new Error(`Renewal notification write failed: ${error.message}`);
-      remindersCreated += fresh.length;
-
-      // External fan-out (email all tiers, WhatsApp Growth+ — lib/notify
-      // applies the per-gym toggles), bounded-parallel.
-      const contactById = new Map((contacts ?? []).map((c) => [c.id, c]));
-      const gymById = new Map(((gyms ?? []) as unknown as NotifyGym[]).map((g) => [g.id, g]));
-      await inSlices(fresh, 10, async (s) => {
-        const c = contactById.get(s.member_id as string);
-        const g = gymById.get(s.gym_id as string);
-        if (!c || !g) return;
-        await deliverRenewalReminder(
-          g,
-          // memberId is what lets the reminder go out over the WhatsApp
-          // Cloud API into the member's existing thread rather than the
-          // plain Termii fallback.
-          { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
-          { days: daysLeft(s), endDate: s.end_date },
+    // For each gym's own list of recent reminders.
+    const remindedByGym = new Map<string, { sent: number; email: boolean; whatsapp: boolean }>();
+    try {
+      for (const batch of chunksOf(due, SEND_BATCH)) {
+        if (Date.now() > renewalDeadline) { warn('renewal reminders ran out of time; the rest go out on the next run'); break; }
+        // Dedup per batch: one bounded `in` list instead of every due member in
+        // a single URL, which outgrew the request-line limit.
+        const { data: dupes, error: dupesError } = await admin.from('notifications')
+          .select('user_id, metadata->>subscription_id')
+          // Renewal reminders only: other warnings (payouts, expiry notices)
+          // share the type, and counting them could push an earlier reminder
+          // past the row cap and send it twice.
+          .eq('type', 'warning').eq('metadata->>kind', 'renewal_reminder').gte('created_at', cutoff)
+          .in('user_id', [...new Set(batch.map((s) => s.member_id as string))])
+          .limit(1000);
+        if (dupesError) throw new Error(`Renewal deduplication failed: ${dupesError.message}`);
+        const seen = new Set(
+          (dupes ?? []).map((d: { user_id: string | null; subscription_id?: string | null }) => `${d.user_id}:${d.subscription_id}`),
         );
-      });
+        const unreminded = batch.filter((s) => !seen.has(`${s.member_id}:${s.id}`));
+        if (!unreminded.length) continue;
+        const daysLeft = (s: DueSub) => daysUntilDate(s.end_date as string);
+
+        // Resolve delivery prerequisites before claiming the reminder in the
+        // dedupe ledger. A failed lookup can then be retried on the next run.
+        const gymIds = [...new Set(unreminded.map((s) => s.gym_id as string))];
+        const [{ data: contacts, error: contactsError }, { data: gyms, error: gymsError }] = await Promise.all([
+          admin.from('profiles').select('id, email, phone, full_name, notification_email').in('id', [...new Set(unreminded.map((s) => s.member_id as string))]),
+          admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', gymIds).not('status', 'in', OFFLINE_GYM_FILTER),
+        ]);
+        if (contactsError) throw new Error(`Renewal contact lookup failed: ${contactsError.message}`);
+        if (gymsError) throw new Error(`Renewal gym lookup failed: ${gymsError.message}`);
+        const contactById = new Map((contacts ?? []).map((c) => [c.id, c]));
+        const gymById = new Map(((gyms ?? []) as unknown as NotifyGym[]).map((g) => [g.id, g]));
+        // A gym that is switched off takes no payments, so "renew to keep
+        // training" is no use to its members, in the app or anywhere else.
+        const fresh = unreminded.filter((s) => gymById.has(s.gym_id as string));
+        if (!fresh.length) continue;
+
+        const { error } = await admin.from('notifications').insert(fresh.map((s) => {
+          const days = daysLeft(s);
+          return {
+            gym_id: s.gym_id, user_id: s.member_id, type: 'warning' as const, channel: 'in_app' as const,
+            title: 'Membership expiring soon',
+            body: `Your membership ends ${endsInPhrase(days)}. Renew to keep training.`,
+            metadata: { kind: 'renewal_reminder', subscription_id: s.id },
+          };
+        }));
+        if (error) throw new Error(`Renewal notification write failed: ${error.message}`);
+        remindersCreated += fresh.length;
+        for (const s of fresh) {
+          const reminded = remindedByGym.get(s.gym_id as string) ?? { sent: 0, email: false, whatsapp: false };
+          reminded.sent++;
+          remindedByGym.set(s.gym_id as string, reminded);
+        }
+
+        // External fan-out (email all tiers, WhatsApp Growth+ — lib/notify
+        // applies the per-gym toggles), bounded-parallel.
+        await inSlices(fresh, 10, async (s) => {
+          const c = contactById.get(s.member_id as string);
+          const g = gymById.get(s.gym_id as string);
+          if (!c || !g) return;
+          const outcome = await deliverRenewalReminder(
+            g,
+            // memberId is what lets the reminder go out over the WhatsApp
+            // Cloud API into the member's existing thread rather than the
+            // plain Termii fallback.
+            { email: c.email, phone: c.phone, fullName: c.full_name, memberId: c.id, wantsEmail: c.notification_email },
+            { days: daysLeft(s), endDate: s.end_date },
+          );
+          const reminded = remindedByGym.get(s.gym_id as string)!;
+          reminded.email ||= outcome.email;
+          reminded.whatsapp ||= outcome.whatsapp;
+        });
+      }
+    } finally {
+      if (remindedByGym.size) {
+        const { error } = await admin.from('reminder_logs').insert([...remindedByGym].map(([gymId, r]) => ({
+          gym_id: gymId, action: 'Automatic reminder', channel: reminderChannels([r]),
+          sent_count: r.sent, recipient_count: r.sent, message_preview: REMINDER_PREVIEW,
+        })));
+        if (error) warn('reminders are missing from the gyms’ own lists', error);
+      }
     }
-  }
+  });
 
   // Trial expiry, GymFlow-branded, to the gym's owners. Two beats: a warning
   // three days out while a plan can still be picked without anything locking,
@@ -207,7 +256,7 @@ export async function GET(req: Request) {
         // declared over fourteen hours early.
         trialsEndingBetween(admin, watDay(-1), watDay(0)),
       ]);
-      if (endingError || endedError) throw new Error('Trial notice scan failed');
+      if (endingError || endedError) throw new Error((endingError ?? endedError)!.message);
 
       type TrialGym = NonNullable<typeof ending>[number];
       const notices: Array<{ gym: TrialGym; kind: 'ending' | 'ended' }> = [
@@ -216,7 +265,7 @@ export async function GET(req: Request) {
       ];
 
       await inSlices(notices, 5, async ({ gym, kind }) => {
-        const to = await getGymOwnerEmails(admin, gym.id, { throwOnError: true });
+        const to = await getGymOwnerEmails(admin, gym.id);
         if (to.length === 0) return;
         const gymName = gymNameOf(gym);
         const trialEndDate = fmtDate(gym.trial_ends_at);
@@ -233,9 +282,9 @@ export async function GET(req: Request) {
           idempotencyKey: `trial_${kind}:${gym.id}:${stamp}`,
         });
         if (res.ok) trialNoticesSent++;
-        else if (!res.skipped) bestEffortWarnings++;
+        else if (!res.skipped) warn('trial notices were not sent');
       });
-    } catch { bestEffortWarnings++; }
+    } catch (e) { warn('trial notices', e); }
   }
 
   // Today's classes, gym-branded, to the members holding a seat.
@@ -255,26 +304,25 @@ export async function GET(req: Request) {
   if (admin && process.env.RESEND_API_KEY) {
     try {
       const today = watDateISO();
-      const { data: bookings, error: bookingsError } = await admin.from('class_bookings')
+      type Seat = { member_id: string | null; gym_id: string | null; class_schedule_id: string | null };
+      const { rows: bookings, truncated } = await readBoundedPages<Seat>((from, to) => admin.from('class_bookings')
         .select('member_id, gym_id, class_schedule_id')
         .eq('booking_date', today).eq('status', 'booked')
-        .limit(2000);
-      if (bookingsError) throw new Error('Class digest booking scan failed');
-      const held = (bookings ?? []).filter((b) => b.member_id && b.gym_id && b.class_schedule_id);
+        .order('id', { ascending: true }).range(from, to), SCAN_MAX);
+      if (truncated) warn('there were too many bookings to read for the class digest');
+      const held = bookings.filter((b) => b.member_id && b.gym_id && b.class_schedule_id);
 
       if (held.length) {
         // Name, instructor and room live two tables away from the booking, both
-        // fetched in one batch each rather than per seat.
-        const { data: scheds, error: schedsError } = await admin.from('class_schedules')
-          .select('id, gym_id, class_id, start_time, room')
-          .in('id', [...new Set(held.map((b) => b.class_schedule_id as string))]);
-        if (schedsError) throw new Error('Class digest schedule lookup failed');
-        const schedById = new Map((scheds ?? []).map((s) => [s.id, s]));
-        const { data: classes, error: classesError } = await admin.from('classes')
-          .select('id, gym_id, name, instructor')
-          .in('id', [...new Set((scheds ?? []).map((s) => s.class_id).filter(Boolean) as string[])]);
-        if (classesError) throw new Error('Class digest class lookup failed');
-        const classById = new Map((classes ?? []).map((c) => [c.id, c]));
+        // fetched in batches rather than per seat.
+        const schedIds = [...new Set(held.map((b) => b.class_schedule_id as string))];
+        const scheds = (await loadAll(chunksOf(schedIds, SEND_BATCH).map((ids) => admin.from('class_schedules')
+          .select('id, gym_id, class_id, start_time, room').in('id', ids)))).flatMap((r) => r.data ?? []);
+        const schedById = new Map(scheds.map((s) => [s.id, s]));
+        const classIds = [...new Set(scheds.map((s) => s.class_id).filter(Boolean) as string[])];
+        const classes = (await loadAll(chunksOf(classIds, SEND_BATCH).map((ids) => admin.from('classes')
+          .select('id, gym_id, name, instructor').in('id', ids)))).flatMap((r) => r.data ?? []);
+        const classById = new Map(classes.map((c) => [c.id, c]));
 
         // Sorted on the raw column, before display formatting: start_time is 24h
         // 'HH:MM:SS' so lexical order is chronological, whereas the "6:00 AM"
@@ -309,35 +357,35 @@ export async function GET(req: Request) {
           byMemberGym.set(key, entry);
         }
 
-        // Capped for the same reason the renewal fan-out is: this branch shares
-        // a 60s budget with everything below it.
-        const digests = [...byMemberGym.values()].filter((d) => d.classes.length > 0).slice(0, 500);
-        const { gymById, contactById } = await emailTargets(admin, digests.map((d) => d.gymId), digests.map((d) => d.memberId));
         const spec = MEMBER_TEMPLATES.classesToday;
-
-        await inSlices(digests, 5, async (d) => {
-          const { memberId } = d;
-          const gym = gymById.get(d.gymId);
-          const contact = contactById.get(memberId);
-          if (!gym || !contact?.email) return;
-          const res = await sendGymEmail({
-            gym,
-            to: { email: contact.email, fullName: contact.fullName, wantsEmail: contact.wantsEmail },
-            template: spec.template,
-            category: spec.category,
-            ...classesToday({
-              gymName: gymNameOf(gym),
-              firstName: firstName(contact.fullName),
-              classes: d.classes,
-              classesUrl: memberAppUrl(gym, '/classes'),
-            }),
-            idempotencyKey: `classes_today:${memberId}:${d.gymId}:${today}`,
+        const digestDeadline = Date.now() + DIGEST_BUDGET_MS;
+        for (const digests of chunksOf([...byMemberGym.values()], SEND_BATCH)) {
+          if (Date.now() > digestDeadline) { warn('class digests ran out of time, so some members got none'); break; }
+          const { gymById, contactById } = await emailTargets(admin, digests.map((d) => d.gymId), digests.map((d) => d.memberId));
+          await inSlices(digests, 5, async (d) => {
+            const { memberId } = d;
+            const gym = gymById.get(d.gymId);
+            const contact = contactById.get(memberId);
+            if (!gym || !contact?.email) return;
+            const res = await sendGymEmail({
+              gym,
+              to: { email: contact.email, fullName: contact.fullName, wantsEmail: contact.wantsEmail },
+              template: spec.template,
+              category: spec.category,
+              ...classesToday({
+                gymName: gymNameOf(gym),
+                firstName: firstName(contact.fullName),
+                classes: d.classes,
+                classesUrl: memberAppUrl(gym, '/classes'),
+              }),
+              idempotencyKey: `classes_today:${memberId}:${d.gymId}:${today}`,
+            });
+            if (res.ok) classDigestsSent++;
+            else if (!res.skipped) warn('class digests were not sent');
           });
-          if (res.ok) classDigestsSent++;
-          else if (!res.skipped) bestEffortWarnings++;
-        });
+        }
       }
-    } catch { bestEffortWarnings++; }
+    } catch (e) { warn('class digests', e); }
   }
 
   // Auto-resume freezes whose scheduled window has ended. The RPC owns the
@@ -346,21 +394,20 @@ export async function GET(req: Request) {
   // granting or losing days.
   let freezesResumed = 0;
   const resumed: Array<{ gymId: string; memberId: string; daysCredited: number; newEndDate: string }> = [];
-  if (admin) {
+  await required('ending freezes', async (admin) => {
     // watDay, matching the rest of this route — pause_end is a WAT date-only
     // column, so a UTC "today" resumes a freeze a day early or late.
     const today = watDay(0);
-    const { data: due, error: dueError } = await admin.from('member_subscriptions')
+    const { rows: due } = await readBoundedPages<{ id: string; gym_id: string }>((from, to) => admin.from('member_subscriptions')
       .select('id, gym_id')
       .eq('status', 'paused').not('pause_end', 'is', null).lte('pause_end', today)
-      .order('pause_end', { ascending: true }).limit(200);
-    if (dueError) throw new Error(`Automatic freeze scan failed: ${dueError.message}`);
-    for (const s of due ?? []) {
+      .order('pause_end', { ascending: true }).order('id', { ascending: true }).range(from, to), SCAN_MAX);
+    for (const s of due) {
       const { data, error } = await admin.rpc('resume_member_freeze' as never, {
         p_gym_id: s.gym_id,
         p_subscription_id: s.id,
       } as never);
-      if (error) throw new Error(`Automatic freeze resume failed for ${s.id}: ${error.message}`);
+      if (error) { failed(`ending the freeze on membership ${s.id}`, error); continue; }
       const result = data as unknown as {
         created: boolean; member_id: string; end_date: string; days_credited: number;
       } | null;
@@ -373,7 +420,7 @@ export async function GET(req: Request) {
         newEndDate: result.end_date,
       });
     }
-  }
+  });
 
   // The freeze is over and the days are back on the end date — say so. Runs
   // after the writes above, never instead of them: the membership is already
@@ -402,9 +449,9 @@ export async function GET(req: Request) {
           idempotencyKey: `freeze_resumed:${r.memberId}:${r.newEndDate}`,
         });
         if (res.ok) freezeNoticesSent++;
-        else if (!res.skipped) bestEffortWarnings++;
+        else if (!res.skipped) warn('“your freeze has ended” emails were not sent');
       });
-    } catch { bestEffortWarnings++; }
+    } catch (e) { warn('“your freeze has ended” emails', e); }
   }
 
   // Auto-close stale visits: a member who forgot to check out shouldn't
@@ -412,23 +459,22 @@ export async function GET(req: Request) {
   // and stops them re-entering the next day). Cap the session at 6h from
   // check-in so session-length analytics aren't skewed by wall-clock delta.
   let staleVisitsClosed = 0;
-  if (admin) {
+  await required('closing forgotten visits', async (admin) => {
     const sixHoursAgoIso = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
-    const { data: stale, error: staleError } = await admin.from('check_ins')
+    const { rows: stale } = await readBoundedPages<{ id: string; checked_in_at: string | null }>((from, to) => admin.from('check_ins')
       .select('id, checked_in_at')
       .eq('status', 'active').is('checked_out_at', null).lt('checked_in_at', sixHoursAgoIso)
-      .limit(500);
-    if (staleError) throw new Error(`Stale visit scan failed: ${staleError.message}`);
-    for (const v of stale ?? []) {
+      .order('id', { ascending: true }).range(from, to), SCAN_MAX);
+    for (const v of stale) {
       if (!v.checked_in_at) continue;
       const closedAt = new Date(new Date(v.checked_in_at).getTime() + 6 * 60 * 60 * 1000).toISOString();
       const { error } = await admin.from('check_ins')
         .update({ checked_out_at: closedAt, status: 'completed' })
         .eq('id', v.id).is('checked_out_at', null);
-      if (error) throw new Error(`Stale visit close failed: ${error.message}`);
+      if (error) { failed(`closing visit ${v.id}`, error); continue; }
       staleVisitsClosed++;
     }
-  }
+  });
 
   // Housekeeping: rate-limit windows are minutes-to-hours; anything older
   // than 2 days is dead weight. Webhook replay-ledger rows matter only while
@@ -437,10 +483,10 @@ export async function GET(req: Request) {
   if (admin) {
     const stale = new Date(Date.now() - 2 * 86_400_000).toISOString();
     const { error: rateLimitError } = await admin.from('rate_limits').delete().lt('window_start', stale);
-    if (rateLimitError) bestEffortWarnings++;
+    if (rateLimitError) warn('old rate limits were not deleted', rateLimitError);
     const ledgerStale = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const { error: webhookGcError } = await admin.from('webhook_events').delete().lt('received_at', ledgerStale);
-    if (webhookGcError) bestEffortWarnings++;
+    if (webhookGcError) warn('old webhook records were not deleted', webhookGcError);
 
     // Two-factor leftovers. A challenge is dead 10 minutes after it is issued
     // and a trusted device at its expiry; both are kept a day past that purely
@@ -453,8 +499,8 @@ export async function GET(req: Request) {
         admin.from('auth_challenges').delete().lt('expires_at', authStale),
         admin.from('trusted_devices').delete().lt('expires_at', authStale),
       ]);
-      if (challengeGcError || deviceGcError) bestEffortWarnings++;
-    } catch { bestEffortWarnings++; }
+      if (challengeGcError || deviceGcError) warn('old sign-in codes and devices were not deleted', challengeGcError ?? deviceGcError);
+    } catch (e) { warn('old sign-in codes and devices', e); }
   }
 
   // Resend's delivery ledger: ops telemetry that answers "did the receipt
@@ -465,8 +511,8 @@ export async function GET(req: Request) {
     try {
       const eventsStale = new Date(Date.now() - 90 * 86_400_000).toISOString();
       const { error } = await admin.from('email_events').delete().lt('created_at', eventsStale);
-      if (error) bestEffortWarnings++;
-    } catch { bestEffortWarnings++; }
+      if (error) warn('old email records were not deleted', error);
+    } catch (e) { warn('old email records', e); }
   }
 
   // Membership expired — one notice, the day after the end date. Best-effort:
@@ -494,19 +540,21 @@ export async function GET(req: Request) {
       const { rows: lapsed, truncated } = await readBoundedPages<LapsedSub>((from, to) => admin.from('member_subscriptions')
         .select('id, member_id, gym_id, end_date, membership_plans(name)')
         .in('status', ['active', 'past_due', 'expired']).eq('end_date', yesterday)
-        .order('id', { ascending: true }).range(from, to), RENEWAL_SCAN_MAX);
-      if (truncated) bestEffortWarnings++;
+        .order('id', { ascending: true }).range(from, to), SCAN_MAX);
+      if (truncated) warn('there were too many ended memberships to read');
 
       const expiredDeadline = Date.now() + EXPIRED_BUDGET_MS;
-      for (const ended of chunksOf(lapsed.filter((s) => s.member_id && s.gym_id), RENEWAL_BATCH)) {
-        if (Date.now() > expiredDeadline) { bestEffortWarnings++; break; }
+      for (const ended of chunksOf(lapsed.filter((s) => s.member_id && s.gym_id), SEND_BATCH)) {
+        if (Date.now() > expiredDeadline) { warn('“your membership has ended” notices ran out of time, so some members got none'); break; }
         const memberIds = [...new Set(ended.map((s) => s.member_id as string))];
         const [{ data: renewed, error: renewedError }, { data: already, error: alreadyError }] = await Promise.all([
           admin.from('member_subscriptions').select('member_id, gym_id')
             .in('member_id', memberIds).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
             .gt('end_date', yesterday),
           admin.from('notifications').select('user_id, metadata->>subscription_id')
-            .eq('metadata->>kind', 'membership_expired').in('user_id', memberIds),
+            // Only these: one read brings 1,000 rows at most, and a member can
+            // have years of them.
+            .eq('metadata->>kind', 'membership_expired').in('user_id', memberIds).gte('created_at', watDayStartUtc(yesterday)),
         ]);
         if (renewedError || alreadyError) throw new Error((renewedError ?? alreadyError)!.message);
 
@@ -551,12 +599,12 @@ export async function GET(req: Request) {
           }
         }
       }
-    } catch { bestEffortWarnings++; }
+    } catch (e) { warn('“your membership has ended” notices', e); }
   }
 
   // WhatsApp housekeeping. Checkouts that were started and never finished are
-  // marked abandoned so the gym's WhatsApp tab shows the truth rather than an
-  // ever-growing list of things that look in-flight; expired Flow sessions and
+  // marked abandoned so the gym's WhatsApp tab stops counting them as waiting
+  // for payment; expired Flow sessions and
   // spent email codes are deleted outright — a resumable half-open signup is
   // exactly what should not survive the hour it was issued in.
   let intentsExpired = 0;
@@ -570,18 +618,26 @@ export async function GET(req: Request) {
       // full season of context without holding members' conversations forever.
       const msgStale = new Date(Date.now() - 180 * 86_400_000).toISOString();
       const { error: messageGcError } = await admin.from('whatsapp_messages').delete().lt('created_at', msgStale);
-      if (flowGcError || otpGcError || messageGcError) bestEffortWarnings++;
-    } catch { bestEffortWarnings++; }
+      const gcError = flowGcError ?? otpGcError ?? messageGcError;
+      if (gcError) warn('old WhatsApp records were not deleted', gcError);
+    } catch (e) { warn('WhatsApp housekeeping', e); }
   }
 
+  if (warnings.length) {
+    await captureServerEvent('the daily job finished with problems', {
+      job: 'notifications', count: warnings.length, error: [...new Set(warnings)].join('; '),
+    });
+  }
+  if (failures.length) throw new Error([...new Set(failures)].join('; '));
   if (admin) await markJobSucceeded(admin, 'notifications');
   return Response.json({
     ok: true, warmed: true, serviceRole: Boolean(admin),
     remindersCreated, trialNoticesSent, classDigestsSent, freezesResumed, freezeNoticesSent, staleVisitsClosed,
-    expiredNoticesSent, intentsExpired, bestEffortWarnings,
+    expiredNoticesSent, intentsExpired, bestEffortWarnings: warnings.length,
   });
   } catch (error) {
-    if (admin) await markJobFailed(admin, 'notifications', error).catch(() => undefined);
-    return Response.json({ ok: false, error: 'notification cron failed', bestEffortWarnings }, { status: 500 });
+    console.error('[cron] notifications failed:', redactOperationalText((error as Error).message, 500));
+    if (admin) await markJobFailed(admin, 'notifications', error).catch((e) => console.error('[cron]', redactOperationalText((e as Error).message, 300)));
+    return Response.json({ ok: false, error: 'notification cron failed', bestEffortWarnings: warnings.length }, { status: 500 });
   }
 }

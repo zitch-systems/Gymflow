@@ -77,6 +77,44 @@ describe('2026-12 audit guards', () => {
     });
   });
 
+  // 20261222090000_payout_transfer_reference.sql. The reference decides whether
+  // a payout may be sent again from GymFlow's balance, so nobody signed in to
+  // the app may set, change or clear it.
+  describe('a payout’s transfer reference is written by the server only', () => {
+    const COACH_A = 'e3333333-3333-3333-3333-333333333333';
+    beforeAll(() => asSuperuser(async (c) => {
+      await c.query(`insert into auth.users (id, email) values ($1, 'coachGuard@example.com') on conflict (id) do nothing`, [COACH_A]);
+      await c.query(`insert into public.gym_staff_links (gym_id, user_id, role, is_active) values ($1, $2, 'instructor', true) on conflict do nothing`, [IDS.gymA, COACH_A]);
+    }));
+
+    it('an instructor’s request cannot arrive with one', async () => {
+      await withSession({ role: 'authenticated', uid: COACH_A }, async (c) => {
+        const { rows } = await c.query(
+          `insert into public.instructor_payouts (gym_id, instructor_id, amount, status, paystack_transfer_reference)
+           values ($1, $2, 1000, 'requested', 'payout-forged') returning paystack_transfer_reference`, [IDS.gymA, COACH_A],
+        );
+        expect(rows[0].paystack_transfer_reference).toBeNull();
+      });
+    });
+
+    it('staff cannot change it, and can still leave a note', async () => {
+      const id = await asSuperuser(async (c) => (await c.query<{ id: string }>(
+        `insert into public.instructor_payouts (gym_id, instructor_id, amount, status, paystack_transfer_reference)
+         values ($1, $2, 1000, 'approved', 'payout-real') returning id`, [IDS.gymA, COACH_A],
+      )).rows[0].id);
+      for (const value of [`'payout-forged'`, 'null']) {
+        await withSession({ role: 'authenticated', uid: IDS.ownerA }, async (c) => {
+          await expect(c.query(`update public.instructor_payouts set paystack_transfer_reference = ${value} where id = $1`, [id]))
+            .rejects.toThrow(/cannot be changed/i);
+        });
+      }
+      await withSession({ role: 'authenticated', uid: IDS.ownerA }, async (c) => {
+        expect((await c.query(`update public.instructor_payouts set notes = 'ok' where id = $1`, [id])).rowCount).toBe(1);
+      });
+      await asSuperuser((c) => c.query(`delete from public.instructor_payouts where id = $1`, [id]));
+    });
+  });
+
   describe('freeze clock', () => {
     async function activeSub(): Promise<string> {
       return asSuperuser(async (c) => {

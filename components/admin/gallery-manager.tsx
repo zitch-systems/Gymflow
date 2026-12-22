@@ -1,16 +1,17 @@
 'use client';
 
-import { useActionState, useRef, useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import Image from 'next/image';
 import { ImagePlus, Trash2, AlertCircle } from 'lucide-react';
 import { uploadGymPhotos, removeGymPhoto, type GymSaveState } from '@/lib/actions/gym';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const INIT: GymSaveState = { ok: false, error: null };
 
 // Gym photo gallery — multi-file upload + per-photo remove. Photos show in a
 // grid on the gym's public landing page. Owner/manager (server enforces).
 export function GalleryManager({ photos }: { photos: string[] }) {
-  const [upState, upAction, upPending] = useActionState(uploadGymPhotos, INIT);
+  const [upState, upAction, upPending] = useServerAction(uploadGymPhotos, INIT);
   const [removing, startRemove] = useTransition();
   const [removeErr, setRemoveErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -19,8 +20,8 @@ export function GalleryManager({ photos }: { photos: string[] }) {
     setRemoveErr(null);
     const fd = new FormData(); fd.set('url', url);
     startRemove(async () => {
-      try { const r = await removeGymPhoto(INIT, fd); if (!r.ok) setRemoveErr(r.error); }
-      catch { setRemoveErr('Could not remove this photo. Please retry.'); }
+      const r = await callAction(() => removeGymPhoto(INIT, fd));
+      if (!r.ok) setRemoveErr(r.error);
     });
   }
 

@@ -5,6 +5,7 @@ import { Building2, Repeat, Hourglass, AlertTriangle, Search, UserPlus } from 'l
 import { GymTable } from '@/components/superadmin/gym-table';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { sa } from '@/lib/superadmin-path';
 
 export const metadata = { title: 'Gyms' };
@@ -19,8 +20,7 @@ export default async function SuperGyms({ searchParams }: { searchParams: Promis
   const filter: FilterKey = FILTERS.find(([k]) => k === sp.f)?.[0] ?? 'all';
   const q = (sp.q ?? '').trim();
   const supabase = await createClient();
-  const result = await (supabase as unknown as ReportingRpcClient).rpc('platform_gym_summary');
-  if (result.error) throw new Error('Could not load gym totals. Please retry.');
+  const result = await load((supabase as unknown as ReportingRpcClient).rpc('platform_gym_summary'));
   const summary = parsePlatformGymSummary(result.data);
   const total = summary.gyms;
   const active = summary.activeGyms;

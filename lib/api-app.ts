@@ -3,6 +3,8 @@
 // they take credentials in the body and return JSON with permissive CORS.
 
 import { createClient as createSupabaseClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { actionError } from '@/lib/action-error';
+import { redactOperationalText } from '@/lib/operational-core';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
 import type { Database } from '@/lib/database.types';
 import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
@@ -21,7 +23,11 @@ export function json(body: unknown, status = 200): Response {
   });
 }
 
-export function dataUnavailable(): Response {
+/** "Try again" for the app, with the cause in the log. Before this took a
+ *  reason, a failing query on any of these endpoints left no trace at all. */
+export function dataUnavailable(reason: unknown): Response {
+  const { code, message } = (reason ?? {}) as { code?: unknown; message?: unknown };
+  console.error('[api-app] could not load data:', redactOperationalText([code, message].filter(Boolean).join(' ') || reason, 500));
   return json({ error: 'Your gym data could not be loaded. Please try again.', code: 'retryable' }, 503);
 }
 
@@ -135,7 +141,7 @@ export async function requireApiMember(
   try {
     supabase = createTokenClient(token);
   } catch (e) {
-    return { ok: false, res: json({ error: (e as Error).message }, 500) };
+    return { ok: false, res: json({ error: actionError(e) }, 500) };
   }
 
   // getUser(token) verifies the JWT with the auth server rather than trusting
@@ -163,10 +169,10 @@ export async function requireApiMember(
     .order('joined_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  } catch {
-    return { ok: false, res: dataUnavailable() };
+  } catch (e) {
+    return { ok: false, res: dataUnavailable(e) };
   }
-  if (linkResult.error) return { ok: false, res: dataUnavailable() };
+  if (linkResult.error) return { ok: false, res: dataUnavailable(linkResult.error) };
   const link = linkResult.data;
   if (!link) {
     return { ok: false, res: json({ error: 'This account isn’t a member at any gym yet.', code: 'not_a_member' }, 403) };
@@ -177,10 +183,10 @@ export async function requireApiMember(
   if (!gym && linkRow.gym_id) {
     try {
       const { data, error } = await supabase.from('gyms').select(GYM_COLUMNS).eq('id', linkRow.gym_id).maybeSingle();
-      if (error) return { ok: false, res: dataUnavailable() };
+      if (error) return { ok: false, res: dataUnavailable(error) };
       gym = (data as unknown as Gym) ?? null;
-    } catch {
-      return { ok: false, res: dataUnavailable() };
+    } catch (e) {
+      return { ok: false, res: dataUnavailable(e) };
     }
   }
   if (!gym) return { ok: false, res: json({ error: 'Your gym could not be loaded.', code: 'no_gym' }, 403) };

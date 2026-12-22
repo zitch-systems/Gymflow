@@ -1,6 +1,7 @@
 import { Wallet, CalendarCheck, Banknote, Hourglass } from 'lucide-react';
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { fmtNaira, watDateISO, watDayStartUtc, watMonthStartISO } from '@/lib/format';
 
 export const metadata = { title: 'Earnings · Instructor' };
@@ -15,14 +16,12 @@ export default async function CoachEarnings() {
   const sixWeeksISO = watDateISO(new Date(Date.now() - 41 * 86_400_000));
   const sharePct = Number(gym.instructor_revenue_share_pct ?? 70);
 
-  const [{ data: monthSubs, error: monthSubsError }, { count: sessionsPaid }, { data: pendingPayouts, error: pendingPayoutsError }, { data: weekSubs, error: weekSubsError }] = await Promise.all([
+  const [{ data: monthSubs }, { count: sessionsPaid }, { data: pendingPayouts }, { data: weekSubs }] = await loadAll([
     supabase.from('instructor_subscriptions').select('amount_paid').eq('instructor_id', user.id).eq('gym_id', gym.id).gte('start_date', watMonthStartISO()),
     supabase.from('instructor_sessions').select('id', { count: 'exact', head: true }).eq('instructor_id', user.id).eq('gym_id', gym.id).eq('status', 'completed').gte('scheduled_at', monthStart.toISOString()),
     supabase.from('instructor_payouts').select('amount').eq('instructor_id', user.id).eq('gym_id', gym.id).in('status', ['requested', 'approved']),
     supabase.from('instructor_subscriptions').select('amount_paid, start_date').eq('instructor_id', user.id).eq('gym_id', gym.id).gte('start_date', sixWeeksISO),
   ]);
-
-  if (monthSubsError || pendingPayoutsError || weekSubsError) throw new Error('Could not load this page. Please retry.');
 
   const gross = (monthSubs ?? []).reduce((s, m) => s + Number(m.amount_paid ?? 0), 0);
   const earnings = Math.round((gross * sharePct) / 100);

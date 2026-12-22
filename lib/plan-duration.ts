@@ -10,6 +10,11 @@ export type PlanInterval = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearl
 
 export type PlanDuration = { duration_days?: number | null; duration_months?: number | null };
 
+/** The longest period a payment can cover: private.coverage_end() in the
+ *  database refuses anything longer, online and at the desk. */
+export const MAX_PLAN_DAYS = 366;
+export const MAX_PLAN_MONTHS = 36;
+
 // Days in an average calendar month — used only to express short plans as a
 // monthly-equivalent for MRR/ARPU roll-ups, never to compute real end dates.
 const DAYS_PER_MONTH = 30.4375;
@@ -46,6 +51,55 @@ export function planPeriodLabel(p: PlanDuration): string {
   if ((p.duration_days ?? 0) > 0) return `/${p.duration_days} days`;
   const m = p.duration_months ?? 1;
   return `/${m} mo`;
+}
+
+/** "7 days" or "1 month". Days first, like everything here: a plan sold by the
+ *  day still has a 1 in its months column, which can't be empty. */
+export function planLength(p: PlanDuration): string {
+  const days = p.duration_days ?? 0;
+  const [n, unit] = days > 0 ? [days, 'day'] : [p.duration_months ?? 1, 'month'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
+/** The periods Paystack can charge a card for by itself. */
+export type BillingInterval = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'biannually' | 'annually';
+
+// Auto-renew is offered only when the plan's length IS one of Paystack's
+// periods. Returns null otherwise, and auto-renew is refused for that plan.
+//
+// This used to snap to the nearest interval, which charged on a different
+// rhythm from the access being sold: a 24-month plan was billed every year
+// (twice the price), a 14-day plan monthly, a 2-month plan quarterly — leaving
+// the member paid-up but locked out between the plan ending and the next debit.
+export function planIntervalFor(durationDays: number | null, durationMonths: number | null): BillingInterval | null {
+  if (durationDays && durationDays > 0) {
+    if (durationDays === 1) return 'daily';
+    if (durationDays === 7) return 'weekly';
+    if (durationDays >= 28 && durationDays <= 31) return 'monthly';
+    if (durationDays >= 89 && durationDays <= 92) return 'quarterly';
+    if (durationDays >= 181 && durationDays <= 184) return 'biannually';
+    if (durationDays === 365 || durationDays === 366) return 'annually';
+    return null;
+  }
+  if (durationMonths && durationMonths > 0) {
+    if (durationMonths === 1) return 'monthly';
+    if (durationMonths === 3) return 'quarterly';
+    if (durationMonths === 6) return 'biannually';
+    if (durationMonths === 12) return 'annually';
+    return null;
+  }
+  return null;
+}
+
+const EVERY: Record<BillingInterval, string> = {
+  daily: 'every day', weekly: 'every week', monthly: 'every month',
+  quarterly: 'every 3 months', biannually: 'every 6 months', annually: 'every year',
+};
+
+/** "every week" for a plan that can renew itself, null for one that can't. */
+export function renewsEvery(p: PlanDuration): string | null {
+  const interval = planIntervalFor(p.duration_days ?? null, p.duration_months ?? null);
+  return interval && EVERY[interval];
 }
 
 // Human sentence for the billing cadence, e.g. "Billed weekly".

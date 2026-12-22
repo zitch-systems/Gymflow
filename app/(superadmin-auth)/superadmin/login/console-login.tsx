@@ -1,10 +1,11 @@
 'use client';
 
-import { useActionState } from 'react';
 import { AlertCircle, ArrowRight, Globe, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { signIn, type AuthState } from '@/lib/auth/actions';
 import { LogoMark } from '@/components/ui/logo';
 import { PasswordInput } from '@/components/ui/password-input';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const initial: AuthState = { error: null };
 
@@ -21,7 +22,8 @@ const initial: AuthState = { error: null };
 // platform admin to the console — and anyone else to their own surface, which
 // is the honest outcome for a gym account typed into this box.
 export function ConsoleLogin({ denied, twoFactor }: { denied: boolean; twoFactor: boolean }) {
-  const [state, action, pending] = useActionState(signIn, initial);
+  const [state, action, pending] = useServerAction(signIn, initial);
+  const keep = useKeepFormValues(state);
   const errorId = 'console-auth-error';
 
   return (
@@ -48,7 +50,7 @@ export function ConsoleLogin({ denied, twoFactor }: { denied: boolean; twoFactor
           </p>
         )}
 
-        <form action={action}>
+        <form {...keep} action={action} aria-busy={pending}>
           <div className="field gf-form-group">
             <label className="gf-form-label" htmlFor="console-email">Email</label>
             <div className="gf-input-group">

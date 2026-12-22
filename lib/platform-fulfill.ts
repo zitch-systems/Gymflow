@@ -12,6 +12,8 @@ import { settledAmountMatches } from '@/lib/paystack-event-state';
 import { getSubscription, disableSubscription } from '@/lib/paystack';
 import { mandateGoneAtPaystack } from '@/lib/member-sub-core';
 import { logAudit } from '@/lib/audit';
+import { loadAll, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
 
 type GymUpdate = Database['public']['Tables']['gyms']['Update'];
@@ -142,13 +144,16 @@ async function mailOwners(
 ): Promise<void> {
   if (!process.env.RESEND_API_KEY) return;
   try {
-    const [{ data: gym }, owners] = await Promise.all([
+    const [{ data: gym }, owners] = await loadAll([
       admin.from('gyms').select('name, subscription_plan, subscription_billing_cycle, subscription_current_period_end').eq('id', gymId).maybeSingle(),
       getGymOwnerEmails(admin, gymId),
     ]);
     if (!gym || owners.length === 0) return;
     await sendPlatformEmail({ to: owners, ...build(gym as BillingGym), template, idempotencyKey });
-  } catch { /* fulfilment already succeeded — this is the second channel */ }
+  } catch (e) {
+    // The payment is already settled: a missing email never undoes that.
+    console.error(`[platform-billing] ${template} email for gym ${gymId} not sent:`, redactOperationalText((e as Error).message, 300));
+  }
 }
 
 /**
@@ -278,9 +283,9 @@ async function fulfillCharge(admin: Admin, data: Json): Promise<PlatformResult> 
       admin, gymId, settlement.old_subscription_code, settlement.new_subscription_code,
     );
     if (retired) {
-      await admin.from('platform_payment_coverage')
+      await saveExtra('that a replaced GymFlow subscription was stopped', admin.from('platform_payment_coverage')
         .update({ superseded_retired_at: new Date().toISOString() } as never)
-        .eq('payment_id', settlement.payment_id);
+        .eq('payment_id', settlement.payment_id));
     }
   }
 
@@ -425,12 +430,19 @@ export async function handlePlatformEvent(event: Json): Promise<PlatformResult> 
 
   const name = str(event.event) ?? '';
   const data = (event.data as Json) ?? {};
-  switch (name) {
-    case 'charge.success': return fulfillCharge(admin, data);
-    case 'subscription.create': return onSubscriptionCreate(admin, data);
-    case 'subscription.disable':
-    case 'subscription.not_renew': return setStatusBySubscription(admin, data, 'cancelled');
-    case 'invoice.payment_failed': return setStatusBySubscription(admin, data, 'past_due');
-    default: return { ok: true, handled: true }; // invoice.create/update etc. — ack, no-op
+  try {
+    switch (name) {
+      case 'charge.success': return await fulfillCharge(admin, data);
+      case 'subscription.create': return await onSubscriptionCreate(admin, data);
+      case 'subscription.disable':
+      case 'subscription.not_renew': return await setStatusBySubscription(admin, data, 'cancelled');
+      case 'invoice.payment_failed': return await setStatusBySubscription(admin, data, 'past_due');
+      default: return { ok: true, handled: true }; // invoice.create/update etc. — ack, no-op
+    }
+  } catch (e) {
+    // A lookup failed, so nothing is decided yet. The webhook delivers the event
+    // again; the page an owner lands on after paying says the payment was
+    // received, where a throw would show it as an error.
+    return { ok: false, handled: true, error: (e as Error).message };
   }
 }

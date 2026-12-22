@@ -53,7 +53,7 @@ export async function GET(req: Request) {
         .order('booking_date', { ascending: true }).limit(50),
       supabase.from('profiles').select('id, email, full_name, first_name, last_name, phone').eq('id', user.id).maybeSingle(),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: upcoming }, { data: profile }] = results;
     const nextBooking = nextMemberBooking(upcoming ?? [], wnow);
 
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
       sub?.plan_id ? supabase.from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
       nextBooking?.class_id ? supabase.from('classes').select('name').eq('id', nextBooking.class_id).eq('gym_id', gym.id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     ]);
-    if (details.some((result) => result.error)) return dataUnavailable();
+    if (details.some((result) => result.error)) return dataUnavailable(details.find((result) => result.error)?.error);
     const [{ data: plan }, { data: nextClass }] = details;
 
     const checkins = allCheckins ?? [];
@@ -160,7 +160,7 @@ export async function GET(req: Request) {
       })),
       unread_notifications: unread ?? 0,
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

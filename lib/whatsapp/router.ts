@@ -13,7 +13,9 @@ import {
 } from '@/lib/whatsapp/contacts';
 import { createFlowSession } from '@/lib/whatsapp/flow-session';
 import { SCREEN } from '@/lib/whatsapp/flow-json';
+import { load, loadExtra } from '@/lib/load';
 import { rateLimit } from '@/lib/rate-limit';
+import { captureServerEvent } from '@/lib/server-error';
 import { gymById, gymByMemberCode, gymBySlug, gymHomeUrl, loadGymWhatsAppSettings, type WhatsAppGym, type WhatsAppGymSettings } from '@/lib/whatsapp/settings';
 import { membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
 import { isPausedStatus, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
@@ -74,6 +76,8 @@ const KEYWORDS = new Set([
 /** How long a door scan by a not-yet-signed-in member stays redeemable. */
 const PENDING_QR_MS = 10 * 60_000;
 
+const WENT_WRONG = 'Sorry — something went wrong on our side. Please try again in a moment.';
+
 /** Reply plumbing bound to one conversation, so handlers just say what to send. */
 type Ctx = {
   admin: Admin;
@@ -90,11 +94,19 @@ type Ctx = {
  * Handle one inbound message end to end: recognise the sender, work out what
  * they want, send the reply, log both sides.
  *
- * Never throws. A webhook that rejects makes Meta redeliver the whole batch,
- * which would replay every message in it — including ones already answered.
+ * Whatever goes wrong, the member gets an answer and the operators hear of it.
+ * It throws in one case, when the sender can't be looked up at all, and leaves
+ * reporting that to the webhook. Meta has its 200 by then, so nothing is
+ * delivered again.
  */
 export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMessage): Promise<void> {
-  const contact = await upsertContact(admin, { waId: msg.from, displayName: msg.contactName, inbound: true });
+  let contact: WhatsAppContact | null;
+  try {
+    contact = await upsertContact(admin, { waId: msg.from, displayName: msg.contactName, inbound: true });
+  } catch (e) {
+    await sendWhatsAppText({ phoneNumberId: msg.phoneNumberId, to: msg.from, body: WENT_WRONG });
+    throw e;
+  }
   if (!contact) return;
 
   // Blue ticks plus "typing…" straight away: the reply can be a few seconds
@@ -149,8 +161,10 @@ export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMe
   try {
     await route(ctx);
   } catch (e) {
-    console.error('[whatsapp/router] failed:', (e as Error).message);
-    await ctx.say('Sorry — something went wrong on our side. Please try again in a moment.');
+    const error = (e as Error).message;
+    console.error('[whatsapp/router] failed:', error);
+    await ctx.say(WENT_WRONG);
+    void captureServerEvent('a WhatsApp message could not be answered', { gymId: ctx.gymId ?? undefined, source: 'whatsapp', error });
   }
 }
 
@@ -360,13 +374,6 @@ async function route(ctx: Ctx): Promise<void> {
   return freeText(ctx, gym, settings, memberId, raw);
 }
 
-/**
- * Work out which gym this conversation is about.
- *
- * Order: an explicit member code they just typed, then the gym already on the
- * contact, then — if they belong to exactly one — that one. More than one and
- * we ask, because guessing would show them the wrong membership.
- */
 /** Make `gymId` this conversation's gym: persist it, update the in-memory
  *  contact (outbound logs read it at send time), and move the message that
  *  caused the switch into that gym's log. */
@@ -379,6 +386,13 @@ async function switchGym(ctx: Ctx, gymId: string): Promise<void> {
   ctx.gymId = gymId;
 }
 
+/**
+ * Work out which gym this conversation is about.
+ *
+ * Order: an explicit member code they just typed, then the gym already on the
+ * contact, then — if they belong to exactly one — that one. More than one and
+ * we ask, because guessing would show them the wrong membership.
+ */
 async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   const { admin, contact } = ctx;
 
@@ -495,12 +509,12 @@ async function unauthenticated(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
 }
 
 async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
-  const [snap, state, { data: profile }] = await Promise.all([
+  const [snap, state, name] = await Promise.all([
     membershipSnapshot(ctx.admin, memberId, gym.id),
     visitState(ctx.admin, memberId, gym.id),
-    ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle(),
+    memberName(ctx, memberId),
   ]);
-  const first = firstName((profile as { full_name: string | null } | null)?.full_name ?? ctx.contact.display_name);
+  const first = firstName(name);
 
   // One line that answers the question most people opened the chat with.
   const summary = state.insideNow
@@ -558,6 +572,13 @@ async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
   );
 }
 
+/** What to call them: the name on their account, else the one WhatsApp shows. */
+async function memberName(ctx: Ctx, memberId: string): Promise<string | null> {
+  const profile = await loadExtra('a member’s name for a WhatsApp reply',
+    ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle());
+  return (profile?.data as { full_name: string | null } | null | undefined)?.full_name ?? ctx.contact.display_name;
+}
+
 /** First word of a name, for a greeting. Null for anything that isn't a name. */
 function firstName(full: string | null | undefined): string | null {
   const word = (full ?? '').trim().split(/\s+/)[0] ?? '';
@@ -592,10 +613,10 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
     `*${gym.name}* · Active ✅`,
     '',
     snap.planName ? `Package: ${snap.planName}` : null,
-    `Ends: ${fmtDate(snap.endDate)}`,
+    `${snap.autoRenews ? 'Renews automatically' : 'Ends'}: ${fmtDate(snap.endDate)}`,
     `Days left: *${days}*`,
     snap.inGracePeriod ? '\nYour last payment didn’t go through, but you can still train until the date above.' : null,
-    days <= 7 ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
+    days <= 7 && !snap.autoRenews ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
   ].filter((line) => line !== null);
 
   await ctx.buttons(lines.join('\n'), [
@@ -839,11 +860,15 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
     );
   }
 
-  const { data: profile } = await ctx.admin.from('profiles').select('email').eq('id', memberId).maybeSingle();
+  const { data: profile } = await load(ctx.admin.from('profiles').select('email').eq('id', memberId).maybeSingle());
   const email = (profile as { email: string | null } | null)?.email;
   if (!email) {
     return ctx.say('We need an email address on your account before you can pay. Please ask the front desk to add one.');
   }
+
+  // Read before the checkout is opened, so that a failure here can't leave a
+  // payment link behind that nobody was given.
+  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
 
   const res = await startWhatsAppCheckout(ctx.admin, {
     gym, contactId: ctx.contact.id, memberId, memberEmail: email, planId, withTrainer,
@@ -856,7 +881,6 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
   // the end date instead of starting today (lib/plan-duration.ts#renewalBase).
   // Said before paying, not after: a member who thinks they are buying time that
   // starts now, and finds it starts in three weeks, has been misled by silence.
-  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const stacking = snap.active && snap.endDate
     ? `\n\nThis is a renewal. The new days start after ${fmtDate(snap.endDate)}, so you don’t lose any.`
     : '';
@@ -896,7 +920,7 @@ async function siteReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
  * membership with no visible sign of whose.
  */
 async function accountReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
-  const { data } = await ctx.admin.from('profiles').select('full_name, email').eq('id', memberId).maybeSingle();
+  const { data } = await load(ctx.admin.from('profiles').select('full_name, email').eq('id', memberId).maybeSingle());
   const profile = data as { full_name: string | null; email: string | null } | null;
   const who = profile?.full_name?.trim() || profile?.email || 'your account';
   // Phone-matched contacts are recognised, not proven — checkoutReply already
@@ -1044,15 +1068,17 @@ async function freeText(
   text: string,
 ): Promise<void> {
   if (settings.aiEnabled) {
-    const { data: profile } = await ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle();
     const res = await askAssistant(ctx.admin, {
       gym,
       settings,
       memberId,
-      memberName: (profile as { full_name: string | null } | null)?.full_name ?? ctx.contact.display_name,
+      memberName: await memberName(ctx, memberId),
       message: text,
+    }).catch((e: Error) => {
+      console.error('[whatsapp/router] assistant failed:', e.message);
+      return null;
     });
-    if (res.ok) {
+    if (res?.ok) {
       await ctx.say(res.text, { kind: 'text', authoredBy: 'ai' });
       return;
     }

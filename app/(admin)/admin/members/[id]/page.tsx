@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll } from '@/lib/load';
 import { fmtNaira, fmtDate, daysLeft, watDateISO, watDayStartUtc } from '@/lib/format';
 import { MemberActions } from '@/components/admin/member-actions';
 import { FreezeActions } from '@/components/admin/freeze-actions';
@@ -54,7 +55,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   const { gym } = await requireStaff();
   const supabase = await createClient();
 
-  const [{ data: profile }, { data: link }, { data: health }] = await Promise.all([
+  const [{ data: profile }, { data: link }, { data: health }] = await loadAll([
     // Narrowed from select('*') to the columns rendered on this page (header,
     // contact + personal details); nothing here is passed wholesale to a child.
     supabase.from('profiles').select('full_name, first_name, last_name, email, member_id, phone, date_of_birth, gender, address, emergency_contact_name, emergency_contact_phone, nok_name, nok_phone, nok_relationship, waiver_signed_at').eq('id', id).maybeSingle(),
@@ -66,7 +67,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   ]);
   if (!profile || !link) notFound();
 
-  const [{ data: subs }, { data: payments }, { data: checkIns }, { data: plans }, { count: visitCount }] = await Promise.all([
+  const [{ data: subs }, { data: payments }, { data: checkIns }, { data: plans }, { count: visitCount }] = await loadAll([
     // Narrowed from select('*') to the columns consumed below — including the
     // fields handed to FreezeActions/AutoRenewAction (subs) — see each render site.
     supabase.from('member_subscriptions').select('id, status, start_date, end_date, plan_id, payment_method, auto_debit_enabled, paystack_subscription_code, paused_at, pause_reason, pause_start, pause_end, trainer_addon').eq('gym_id', gym.id).eq('member_id', id).order('end_date', { ascending: false }),
@@ -111,14 +112,14 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   let trainerOptions: TrainerOption[] = [];
   let assignedTrainerId: string | null = null;
   if (paidForTrainer) {
-    const [{ data: coachLinks }, { data: assigned }] = await Promise.all([
+    const [{ data: coachLinks }, { data: assigned }] = await loadAll([
       supabase.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true),
       supabase.from('instructor_subscriptions').select('instructor_id').eq('gym_id', gym.id).eq('member_id', id).eq('status', 'active').maybeSingle(),
     ]);
     assignedTrainerId = assigned?.instructor_id ?? null;
     const coachIds = (coachLinks ?? []).map((c) => c.user_id).filter(Boolean) as string[];
     const { data: coachProfiles } = coachIds.length
-      ? await supabase.from('profiles').select('id, full_name, email').in('id', coachIds)
+      ? await load(supabase.from('profiles').select('id, full_name, email').in('id', coachIds))
       : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
     trainerOptions = (coachProfiles ?? []).map((c) => ({ id: c.id, name: c.full_name || c.email || 'Instructor' }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -221,7 +222,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                 </div>
                 <div className="md-sub-rows">
                   <div><span>Start</span><b>{fmtDate(activeSub.start_date)}</b></div>
-                  <div><span>Renews</span><b>{fmtDate(activeSub.end_date)}</b></div>
+                  <div><span>{activeSub.auto_debit_enabled ? 'Renews' : 'Ends'}</span><b>{fmtDate(activeSub.end_date)}</b></div>
                   <div><span>Payment method</span><b>{paymentMethodLabel(activeSub.payment_method, '—')}</b></div>
                   <div><span>Auto-debit</span><b>{activeSub.auto_debit_enabled ? 'On' : 'Off'}</b></div>
                 </div>

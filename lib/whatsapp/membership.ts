@@ -1,6 +1,7 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { daysLeft, fmtNaira, watDateISO, watDayStartUtc, watNow } from '@/lib/format';
+import { load, loadAll } from '@/lib/load';
 import { planPeriodLabel } from '@/lib/plan-duration';
 import { openStateFor, todayHoursLabel, type HoursRow } from '@/lib/opening-hours';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
@@ -15,6 +16,9 @@ type Admin = SupabaseClient<Database>;
 // verbatim. That is the point — the assistant answers from the same query the
 // menu uses, so it cannot invent a different number of days remaining than the
 // button next to it reports.
+//
+// Each of these throws when it can't find out. "You don't have a membership yet"
+// is not an answer to give a paid-up member because a query failed.
 
 export type MembershipSnapshot = {
   active: boolean;
@@ -24,6 +28,8 @@ export type MembershipSnapshot = {
   daysRemaining: number | null;
   /** True while past_due but still inside the paid period — access continues. */
   inGracePeriod: boolean;
+  /** Their card is charged for the next period, so don't ask them to renew. */
+  autoRenews: boolean;
 };
 
 export async function membershipSnapshot(
@@ -32,19 +38,19 @@ export async function membershipSnapshot(
   gymId: string,
 ): Promise<MembershipSnapshot> {
   const today = watDateISO();
-  const { data } = await admin
+  const { data } = await load(admin
     .from('member_subscriptions')
-    .select('status, start_date, end_date, membership_plans(name)')
+    .select('status, start_date, end_date, auto_debit_enabled, membership_plans(name)')
     .eq('member_id', memberId)
     .eq('gym_id', gymId)
     .in('status', ['active', 'past_due', 'paused', 'pause_requested'])
     .order('end_date', { ascending: false })
     .limit(1)
-    .maybeSingle();
+    .maybeSingle());
 
-  const sub = data as { status: string | null; start_date: string; end_date: string | null; membership_plans: { name: string } | { name: string }[] | null } | null;
+  const sub = data as { status: string | null; start_date: string; end_date: string | null; auto_debit_enabled: boolean | null; membership_plans: { name: string } | { name: string }[] | null } | null;
   if (!sub) {
-    return { active: false, status: null, planName: null, endDate: null, daysRemaining: null, inGracePeriod: false };
+    return { active: false, status: null, planName: null, endDate: null, daysRemaining: null, inGracePeriod: false, autoRenews: false };
   }
 
   // The embed comes back as an object or a single-element array depending on
@@ -60,6 +66,7 @@ export async function membershipSnapshot(
     endDate: sub.end_date,
     daysRemaining: sub.end_date ? daysLeft(sub.end_date) : null,
     inGracePeriod: sub.status === 'past_due' && !expired,
+    autoRenews: sub.status === 'active' && !expired && sub.auto_debit_enabled === true,
   };
 }
 
@@ -73,7 +80,7 @@ export async function visitState(admin: Admin, memberId: string, gymId: string):
   const today = watDateISO();
   const monthStart = `${today.slice(0, 7)}-01`;
 
-  const [{ data: open }, { count }] = await Promise.all([
+  const [{ data: open }, { count }] = await loadAll([
     admin
       .from('check_ins')
       .select('checked_in_at')
@@ -127,14 +134,14 @@ export function planPage<T>(plans: T[], offset: number): { rows: T[]; nextOffset
 
 /** The gym's sellable packages, cheapest first. */
 export async function planOptions(admin: Admin, gymId: string): Promise<PlanOption[]> {
-  const { data } = await admin
+  const { data } = await load(admin
     .from('membership_plans')
     .select('id, name, description, price, duration_days, duration_months, trainer_addon_enabled, trainer_addon_price')
     .eq('gym_id', gymId)
     .eq('is_active', true)
     .order('price', { ascending: true })
     // Paged into the 10-row list by planPage; this is only a sanity bound.
-    .limit(60);
+    .limit(60));
 
   return ((data as Array<{
     id: string; name: string; description: string | null; price: number;
@@ -165,7 +172,7 @@ export type GymFacts = {
 };
 
 export async function gymFacts(admin: Admin, gym: WhatsAppGym): Promise<GymFacts> {
-  const [{ data: gymRow }, { data: hours }] = await Promise.all([
+  const [{ data: gymRow }, { data: hours }] = await loadAll([
     admin.from('gyms').select('address, city, email').eq('id', gym.id).maybeSingle(),
     admin.from('business_hours').select('day_of_week, open_time, close_time, is_closed').eq('gym_id', gym.id),
   ]);
@@ -197,18 +204,21 @@ export type UpcomingClass = {
 };
 
 /** The next few scheduled classes — enough for "what's on this week?". */
+/** The gym's week, day by day. All of it: from the first few class times of the
+ *  week, the assistant told members of a busy gym there was nothing on Fridays. */
 export async function upcomingClasses(admin: Admin, gymId: string): Promise<UpcomingClass[]> {
-  const { data } = await admin
+  const { data } = await load(admin
     .from('class_schedules')
-    .select('day_of_week, start_time, classes(name, instructor_id)')
-    .eq('gym_id', gymId)
+    .select('day_of_week, start_time, classes(name, instructor)')
+    .eq('gym_id', gymId).eq('is_active', true)
     .order('day_of_week', { ascending: true })
-    .limit(10);
+    .order('start_time', { ascending: true })
+    .limit(200));
 
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   return ((data as Array<{
     day_of_week: number | null; start_time: string | null;
-    classes: { name: string; instructor_id: string | null } | { name: string; instructor_id: string | null }[] | null;
+    classes: { name: string; instructor: string | null } | { name: string; instructor: string | null }[] | null;
   }> | null) ?? []).map((r) => {
     const rel = r.classes;
     const cls = Array.isArray(rel) ? rel[0] : rel;
@@ -216,7 +226,7 @@ export async function upcomingClasses(admin: Admin, gymId: string): Promise<Upco
       name: cls?.name ?? 'Class',
       day: DAYS[r.day_of_week ?? 0] ?? 'Unknown',
       startTime: r.start_time,
-      instructor: null,
+      instructor: cls?.instructor?.trim() || null,
     };
   });
 }

@@ -40,7 +40,7 @@ export async function GET(req: Request) {
         .eq('member_id', user.id).eq('gym_id', gym.id).eq('is_active', true)
         .order('is_default', { ascending: false }),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: payments }, { data: sub }, { data: cards }] = results;
     const spend = await memberSpend(supabase, user.id, gym.id);
 
@@ -86,7 +86,7 @@ export async function GET(req: Request) {
         };
       }),
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }
