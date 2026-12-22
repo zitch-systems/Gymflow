@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireMember, requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
@@ -142,7 +143,7 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
       .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end, pause_reason: reason || null })
       .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'active')
       .select('id');
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
@@ -198,7 +199,7 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
       .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end })
       .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
       .select('id');
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
@@ -247,7 +248,7 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
       .update({ status: 'active', pause_reason: null })
       .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
       .select('id');
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
@@ -288,7 +289,7 @@ export async function resumeFreeze(_prev: ActionState, formData: FormData): Prom
       p_gym_id: gym.id,
       p_subscription_id: subId,
     } as never);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     const resumed = data as unknown as {
       created: boolean; member_id: string; end_date: string;
       days_credited: number; status: string;

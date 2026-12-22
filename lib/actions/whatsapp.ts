@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
@@ -54,7 +55,7 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
       gym_id: gym.id, enabled, support_phone, app_home_url, welcome_message, qr_checkin_enabled, qr_rotating,
     };
     const { error } = await supabase.from('gym_whatsapp_settings').upsert(patch, { onConflict: 'gym_id' });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'whatsapp_settings_updated', table: 'gym_whatsapp_settings', actorId: user.id, gymId: gym.id, recordId: gym.id, values: patch });
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
@@ -155,7 +156,7 @@ export async function loadContactMessages(contactId: string): Promise<{ ok: bool
       .eq('gym_id', gym.id)
       .order('created_at', { ascending: false })
       .limit(50);
-    if (error) return { ok: false, error: error.message, messages: [] };
+    if (error) return { ok: false, error: friendlyDbError(error, 'We couldn’t load this conversation. Please try again.'), messages: [] };
     return { ok: true, error: null, messages: (data ?? []).slice().reverse() };
   } catch (e) {
     unstable_rethrow(e);
@@ -221,7 +222,7 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
     // never accidentally knock a working key back to the platform default.
     if (apiKey) patch.api_key_encrypted = encryptSecret(apiKey);
     const { error } = await admin.from('gym_ai_settings').upsert(patch, { onConflict: 'gym_id' });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({
       action: 'ai_settings_updated', table: 'gym_ai_settings', actorId: user.id, gymId: gym.id, recordId: gym.id,
       // Never the key itself in the audit trail — only whether this save touched it.
@@ -248,7 +249,7 @@ export async function clearAiKey(_prev: WhatsAppSaveState, _formData: FormData):
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const admin = createAdminClient();
     const { error } = await admin.from('gym_ai_settings').update({ api_key_encrypted: null }).eq('gym_id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'ai_key_removed', table: 'gym_ai_settings', actorId: user.id, gymId: gym.id, recordId: gym.id });
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };

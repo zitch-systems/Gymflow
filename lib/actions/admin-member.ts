@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
@@ -243,7 +244,7 @@ export async function redeemCheckinCode(_prev: ActionState, formData: FormData):
         revalidatePath(`/admin/members/${memberId}`);
         return { ok: true, error: null, message: `${name} is already checked in.` };
       }
-      return { ok: false, error: error.message };
+      return { ok: false, error: friendlyDbError(error) };
     }
     // This is the path the member asked for by reading out a code, so the
     // confirmation closes the loop they opened in the WhatsApp thread.
@@ -336,7 +337,7 @@ export async function setMemberActive(_prev: ActionState, formData: FormData): P
       .update({ is_active: active })
       .eq('gym_id', gymId)
       .or(`member_id.eq.${memberId},user_id.eq.${memberId}`);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: active ? 'member_reactivated' : 'member_suspended', table: 'gym_member_links', actorId, gymId, recordId: memberId });
 
     // Suspension is invisible from the member's side until they're turned away
@@ -540,7 +541,7 @@ export async function assignTrainer(_prev: ActionState, formData: FormData): Pro
     const { error: clearErr } = await admin.from('instructor_subscriptions')
       .update({ status: 'cancelled', updated_at: new Date().toISOString() })
       .eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active');
-    if (clearErr) return { ok: false, error: clearErr.message };
+    if (clearErr) return { ok: false, error: friendlyDbError(clearErr) };
 
     if (!clearing) {
       const { error: insErr } = await admin.from('instructor_subscriptions').insert({
@@ -551,7 +552,7 @@ export async function assignTrainer(_prev: ActionState, formData: FormData): Pro
         // and let the gym settle with the coach through the payout queue.
         amount_paid: 0,
       });
-      if (insErr) return { ok: false, error: insErr.message };
+      if (insErr) return { ok: false, error: friendlyDbError(insErr) };
     }
 
     logAudit({

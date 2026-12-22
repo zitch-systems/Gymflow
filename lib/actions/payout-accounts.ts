@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
@@ -68,7 +69,7 @@ export async function addPayoutAccount(_prev: PayoutState, formData: FormData): 
       gym_id: gym.id, bank_name, bank_code, account_number, account_name: resolvedName,
       verified, is_active: makeActive,
     } as never).select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code').maybeSingle();
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
 
     if (makeActive && inserted) {
       await ensureSubaccount(supabase, inserted as unknown as Account, gym.name, (await loadGymSettlement(gym.id))?.platform_commission_pct ?? null);
@@ -174,7 +175,7 @@ export async function removePayoutAccount(_prev: PayoutState, formData: FormData
     if (!account) return { ok: false, error: 'Account not found.' };
 
     const { error } = await supabase.from('gym_payout_accounts').delete().eq('id', account.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
 
     if (account.is_active) {
       // Promote the most recently added remaining account, if any — but only

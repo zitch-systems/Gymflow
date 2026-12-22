@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor } from '@/lib/auth/dal';
@@ -29,7 +30,7 @@ export async function markSession(sessionId: string, status: 'completed' | 'no_s
     .neq('status', 'cancelled')
     .select('id')
     .maybeSingle();
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error) };
   if (!data) return { ok: false, error: 'Session unavailable. It may have been cancelled or assigned to another coach.' };
   revalidatePath('/coach/attendance');
   revalidatePath('/coach');
@@ -84,7 +85,7 @@ export async function saveBankDetails(_prev: MarkResult, formData: FormData): Pr
       { instructor_id: user.id, bank_name, bank_code, account_number, account_name: resolvedName, updated_at: new Date().toISOString() },
       { onConflict: 'instructor_id' },
     );
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     // Second line of defense: tell the coach their own payout bank changed.
     await alertInstructorBankChanged({ email: user.email, gymName: gym.name, bankName: bank_name, last4: account_number.slice(-4) });
     revalidatePath('/coach/payouts');
@@ -117,10 +118,10 @@ export async function savePrefs(_prev: MarkResult, formData: FormData): Promise<
           .from('profiles')
           .update({ notification_email: notifEmail, notification_whatsapp: notifWa, updated_at: new Date().toISOString() })
           .eq('id', user.id);
-        if (e2) return { ok: false, error: e2.message };
+        if (e2) return { ok: false, error: friendlyDbError(e2) };
         return { ok: false, error: 'Notifications saved; availability needs the pending database migration.' };
       }
-      return { ok: false, error: error.message };
+      return { ok: false, error: friendlyDbError(error) };
     }
     revalidatePath('/coach/settings');
     return { ok: true, error: null };
@@ -147,10 +148,10 @@ export async function uploadAvatar(_prev: MarkResult, formData: FormData): Promi
     // object can be deleted (timestamped paths never overwrite → orphans).
     const { data: prevProfile } = await supabase.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
     const { error: upErr } = await supabase.storage.from('gym-assets').upload(path, file, { contentType: checked.contentType, upsert: true });
-    if (upErr) return { ok: false, error: upErr.message };
+    if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
     const { data: pub } = supabase.storage.from('gym-assets').getPublicUrl(path);
     const { error } = await supabase.from('profiles').update({ avatar_url: pub.publicUrl }).eq('id', user.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     const oldPath = storagePathFromPublicUrl(prevProfile?.avatar_url);
     if (oldPath && oldPath !== path) {
       try { await supabase.storage.from('gym-assets').remove([oldPath]); } catch { /* orphan tolerable */ }

@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
@@ -93,7 +94,7 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
     // (both read "no open payout" before either inserted). Treat it as the
     // same "already in progress" case rather than a raw DB error.
     if (error?.code === '23505') return { ok: false, error: 'You already have a payout in progress. Wait for it to complete first.' };
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
 
     // In-app row first — it is the system of record; the mail below is the
     // second channel. Written through the user client, not the service role:
@@ -152,7 +153,7 @@ export async function rejectPayout(_prev: ActionState, formData: FormData): Prom
       .update({ status: 'rejected', notes: note || 'Rejected by gym', processed_by: user.id, processed_at: new Date().toISOString() })
       .eq('id', payoutId).eq('gym_id', gym.id).eq('status', 'requested')
       .select('id, instructor_id, amount');
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!rows?.length) return { ok: false, error: 'This payout is no longer open.' };
     const rejected = rows[0];
 
@@ -220,7 +221,7 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
       // bank_name rides along for the payout email — the row's snapshot is what
       // the money actually went to, which is the point of telling them.
       .select('id, instructor_id, amount, bank_code, bank_name, account_number, account_name, paystack_recipient_code');
-    if (claimErr) return { ok: false, error: claimErr.message };
+    if (claimErr) return { ok: false, error: friendlyDbError(claimErr) };
     const payout = claimed?.[0];
     if (!payout) return { ok: false, error: 'This payout is no longer open (already paid, rejected, or being processed).' };
 

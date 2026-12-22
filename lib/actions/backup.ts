@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
@@ -30,7 +31,7 @@ export async function saveBackupSettings(_prev: BackupState, formData: FormData)
     const { error } = await supabase.from('gyms')
       .update({ backup_frequency: frequency, backup_email: email } as never)
       .eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({
       action: 'backup_settings_updated', table: 'gyms',
       actorId: user.id, gymId: gym.id, recordId: gym.id,
