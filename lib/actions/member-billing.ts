@@ -2,9 +2,9 @@
 
 import { revalidatePath } from 'next/cache';
 import { actionError } from '@/lib/action-error';
+import { loadExtra } from '@/lib/load';
 import { disableMemberSubscription } from '@/lib/member-billing-core';
-import { startAutoRenewalCore, type StartResult as CoreStartResult } from '@/lib/member-auto-renew-core';
-export type StartResult = CoreStartResult;
+import { startAutoRenewalCore, type StartResult } from '@/lib/member-auto-renew-core';
 import { requireMember, requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { requestOrigin } from '@/lib/request-origin';
@@ -19,6 +19,7 @@ import { requestOrigin } from '@/lib/request-origin';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export type { StartResult };
 export type ActionState = { ok: boolean; error: string | null; message?: string };
 
 export async function startAutoRenewal(planId: string, withTrainer = false): Promise<StartResult> {
@@ -54,8 +55,8 @@ export async function cancelAutoRenewByStaff(_prev: ActionState, formData: FormD
       // We don't have the member id in the form; just revalidate the members
       // index and the current gym's admin surfaces.
       const supabase = await createClient();
-      const { data: sub } = await supabase.from('member_subscriptions').select('member_id').eq('id', subId).maybeSingle();
-      if (sub?.member_id) revalidatePath(`/admin/members/${sub.member_id}`);
+      const sub = await loadExtra('whose auto-renew was turned off', supabase.from('member_subscriptions').select('member_id').eq('id', subId).maybeSingle());
+      if (sub?.data?.member_id) revalidatePath(`/admin/members/${sub.data.member_id}`);
     }
     return result;
   } catch (e) {

@@ -29,7 +29,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   db.reset();
-  db.settings.or = (row) => row.user_id === 'member';
   db.tables.checkin_codes = [{ id: 'code', gym_id: 'gym', member_id: 'member', code: '123456', used_at: null, expires_at: new Date(Date.now() + 60_000).toISOString(), created_at: new Date().toISOString() }];
   db.tables.profiles = [{ id: 'member', full_name: 'Ada Obi', email: 'ada@example.com' }];
   db.tables.gym_member_links = [{ id: 'link', gym_id: 'gym', user_id: 'member', is_active: true }];

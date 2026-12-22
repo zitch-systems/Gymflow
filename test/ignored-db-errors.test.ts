@@ -8,9 +8,13 @@ import { describe, expect, it } from 'vitest';
 // yet", "member not found", made-up opening hours. Pages read through
 // lib/load.ts, which throws or says "unknown"; anything else has to look at
 // `error` itself. This finds the reads that do neither.
+//
+// A failed write is just as quiet: "Stop reminders" answered "Done" when nothing
+// had been saved. This also finds the writes whose result is dropped.
 
 const ROOT = path.resolve(__dirname, '..');
-const CHECKED_BY_HELPER = new Set(['load', 'loadAll', 'loadExtra', 'loadPage', 'readBoundedPages', 'everyRow']);
+const CHECKED_BY_HELPER = new Set(['load', 'loadAll', 'loadExtra', 'loadPage', 'readBoundedPages', 'everyRow', 'save', 'saveExtra']);
+const WRITES = new Set(['insert', 'update', 'upsert', 'delete', 'rpc', 'remove', 'upload', 'createUser', 'updateUserById', 'deleteUser']);
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
@@ -43,8 +47,39 @@ function looksAtError(name: ts.BindingName, source: string): boolean {
     || !new RegExp(`\\b${name.text}\\??\\.(?:data|count)\\b`).test(source);
 }
 
-export function ignoredReads(file: string, source = fs.readFileSync(path.join(ROOT, file), 'utf8')): string[] {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const parse = (file: string, source: string) =>
+  ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+
+/** Every name in a chain of calls: db.from('x').delete().eq() is eq, delete, from, db. */
+function chain(node: ts.Node): string[] {
+  if (ts.isCallExpression(node) || ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isVoidExpression(node)) {
+    return chain(node.expression);
+  }
+  if (ts.isPropertyAccessExpression(node)) return [node.name.text, ...chain(node.expression)];
+  return ts.isIdentifier(node) ? [node.text] : [];
+}
+
+/** Writes to the database, the file store or the accounts that stand on their own. */
+export function droppedWrites(file: string, source = read(file)): string[] {
+  const tree = parse(file, source);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isExpressionStatement(node)) {
+      const names = chain(node.expression);
+      const write = names.find((n) => WRITES.has(n));
+      if (write && names.some((n) => ['from', 'rpc', 'auth'].includes(n))) {
+        found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${write}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return found;
+}
+
+export function ignoredReads(file: string, source = read(file)): string[] {
+  const tree = parse(file, source);
   const found: string[] = [];
   const report = (node: ts.Node, table: string) =>
     found.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${table}`);
@@ -77,6 +112,8 @@ export function ignoredReads(file: string, source = fs.readFileSync(path.join(RO
   return found;
 }
 
+const FILES = ['app', 'components', 'lib'].flatMap(sourceFiles);
+
 describe('reads that ignore their own failure', () => {
   it('finds every shape of one', () => {
     const at = (source: string) => ignoredReads('sample.ts', source);
@@ -99,9 +136,28 @@ describe('reads that ignore their own failure', () => {
     expect(at(`const { error } = await db.from('gyms').update({ name });`)).toEqual([]);
   });
 
-  it('has none left in the pages, the API and the components', () => {
-    const files = [...sourceFiles('app'), ...sourceFiles('components')];
-    expect(files.length).toBeGreaterThan(150);
-    expect(files.flatMap((f) => ignoredReads(f))).toEqual([]);
+  it('has none left', () => {
+    expect(FILES.length).toBeGreaterThan(350);
+    expect(FILES.flatMap((f) => ignoredReads(f))).toEqual([]);
   });
+});
+
+describe('writes nobody checks', () => {
+  it('finds one, awaited or not', () => {
+    const at = (source: string) => droppedWrites('sample.ts', source);
+    expect(at(`await db.from('gyms').update({ name }).eq('id', id);`)).toEqual(['sample.ts:1 update']);
+    expect(at(`void db.from('notices').insert({ body });`)).toEqual(['sample.ts:1 insert']);
+    expect(at(`await admin.auth.admin.deleteUser(id);`)).toEqual(['sample.ts:1 deleteUser']);
+    expect(at(`await db.storage.from('logos').remove([path]);`)).toEqual(['sample.ts:1 remove']);
+    expect(at(`await db.rpc('settle', { id });`)).toEqual(['sample.ts:1 rpc']);
+  });
+
+  it('accepts one that is checked, or that goes through a helper', () => {
+    const at = (source: string) => droppedWrites('sample.ts', source);
+    expect(at(`await save(db.from('gyms').update({ name }).eq('id', id));`)).toEqual([]);
+    expect(at(`const { error } = await db.from('gyms').update({ name }).eq('id', id);`)).toEqual([]);
+    expect(at(`formData.delete('id'); jar.delete('session');`)).toEqual([]);
+  });
+
+  it('has none left', () => { expect(FILES.flatMap((f) => droppedWrites(f))).toEqual([]); });
 });

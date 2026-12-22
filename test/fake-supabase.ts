@@ -29,6 +29,7 @@ export function fakeDb() {
   const tables: Record<string, Row[]> = {};
   const functions: Record<string, (args: Row) => unknown> = {};
   const calls: Call[] = [];
+  /** `or` decides which rows match an or() that isn't just a list of eq and is. */
   const settings: { or?: (row: Row, filter: string, on: string) => boolean } = {};
   let failing: { on: string; op?: Op; error: Failure }[] = [];
 
@@ -114,8 +115,12 @@ export function fakeDb() {
         throw new Error(`fake database: not(${op}) is not supported`);
       }),
       or: where('or', (row, filter: string) => {
-        if (!settings.or) throw new Error('fake database: set db.settings.or to say which rows match');
-        return settings.or(row, filter, on);
+        if (settings.or) return settings.or(row, filter, on);
+        return filter.split(',').some((part) => {
+          const [, column, op, value] = /^(\w+)\.(eq|is)\.([\w-]+)$/.exec(part) ?? [];
+          if (!column) throw new Error(`fake database: set db.settings.or to say which rows match ${filter}`);
+          return op === 'eq' ? row[column] != null && String(row[column]) === value : String(row[column] ?? null) === value;
+        });
       }),
       lt: compare('lt', (d) => d < 0), lte: compare('lte', (d) => d <= 0),
       gt: compare('gt', (d) => d > 0), gte: compare('gte', (d) => d >= 0),
