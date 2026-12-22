@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -56,7 +57,7 @@ export async function setGymCommission(_prev: CommissionState, formData: FormDat
     .eq('id', gymId)
     .select('platform_commission_pct, platform_commission_mode, platform_commission_fixed_amount, paystack_subaccount_code')
     .single();
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error) };
   if (!gym) return { ok: false, error: 'That gym no longer exists.' };
 
   const row = gym as {
@@ -178,7 +179,7 @@ export async function setGymStatus(_prev: CommissionState, formData: FormData): 
   const { error: writeErr } = await db!.from('gyms')
     .update({ status: next, updated_at: new Date().toISOString() })
     .eq('id', gymId);
-  if (writeErr) return { ok: false, error: writeErr.message };
+  if (writeErr) return { ok: false, error: friendlyDbError(writeErr) };
 
   logAudit({
     action: next === 'suspended' ? 'gym_suspended' : 'gym_reactivated',
@@ -225,7 +226,7 @@ export async function extendGymTrial(_prev: CommissionState, formData: FormData)
   const { error: writeErr } = await db!.from('gyms')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', gymId);
-  if (writeErr) return { ok: false, error: writeErr.message };
+  if (writeErr) return { ok: false, error: friendlyDbError(writeErr) };
 
   logAudit({
     action: 'gym_trial_extended', table: 'gyms', actorId: admin!.id, gymId, recordId: gymId,
@@ -268,7 +269,7 @@ export async function setGymSubscription(_prev: CommissionState, formData: FormD
       updated_at: new Date().toISOString(),
     })
     .eq('id', gymId);
-  if (writeErr) return { ok: false, error: writeErr.message };
+  if (writeErr) return { ok: false, error: friendlyDbError(writeErr) };
 
   logAudit({
     action: 'gym_subscription_overridden', table: 'gyms', actorId: admin!.id, gymId, recordId: gymId,

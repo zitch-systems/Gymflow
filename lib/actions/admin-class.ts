@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireStaff, MANAGER_ROLES, ADMIN_ROLES } from '@/lib/auth/dal';
@@ -56,7 +57,7 @@ export async function setBookingStatus(_prev: CState, formData: FormData): Promi
     const { data: marked, error } = await supabase.from('class_bookings').update({ status })
       .eq('id', bookingId).eq('gym_id', gym.id).in('status', MARKABLE_BOOKING_STATUSES)
       .select('id');
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!marked?.length) return { ok: false, error: 'This booking was cancelled or moved. Refresh the page.' };
     if (scheduleId) revalidatePath(`/admin/classes/${scheduleId}`);
     return { ok: true, error: null };
@@ -136,11 +137,11 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
           ...(totalChanged || periodChanged ? { paystack_plan_code_trainer: null } : {}),
           ...(priceChanged || periodChanged ? { paystack_plan_code: null } : {}),
         }).eq('id', id).eq('gym_id', gym.id);
-      if (error) return { ok: false, error: error.message };
+      if (error) return { ok: false, error: friendlyDbError(error) };
     } else {
       const { error } = await supabase.from('membership_plans')
         .insert({ gym_id: gym.id, name, price, duration_days, duration_months, currency: 'NGN', is_active: isActive, ...addon });
-      if (error) return { ok: false, error: error.message };
+      if (error) return { ok: false, error: friendlyDbError(error) };
     }
     logAudit({ action: id ? 'plan_updated' : 'plan_created', table: 'membership_plans', actorId: user.id, gymId: gym.id, recordId: id, values: { name, price, duration_days, duration_months, ...addon } });
     // Every member-facing surface that reads membership_plans (price, name,
@@ -192,14 +193,14 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     const classId = (globalThis.crypto as Crypto).randomUUID();
     const { error: cErr } = await supabase.from('classes')
       .insert({ id: classId, gym_id: gym.id, name, category, max_capacity: capacity, duration_minutes: duration, is_active: true });
-    if (cErr) return { ok: false, error: cErr.message };
+    if (cErr) return { ok: false, error: friendlyDbError(cErr) };
     const rows = days.map((day_of_week) => ({ gym_id: gym.id, class_id: classId, day_of_week, start_time: startTime, end_time: endTime, room, is_active: true }));
     const { error: sErr } = await supabase.from('class_schedules').insert(rows);
     if (sErr) {
       // Don't leave a class with no sessions behind: it would show in the list
       // with an empty timetable and a retry would create a second one.
       await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
-      return { ok: false, error: sErr.message };
+      return { ok: false, error: friendlyDbError(sErr) };
     }
     logAudit({ action: 'class_created', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, days, startTime } });
     // Member class list and any deep-link class page need to re-render or the
@@ -236,15 +237,15 @@ export async function updateClass(_prev: CState, formData: FormData): Promise<CS
     const supabase = await createClient();
     const { error: cErr } = await supabase.from('classes')
       .update({ name, category, max_capacity: capacity, duration_minutes: duration }).eq('id', classId).eq('gym_id', gym.id);
-    if (cErr) return { ok: false, error: cErr.message };
+    if (cErr) return { ok: false, error: friendlyDbError(cErr) };
     if (scheduleId) {
       const { error: sErr } = await supabase.from('class_schedules')
         .update({ day_of_week: dow, start_time: startTime, end_time: endTime, room }).eq('id', scheduleId).eq('gym_id', gym.id);
-      if (sErr) return { ok: false, error: sErr.message };
+      if (sErr) return { ok: false, error: friendlyDbError(sErr) };
     } else {
       const { error: sErr } = await supabase.from('class_schedules')
         .insert({ gym_id: gym.id, class_id: classId, day_of_week: dow, start_time: startTime, end_time: endTime, room, is_active: true });
-      if (sErr) return { ok: false, error: sErr.message };
+      if (sErr) return { ok: false, error: friendlyDbError(sErr) };
     }
     logAudit({ action: 'class_updated', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, dow, startTime } });
     revalidatePath('/classes');
@@ -348,7 +349,7 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
 
     await supabase.from('class_schedules').delete().eq('class_id', classId).eq('gym_id', gym.id);
     const { error } = await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'class_deleted', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId });
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');

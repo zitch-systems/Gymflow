@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -76,7 +77,7 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
       if (!checked.ok) return { ok: false, error: checked.error };
       const path = `${gym.id}/equipment/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${checked.ext}`;
       const { error: upErr } = await storage.storage.from('gym-assets').upload(path, photo, { contentType: checked.contentType, upsert: true });
-      if (upErr) return { ok: false, error: upErr.message };
+      if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
       patch.photo_url = storage.storage.from('gym-assets').getPublicUrl(path).data.publicUrl;
     } else if (removePhoto) {
       patch.photo_url = null;
@@ -94,7 +95,7 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
     const { error } = id
       ? await supabase.from('equipment').update(payload).eq('id', id).eq('gym_id', gym.id)
       : await supabase.from('equipment').insert({ gym_id: gym.id, ...payload });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (oldPhotoPath && oldPhotoPath !== storagePathFromPublicUrl(patch.photo_url)) {
       try { await storage.storage.from('gym-assets').remove([oldPhotoPath]); } catch { /* orphan tolerable */ }
     }
@@ -114,7 +115,7 @@ export async function deleteEquipment(_prev: FState, fd: FormData): Promise<FSta
     const { user, gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();
     const { error } = await supabase.from('equipment').delete().eq('id', id).eq('gym_id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'equipment_deleted', table: 'equipment', actorId: user.id, gymId: gym.id, recordId: id });
   } catch (e) {
     unstable_rethrow(e);
@@ -142,7 +143,7 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
       expense_date: cleanDate(fd.get('expense_date')) ?? watDateISO(),
       created_by: user.id,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'expense_logged', table: 'expenses', actorId: user.id, gymId: gym.id, values: { category, amount } });
   } catch (e) {
     unstable_rethrow(e);

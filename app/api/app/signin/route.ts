@@ -24,7 +24,11 @@ export async function POST(req: Request) {
   const email = String(body.email ?? '').trim().toLowerCase();
   const password = String(body.password ?? '');
   if (!code) return json({ error: 'Enter your gym code.' }, 400);
-  if (!EMAIL_RE.test(email) || !password) return json({ error: 'Enter your email and password.' }, 400);
+  // Bounded like signup and account deletion: an unbounded email would also
+  // become an unbounded rate-limit key.
+  if (!EMAIL_RE.test(email) || email.length > 254 || !password || password.length > 1024) {
+    return json({ error: 'Enter your email and password.' }, 400);
+  }
 
   const ip = await clientIp();
   const [ipOk, emailOk] = await Promise.all([

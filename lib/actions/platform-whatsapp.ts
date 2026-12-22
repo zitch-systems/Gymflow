@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -55,7 +56,7 @@ export async function setGymChannelFlag(_prev: ChannelState, formData: FormData)
   const { error } = await db
     .from('gym_whatsapp_settings')
     .upsert({ gym_id: gymId, [flag]: value, updated_at: new Date().toISOString() } as never, { onConflict: 'gym_id' });
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error) };
 
   logAudit({
     action: 'gym_whatsapp_flag_set', table: 'gym_whatsapp_settings',

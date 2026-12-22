@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/lib/auth/dal';
@@ -148,9 +149,9 @@ export async function inviteStaff(_prev: StaffState, formData: FormData): Promis
   // Profile (role + gym) — only for the brand-new account we just minted.
   // full_name is GENERATED in the DB — write split parts.
   const { error: pErr } = await admin.from('profiles').upsert({ id: uid, user_id: uid, email, ...splitName(fullName), role: PROFILE_ROLE[role], gym_id: gymId });
-  if (pErr) return { ok: false, error: pErr.message };
+  if (pErr) return { ok: false, error: friendlyDbError(pErr) };
   const { error: lErr } = await admin.from('gym_staff_links').insert({ user_id: uid, gym_id: gymId, role: role as never, is_active: true });
-  if (lErr) return { ok: false, error: lErr.message };
+  if (lErr) return { ok: false, error: friendlyDbError(lErr) };
 
   logAudit({ action: 'staff_added', table: 'gym_staff_links', actorId, gymId, recordId: uid, values: { email, role } });
 
@@ -301,7 +302,7 @@ export async function setStaffActive(_prev: StaffState, formData: FormData): Pro
   // Every link: suspending one role while another stays active would leave
   // the person signed in to this gym's admin anyway.
   const { error } = await admin.from('gym_staff_links').update({ is_active: active }).in('id', read.links.map((l) => l.id));
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error) };
   if (!active) {
     // End every currently elevated session for the suspended account. The
     // inactive link already denies immediately; this also prevents a proof
@@ -357,7 +358,7 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   const link = read.links[0];
 
   const { error } = await admin.from('gym_staff_links').update({ role: role as never }).eq('id', link.id);
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyDbError(error) };
   // Keep the account's profile role aligned for this gym (only if the profile
   // points at this gym — never touch a profile that belongs elsewhere).
   await admin.from('profiles').update({ role: PROFILE_ROLE[role] as never }).eq('id', targetUserId).eq('gym_id', gymId);
@@ -431,7 +432,10 @@ export async function resetStaffPassword(_prev: StaffState, formData: FormData):
   const contact = await getContact(admin, targetUserId);
   const pwd = tempPassword();
   const { error } = await admin.auth.admin.updateUserById(targetUserId, { password: pwd });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    console.error('[admin-staff] password reset failed', JSON.stringify({ status: (error as { status?: number }).status ?? null }));
+    return { ok: false, error: 'We couldn’t reset that password. Please try again.' };
+  }
 
   logAudit({ action: 'staff_password_reset', table: 'gym_staff_links', actorId, gymId, recordId: targetUserId });
 

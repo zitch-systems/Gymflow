@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
@@ -113,7 +114,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
       const { error } = await db.from('payout_change_requests').update({
         status: 'rejected', reject_reason: rejectReason, reviewed_by: adminUser.id, reviewed_at: new Date().toISOString(),
       } as never).eq('id', r.id);
-      if (error) return { ok: false, error: error.message };
+      if (error) return { ok: false, error: friendlyDbError(error) };
       logAudit({ action: 'payout_request_rejected', table: 'payout_change_requests', actorId: adminUser.id, gymId: r.gym_id, recordId: r.id, values: { reject_reason: rejectReason } });
       // Payouts stay paused until they send valid details, and the reason is
       // the only thing that stops them resubmitting the same account.
@@ -136,7 +137,7 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
     };
     if (allowNameMismatch) gymPatch.payout_name_match_override = true;
     const { error: uErr } = await db.from('gyms').update(gymPatch as never).eq('id', r.gym_id);
-    if (uErr) return { ok: false, error: uErr.message };
+    if (uErr) return { ok: false, error: friendlyDbError(uErr) };
 
     if (process.env.PAYSTACK_SECRET_KEY) {
       const sub = await createSubaccount({
@@ -147,13 +148,13 @@ export async function reviewPayoutRequest(_prev: ReviewPayoutState, formData: Fo
       });
       if (!sub.ok) return { ok: false, error: `Bank saved, but connecting payouts failed: ${sub.error}` };
       const { error: scErr } = await db.from('gyms').update({ paystack_subaccount_code: sub.subaccountCode }).eq('id', r.gym_id);
-      if (scErr) return { ok: false, error: scErr.message };
+      if (scErr) return { ok: false, error: friendlyDbError(scErr) };
     }
 
     const { error: doneErr } = await db.from('payout_change_requests').update({
       status: 'approved', allow_name_mismatch: allowNameMismatch, reviewed_by: adminUser.id, reviewed_at: new Date().toISOString(),
     } as never).eq('id', r.id);
-    if (doneErr) return { ok: false, error: doneErr.message };
+    if (doneErr) return { ok: false, error: friendlyDbError(doneErr) };
 
     logAudit({ action: 'payout_request_approved', table: 'payout_change_requests', actorId: adminUser.id, gymId: r.gym_id, recordId: r.id, values: { allow_name_mismatch: allowNameMismatch } });
     await mailPayoutReview(db, r, true, null);
@@ -234,7 +235,7 @@ export async function updateGym(_prev: GymSaveState, formData: FormData): Promis
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const supabase = await createClient();
     const { error } = await supabase.from('gyms').update(patch as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'gym_updated', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: patch });
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
@@ -281,7 +282,7 @@ export async function updateMarketing(_prev: GymSaveState, formData: FormData): 
     const supabase = await createClient();
     const value = Object.keys(integrations).length ? integrations : null;
     const { error } = await supabase.from('gyms').update({ integrations: value } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'gym_integrations_updated', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: integrations });
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* stale-cache tolerable */ }
     return { ok: true, error: null };
@@ -328,11 +329,11 @@ export async function uploadGymPhotos(_prev: GymSaveState, formData: FormData): 
       if (!checked.ok) return { ok: false, error: checked.error };
       const path = `${gym.id}/gallery/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${checked.ext}`;
       const { error: upErr } = await storage.storage.from('gym-assets').upload(path, file, { contentType: checked.contentType, upsert: true });
-      if (upErr) return { ok: false, error: upErr.message };
+      if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
       added.push(storage.storage.from('gym-assets').getPublicUrl(path).data.publicUrl);
     }
     const { error } = await supabase.from('gyms').update({ gallery_urls: [...existing, ...added] } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'gym_photos_added', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: { count: added.length } });
     try { revalidatePath('/admin/settings'); revalidatePath(`/g/${gym.slug}`); } catch { /* tolerable */ }
     return { ok: true, error: null };
@@ -356,7 +357,7 @@ export async function removeGymPhoto(_prev: GymSaveState, formData: FormData): P
     if (!existing.includes(url)) return { ok: false, error: 'That photo is no longer in your gallery. Refresh the page.' };
     const next = existing.filter((u) => u !== url);
     const { error } = await supabase.from('gyms').update({ gallery_urls: next } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     // Best-effort storage cleanup, and only under this gym's gallery folder.
     const path = storagePathFromPublicUrl(url);
     if (path && path.startsWith(`${gym.id}/gallery/`) && !path.includes('..')) {
@@ -430,7 +431,7 @@ export async function saveBusinessHours(_prev: GymSaveState, formData: FormData)
       p_gym: gym.id,
       p_rows: rows,
     } as never);
-    if (saveErr) return { ok: false, error: saveErr.message };
+    if (saveErr) return { ok: false, error: friendlyDbError(saveErr) };
     logAudit({ action: 'business_hours_updated', table: 'business_hours', actorId: user.id, gymId: gym.id, recordId: gym.id });
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     revalidatePath(`/g/${gym.slug}`);
@@ -457,7 +458,7 @@ export async function updateNotifications(_prev: GymSaveState, formData: FormDat
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const supabase = await createClient();
     const { error } = await supabase.from('gyms').update(patch as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'notifications_updated', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: patch });
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
@@ -489,10 +490,10 @@ export async function uploadLogo(_prev: GymSaveState, formData: FormData): Promi
     const storage = storageWriter(supabase);
     const path = `${gym.id}/logo-${Date.now()}.${checked.ext}`;
     const { error: upErr } = await storage.storage.from('gym-assets').upload(path, file, { contentType: checked.contentType, upsert: true });
-    if (upErr) return { ok: false, error: upErr.message };
+    if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
     const { data: pub } = storage.storage.from('gym-assets').getPublicUrl(path);
     const { error } = await supabase.from('gyms').update({ logo_url: pub.publicUrl } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     // The timestamped path never overwrites — delete the object the new logo
     // replaces so re-uploads don't accumulate orphans. Best-effort.
     const oldPath = storagePathFromPublicUrl((gym as { logo_url?: string | null }).logo_url);
@@ -537,11 +538,11 @@ export async function uploadCacCertificate(_prev: GymSaveState, formData: FormDa
     const ext = CAC_EXT[file.type] ?? 'pdf';
     const path = `${gym.id}/cac-certificate-${Date.now()}.${ext}`;
     const { error: upErr } = await supabase.storage.from('gym-docs').upload(path, file, { contentType: file.type, upsert: false });
-    if (upErr) return { ok: false, error: upErr.message };
+    if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
 
     const prevPath = (await getGymPrivateSettings(gym.id))?.cac_certificate_path ?? null;
     const { error } = await supabase.from('gyms').update({ cac_certificate_path: path } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
 
     // Drop the document this one replaces — a superseded certificate is a
     // liability to keep, not an asset. Best-effort.
@@ -595,7 +596,7 @@ export async function updateFreezePolicy(_prev: GymSaveState, formData: FormData
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const supabase = await createClient();
     const { error } = await supabase.from('gyms').update({ member_freeze_enabled: enabled }).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'gym_updated', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: { member_freeze_enabled: enabled } });
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     revalidatePath('/dashboard/profile');
@@ -617,7 +618,7 @@ export async function updateBranding(_prev: GymSaveState, formData: FormData): P
     const supabase = await createClient();
     // brand_color isn't in the generated types yet — cast to keep tsc happy.
     const { error } = await supabase.from('gyms').update({ brand_color: color } as never).eq('id', gym.id);
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
     try { revalidatePath('/admin/settings'); } catch { /* stale-cache tolerable — don't fail the action */ }
     try { revalidatePath('/dashboard', 'layout'); } catch { /* member-app cache is idempotent */ }
     return { ok: true, error: null };

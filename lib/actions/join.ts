@@ -1,5 +1,6 @@
 'use server';
 
+import { friendlyDbError } from '@/lib/db-error';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -40,7 +41,7 @@ async function provisionMember(params: { userId: string; email: string; gymId: s
     const { error } = await admin.from('profiles').insert({
       id: params.userId, user_id: params.userId, email: params.email, ...splitName(params.fullName), phone: params.phone ?? null, role: 'member', gym_id: params.gymId,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error) };
   } else if (params.phone && !(profile as { phone?: string | null }).phone) {
     // Existing profile with no phone on file (e.g. a prior partial signup) — backfill it.
     await admin.from('profiles').update({ phone: params.phone }).eq('id', params.userId);
@@ -50,7 +51,7 @@ async function provisionMember(params: { userId: string; email: string; gymId: s
     user_id: params.userId, member_id: params.userId, gym_id: params.gymId,
     is_active: true, status: 'active', onboarding_method: 'join_link', joined_at: new Date().toISOString(),
   });
-  if (linkErr) return { ok: false, error: linkErr.message };
+  if (linkErr) return { ok: false, error: friendlyDbError(linkErr) };
   return { ok: true, created: true };
 }
 
