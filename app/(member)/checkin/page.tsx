@@ -1,16 +1,16 @@
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load } from '@/lib/load';
-import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { CheckinClient, type VisitRow } from './checkin-client';
 
 export const metadata = { title: 'Check in' };
 export const dynamic = 'force-dynamic';
 
 // Check-in / check-out. The server resolves whether the member has an open
-// visit today (checked in, not yet out) so the client renders the right
-// direction immediately — including for the door QR's ?via=qr auto-run — and
-// loads recent visit history to show under the actions.
+// visit (checked in, not yet out) so the client renders the right direction
+// immediately — including for the door QR's ?via=qr auto-run — and loads recent
+// visit history to show under the actions. Someone who came in before midnight
+// is still inside, so the day of the visit doesn't matter.
 export default async function CheckinPage() {
   const { user, gym } = await requireMember();
   const supabase = await createClient();
@@ -22,8 +22,7 @@ export default async function CheckinPage() {
     .limit(15));
 
   const history = (recent ?? []) as VisitRow[];
-  const dayStartIso = watDayStartUtc(watDateISO());
-  const open = history.find((c) => c.status === 'active' && !c.checked_out_at && (c.checked_in_at ?? '') >= dayStartIso) ?? null;
+  const open = history.find((c) => c.status === 'active' && !c.checked_out_at) ?? null;
 
   return (
     <CheckinClient

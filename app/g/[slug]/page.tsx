@@ -18,7 +18,7 @@ import { ROOT_DOMAIN } from '@/lib/tenant';
 import { ldJson } from '@/lib/ld-json';
 import { accentVars } from '@/lib/accent';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
-import { monthlyEquivalent, planPeriodLabel, renewsEvery } from '@/lib/plan-duration';
+import { monthlyEquivalent, planBadges, planPeriodLabel, priceFrom, renewsEvery } from '@/lib/plan-duration';
 import { LogoMark } from '@/components/ui/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { InstallCards } from '@/components/gym/install-cards';
@@ -88,8 +88,7 @@ const initial = (s: string) => (s.trim()[0] ?? '?').toUpperCase();
  *  narrow wrapper instead. */
 type RpcClient = { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }> };
 
-/** Monthly-equivalent price, so "from ₦X/mo" compares a 12-month plan against a
- *  monthly one honestly (§3: lowest PER MONTH, not the cheapest total). */
+/** What a plan comes to per month, shown under the price of a longer one. */
 function perMonth(p: Plan): number | null {
   if (p.price == null) return null;
   if (!(Number(p.duration_days) > 0 || Number(p.duration_months) > 0)) return null;
@@ -242,16 +241,11 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([gym.name, gym.address, gym.city, gym.state].filter(Boolean).join(', '))}`
     : null;
 
-  // Hero facts + the sticky bar's price all come off the true cheapest per-month.
-  const monthly = plans.map(perMonth).filter((v): v is number => v != null && v > 0);
-  const fromPrice = monthly.length ? Math.min(...monthly) : null;
-  // No is_popular column, so the flag is DERIVED from price rather than invented:
-  // the plan with the lowest cost per month, and only when there's a choice.
-  const bestId = (() => {
-    const priced = plans.map((p) => ({ id: p.id, m: perMonth(p) })).filter((x): x is { id: string; m: number } => x.m != null && x.m > 0);
-    if (priced.length < 2) return null;
-    return priced.reduce((a, b) => (b.m < a.m ? b : a)).id;
-  })();
+  // Hero facts and the sticky bar both show the lowest price per month (§3), not
+  // the cheapest total. "Best value" is worked out the same way, for the public
+  // page and the members' renew page alike.
+  const from = priceFrom(plans);
+  const badges = planBadges(plans);
 
   // ── Live occupancy (§4). Hidden entirely for a gym with no capacity set or no
   // check-in history — "0 of 120" is a worse signal than no signal. ──
@@ -282,6 +276,10 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
 
   const canonical = `https://${gym.slug}.${ROOT_DOMAIN}/`;
   const openDays = hours.filter((h) => !h.is_closed && h.open_time);
+  // What the gym actually charges, lowest to highest. Worked out per month, a
+  // ₦4,000 day pass told Google the gym costs up to ₦121,750.
+  const prices = plans.map((p) => Number(p.price)).filter((v) => v > 0);
+  const [low, high] = [Math.min(...prices), Math.max(...prices)].map(fmtNaira);
   // ExerciseGym + real opening hours. No aggregateRating: this gym has no review
   // data, and inventing one is exactly what §6 forbids.
   const gymLd = ldJson({
@@ -296,7 +294,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     address: (gym.address || gym.city)
       ? { '@type': 'PostalAddress', streetAddress: gym.address || undefined, addressLocality: gym.city || undefined, addressRegion: gym.state || undefined, addressCountry: 'NG' }
       : undefined,
-    priceRange: monthly.length ? `${fmtNaira(Math.round(Math.min(...monthly)))}–${fmtNaira(Math.round(Math.max(...monthly)))}` : undefined,
+    priceRange: prices.length ? (low === high ? low : `${low}–${high}`) : undefined,
     openingHoursSpecification: openDays.map((h) => ({
       '@type': 'OpeningHoursSpecification',
       dayOfWeek: DAYS[h.day_of_week],
@@ -425,8 +423,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
             <Link href="/login">Log in to your membership <ArrowRight strokeWidth={2} aria-hidden="true" /></Link>
           </p>
           <dl className="hero-facts">
-            {fromPrice != null && (
-              <div className="fact"><dt>Membership from</dt><dd><span>{fmtNaira(Math.round(fromPrice))}</span><small> /mo</small></dd></div>
+            {from && (
+              <div className="fact"><dt>Membership from</dt><dd><span>{fmtNaira(from.amount)}</span><small> {from.per}</small></dd></div>
             )}
             {gym.day_pass_price != null && (
               <div className="fact"><dt>Day pass</dt><dd>{fmtNaira(Number(gym.day_pass_price))}</dd></div>
@@ -516,7 +514,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
               {plans.map((p) => {
                 const feats = Array.isArray(p.features) ? (p.features as unknown[]).filter((f): f is string => typeof f === 'string').slice(0, 5) : [];
                 const pm = perMonth(p);
-                const best = p.id === bestId;
+                const best = badges.get(p.id)?.best ?? false;
                 return (
                   <div className={`plan${best ? ' pop' : ''}`} key={p.id}>
                     {best && <span className="tag">Best value</span>}
@@ -862,10 +860,10 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
       )}
 
       {/* ── STICKY JOIN BAR (≤760px) ── */}
-      {fromPrice != null && (
+      {from && (
         <aside className="joinbar" aria-label={`Join ${gym.name}`}>
           <span className="pr">
-            <strong>From {fmtNaira(Math.round(fromPrice))}/mo</strong>
+            <strong>From {fmtNaira(from.amount)}{from.per}</strong>
             <small>{gym.joining_fee != null && Number(gym.joining_fee) === 0 ? 'No joining fee · ' : ''}cancel anytime</small>
           </span>
           <a href={joinCta} className="b b-acc b-sm">Join now</a>

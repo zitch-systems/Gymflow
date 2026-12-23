@@ -4,7 +4,7 @@ import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
 import { daysLeft, daysUntilDate, endsInPhrase, fmtDate, watDateISO } from '@/lib/format';
-import { membershipDisplayState } from '@/lib/membership-display';
+import { bookedFreeze, membershipDisplayState } from '@/lib/membership-display';
 import { RenewPicker, type Plan } from './renew-picker';
 
 export const metadata = { title: 'Renew membership' };
@@ -18,7 +18,7 @@ export default async function RenewPage() {
       .select('id, name, price, duration_days, duration_months, description, trainer_addon_enabled, trainer_addon_price')
       .eq('gym_id', gym.id).eq('is_active', true).order('price', { ascending: true }),
     supabase.from('member_subscriptions')
-      .select('start_date, end_date, plan_id, status, auto_debit_enabled, membership_plans(name)')
+      .select('start_date, end_date, plan_id, status, pause_start, pause_end, auto_debit_enabled, membership_plans(name)')
       .eq('member_id', user.id).eq('gym_id', gym.id).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
       .order('end_date', { ascending: false }).limit(1).maybeSingle(),
   ]);
@@ -37,7 +37,7 @@ export default async function RenewPage() {
       : displayState === 'frozen'
         ? `Your ${curPlan ?? 'membership'} is frozen. A payment adds another period after your current term.`
         : displayState === 'freeze_pending'
-          ? `Your freeze request is pending. A payment adds another period after your current term.`
+          ? `Your ${curPlan ?? 'membership'} ends ${endsInPhrase(daysUntilDate(sub!.end_date))}, and the gym is deciding on your freeze. A payment adds another period after that.`
           : `Pick a plan to start training at ${gym.name}.`;
 
   return (
@@ -58,6 +58,7 @@ export default async function RenewPage() {
           currentEnd={displayState && displayState !== 'expired' ? (sub?.end_date ?? null) : null}
           currentStart={sub?.start_date ?? null}
           scheduled={displayState === 'scheduled'}
+          frozen={displayState === 'frozen' || (displayState === 'active' && bookedFreeze(sub) !== null)}
           currentPlanId={sub?.plan_id ?? null}
           autoRenewOn={sub?.auto_debit_enabled === true}
         />

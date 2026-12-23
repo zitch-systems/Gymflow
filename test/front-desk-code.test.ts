@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { watDateISO } from '@/lib/format';
+import { fmtDate, watDateISO } from '@/lib/format';
 import { fakeDb } from './fake-supabase';
 
 // The six-digit code a member reads out at the desk. Each one works once, so it
@@ -56,6 +56,8 @@ describe('entering a member’s code', () => {
   it.each([
     ['whose membership has ended', () => { db.tables.member_subscriptions[0].end_date = day(-1); }, 'Ada Obi’s membership isn’t active. Renew before checking in.'],
     ['who is suspended', () => { db.tables.gym_member_links[0].is_active = false; }, 'Ada Obi is suspended. Reactivate them before checking in.'],
+    ['whose membership is frozen', () => { Object.assign(db.tables.member_subscriptions[0], { status: 'paused', pause_end: day(5) }); },
+      `Ada Obi’s membership is frozen until ${fmtDate(day(5))}. Resume it on their page before checking them in.`],
   ])('keeps the code of a member %s', async (_who, change, error) => {
     change();
     expect(await enter()).toEqual({ ok: false, error });

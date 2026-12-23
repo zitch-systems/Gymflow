@@ -13,6 +13,8 @@ import { load, loadAll, loadExtra, save, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName, normalizeNgPhone, firstName, fmtDate, daysLeft, watDateISO } from '@/lib/format';
+import { ADMITTING_STATUSES, membershipDisplayState } from '@/lib/membership-display';
+import { entryToday, untilPhrase } from '@/lib/membership-entry';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { deliverDoorEvent } from '@/lib/notify';
 import {
@@ -80,19 +82,15 @@ async function planFor(supabase: SupabaseClient, gymId: string, planId: string |
   return data ? { name: (data.name as string | null) ?? null, price: Number(data.price ?? 0) } : null;
 }
 
-// True when the member has an active subscription that hasn't expired today
-// (WAT). Mirrors the gate in selfCheckIn (lib/actions/checkin.ts) so a lapsed
-// membership can't sneak in through the front-desk code or manual check-in.
-//
-// Throws when it can't be read: "Renew before checking in" turned paid-up
-// members away at the desk.
-async function hasActiveSub(supabase: SupabaseClient, gymId: string, memberId: string) {
-  const { data: sub } = await load(supabase
-    .from('member_subscriptions').select('end_date')
-    .eq('gym_id', gymId).eq('member_id', memberId).in('status', ['active', 'past_due'])
-    .lte('start_date', watDateISO())
-    .order('end_date', { ascending: false }).limit(1).maybeSingle());
-  return Boolean(sub && (sub.end_date ?? '') >= watDateISO());
+// Why the desk can't let a member in today, or null when it can. The same rule
+// as the member's own check-in, so an ended membership can't slip in through a
+// front-desk code or a manual check-in.
+async function entryRefusal(supabase: SupabaseClient, gymId: string, memberId: string, whose: string): Promise<string | null> {
+  const entry = await entryToday(supabase, gymId, memberId);
+  if (entry.allowed) return null;
+  return entry.frozen
+    ? `${whose} membership is frozen${untilPhrase(entry.until)}. Resume it on their page before checking them in.`
+    : `${whose} membership isn’t active. Renew before checking in.`;
 }
 
 // Days left on the active subscription, for the WhatsApp check-in confirmation.
@@ -101,7 +99,7 @@ async function hasActiveSub(supabase: SupabaseClient, gymId: string, memberId: s
 async function daysLeftFor(supabase: SupabaseClient, gymId: string, memberId: string): Promise<number | null> {
   const sub = await loadExtra('the days left for a check-in message', supabase
     .from('member_subscriptions').select('end_date')
-    .eq('gym_id', gymId).eq('member_id', memberId).in('status', ['active', 'past_due'])
+    .eq('gym_id', gymId).eq('member_id', memberId).in('status', [...ADMITTING_STATUSES])
     .lte('start_date', watDateISO())
     .order('end_date', { ascending: false }).limit(1).maybeSingle());
   const end = (sub?.data as { end_date: string | null } | null | undefined)?.end_date ?? null;
@@ -152,9 +150,8 @@ export async function manualCheckIn(_prev: ActionState, formData: FormData): Pro
       revalidatePath('/admin/staff-checkin');
       return { ok: true, error: null, message: 'Already checked in.' };
     }
-    if (!(await hasActiveSub(supabase, gymId, memberId))) {
-      return { ok: false, error: 'Membership isn’t active. Renew before checking in.' };
-    }
+    const refused = await entryRefusal(supabase, gymId, memberId, 'This');
+    if (refused) return { ok: false, error: refused };
     const { error } = await supabase.from('check_ins').insert({
       gym_id: gymId, member_id: memberId,
       checked_in_at: new Date().toISOString(), status: 'active', check_in_method: 'front_desk',
@@ -230,9 +227,8 @@ export async function redeemCheckinCode(_prev: ActionState, formData: FormData):
     if (!open && link && link.is_active === false) {
       return { ok: false, error: `${name} is suspended. Reactivate them before checking in.` };
     }
-    if (!open && !(await hasActiveSub(supabase, gym.id, memberId))) {
-      return { ok: false, error: `${name}’s membership isn’t active. Renew before checking in.` };
-    }
+    const refused = open ? null : await entryRefusal(supabase, gym.id, memberId, `${name}’s`);
+    if (refused) return { ok: false, error: refused };
 
     const { data: burned } = await save(supabase.from('checkin_codes')
       .update({ used_at: nowIso }).eq('id', match.id).is('used_at', null).select('id'));
@@ -525,54 +521,72 @@ export async function assignTrainer(_prev: ActionState, formData: FormData): Pro
   if (!clearing && !UUID_RE.test(instructorId)) return { ok: false, error: 'Choose a trainer.' };
   try {
     const { gymId, supabase, actorId } = await ctx(memberId);
+    const today = watDateISO();
 
-    // The subscription the trainer time was bought on. It carries the period the
-    // pairing should cover, and its trainer_addon flag is the receipt that the
-    // member paid for a trainer at all.
+    // The membership the trainer time was bought with. Its trainer_addon flag is
+    // the receipt that the member paid for a trainer at all.
     const { data: sub } = await load(supabase
       .from('member_subscriptions')
-      .select('id, start_date, end_date, trainer_addon')
+      .select('id, status, start_date, end_date, trainer_addon')
       .eq('gym_id', gymId).eq('member_id', memberId)
       .order('end_date', { ascending: false }).limit(1).maybeSingle());
-    if (!sub?.trainer_addon) {
-      return { ok: false, error: 'This member hasn’t paid for the private trainer add-on.' };
-    }
 
-    // Instructors only, active only. A member matched to a coach who no longer
-    // works here is worse than an unmatched one: it looks handled.
+    const admin = createAdminClient() as unknown as SupabaseClient;
+    let matched: string | null = null;
     if (!clearing) {
+      const over = !sub || membershipDisplayState({
+        status: sub.status, startDate: sub.start_date, daysRemaining: daysLeft(sub.end_date), today,
+      }) === 'expired';
+      let until = sub?.trainer_addon && !over ? sub.end_date : null;
+      if (!until) {
+        // Renewed without a trainer before the time they had paid for was up:
+        // what is left of it can still move to another coach.
+        const { data: running } = await load(supabase.from('instructor_subscriptions')
+          .select('end_date').eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active').gte('end_date', today)
+          .order('end_date', { ascending: false }).limit(1).maybeSingle());
+        until = running?.end_date ?? null;
+      }
+      if (!until) {
+        return { ok: false, error: sub?.trainer_addon
+          ? 'This membership has ended. You can match them with a trainer once they renew with one.'
+          : 'This member hasn’t paid for the private trainer add-on.' };
+      }
+
+      // Instructors only, active only. A member matched to a coach who no longer
+      // works here is worse than an unmatched one: it looks handled.
       const { data: staff } = await load(supabase.from('gym_staff_links')
         .select('user_id').eq('gym_id', gymId).eq('user_id', instructorId)
         .eq('role', 'instructor').eq('is_active', true).maybeSingle());
       if (!staff) return { ok: false, error: 'That trainer isn’t an active instructor at this gym.' };
-    }
 
-    const admin = createAdminClient() as unknown as SupabaseClient;
-
-    // One live pairing per member per gym. Retiring the old one before writing
-    // the new keeps a re-assignment from paying two coaches for one member.
-    const { error: clearErr } = await admin.from('instructor_subscriptions')
-      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active');
-    if (clearErr) return { ok: false, error: friendlyDbError(clearErr) };
-
-    if (!clearing) {
-      const { error: insErr } = await admin.from('instructor_subscriptions').insert({
+      const { data: added, error: insErr } = await admin.from('instructor_subscriptions').insert({
         gym_id: gymId, instructor_id: instructorId, member_id: memberId,
-        status: 'active', start_date: sub.start_date, end_date: sub.end_date,
+        // From today, not from the day the membership began: this coach wasn't
+        // training them before now.
+        status: 'active', start_date: sub && sub.start_date > today ? sub.start_date : today, end_date: until,
         // amount_paid drives the coach's payout balance, and this action moves
         // no money — the member already paid the gym at checkout. Leave it at 0
         // and let the gym settle with the coach through the payout queue.
         amount_paid: 0,
-      });
+      }).select('id').single();
       if (insErr) return { ok: false, error: friendlyDbError(insErr) };
+      matched = added.id as string;
     }
+
+    // One live pairing per member per gym. The new one is saved first: the other
+    // way round, a failure in between left the member with no trainer at all.
+    let previous = admin.from('instructor_subscriptions')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active');
+    if (matched) previous = previous.neq('id', matched);
+    const { error: clearErr } = await previous;
+    if (clearErr) return { ok: false, error: friendlyDbError(clearErr) };
 
     logAudit({
       action: clearing ? 'member_trainer_unassigned' : 'member_trainer_assigned',
       table: 'instructor_subscriptions',
       actorId, gymId, recordId: memberId,
-      values: { instructor_id: clearing ? null : instructorId, member_subscription_id: sub.id },
+      values: { instructor_id: clearing ? null : instructorId, member_subscription_id: sub?.id ?? null },
     });
 
     revalidatePath(`/admin/members/${memberId}`);

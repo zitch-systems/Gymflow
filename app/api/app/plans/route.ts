@@ -59,7 +59,7 @@ export async function GET(req: Request) {
         trainer_addon: offersTrainer(p)
           ? { available: true, price: trainerAddonPrice(p), total_with_trainer: planTotalPrice(p, true) }
           : { available: false, price: 0, total_with_trainer: Number(p.price ?? 0) },
-        is_current: displayState === 'active' && sub?.plan_id === p.id,
+        is_current: (displayState === 'active' || displayState === 'freeze_pending') && sub?.plan_id === p.id,
         is_scheduled: displayState === 'scheduled' && sub?.plan_id === p.id,
       })),
       current: sub

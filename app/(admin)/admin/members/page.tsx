@@ -71,7 +71,7 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
       id: member.memberId, name, email: member.email ?? '—', initial: name.charAt(0).toUpperCase(),
       plan: member.planName ?? '—', status, bucket,
       joined: member.joinedAt ? fmtDate(member.joinedAt) : '—',
-      ends: member.displayState === 'active' && member.endDate
+      ends: (member.displayState === 'active' || member.displayState === 'freeze_pending') && member.endDate
         ? (remaining <= 7 ? endsInPhrase(daysUntilDate(member.endDate)) : fmtDate(member.endDate))
         : member.displayState === 'scheduled' && member.startDate ? `starts ${fmtDate(member.startDate)}` : '—',
       value: member.planPrice !== null ? fmtNaira(member.planPrice) : '—',

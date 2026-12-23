@@ -94,7 +94,7 @@ Row visibility is not field minimization. `profiles` includes health notes and e
 | --- | --- | --- |
 | Gym | active, trial, suspended, terminated | Online/offline gym status is separate from platform feature/tier entitlements. |
 | Member link | active/inactive | Tenant association; inactive link must deny new entry. It does not prove payment. |
-| Membership | active, past_due, paused, pause_requested, cancelled, expired | active/past_due permit entry only inside the paid start/end window. Pauses and cancellation must not be undone by billing events. |
+| Membership | active, past_due, paused, pause_requested, cancelled, expired | active/past_due permit entry only inside the paid start/end window; since 2026-12-23 so does pause_requested, because a freeze changes nothing until staff agree to it. Pauses and cancellation must not be undone by billing events. |
 | Display state | active, scheduled, expired, frozen, freeze_pending | Proposed shared member read model includes start date and WAT final day. Staff screens are not yet fully consistent. |
 | Money | success/successful, pending/other provider states, refunded | Only verified successful settlement grants paid term. Pending/failed/refunded are not interchangeable. |
 | Recurring mandate | enabled/bound codes vs disabled/ended/dunning | A billing mandate is not a membership or proof that a cycle was paid. |

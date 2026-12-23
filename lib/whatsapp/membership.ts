@@ -1,7 +1,8 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { daysLeft, fmtNaira, watDateISO, watDayStartUtc, watNow } from '@/lib/format';
+import { fmtNaira, watDateISO, watDayStartUtc, watNow } from '@/lib/format';
 import { load, loadAll } from '@/lib/load';
+import { ADMITTING_STATUSES, bookedFreeze, daysToUse } from '@/lib/membership-display';
 import { planPeriodLabel } from '@/lib/plan-duration';
 import { openStateFor, todayHoursLabel, type HoursRow } from '@/lib/opening-hours';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
@@ -20,6 +21,9 @@ type Admin = SupabaseClient<Database>;
 // Each of these throws when it can't find out. "You don't have a membership yet"
 // is not an answer to give a paid-up member because a query failed.
 
+/** A frozen membership. One the member has only asked to freeze isn't. */
+export const isPausedStatus = (status: string | null) => status === 'paused';
+
 export type MembershipSnapshot = {
   active: boolean;
   status: string | null;
@@ -30,6 +34,9 @@ export type MembershipSnapshot = {
   inGracePeriod: boolean;
   /** Their card is charged for the next period, so don't ask them to renew. */
   autoRenews: boolean;
+  /** A freeze they asked for, one that is agreed and starts later, or one that
+   *  is running. Only the last keeps them out. */
+  freeze: { state: 'requested' | 'booked' | 'frozen'; from: string | null; until: string | null } | null;
 };
 
 export async function membershipSnapshot(
@@ -40,7 +47,7 @@ export async function membershipSnapshot(
   const today = watDateISO();
   const { data } = await load(admin
     .from('member_subscriptions')
-    .select('status, start_date, end_date, auto_debit_enabled, membership_plans(name)')
+    .select('status, start_date, end_date, pause_start, pause_end, auto_debit_enabled, membership_plans(name)')
     .eq('member_id', memberId)
     .eq('gym_id', gymId)
     .in('status', ['active', 'past_due', 'paused', 'pause_requested'])
@@ -48,9 +55,12 @@ export async function membershipSnapshot(
     .limit(1)
     .maybeSingle());
 
-  const sub = data as { status: string | null; start_date: string; end_date: string | null; auto_debit_enabled: boolean | null; membership_plans: { name: string } | { name: string }[] | null } | null;
+  const sub = data as {
+    status: string | null; start_date: string; end_date: string | null; pause_start: string | null; pause_end: string | null;
+    auto_debit_enabled: boolean | null; membership_plans: { name: string } | { name: string }[] | null;
+  } | null;
   if (!sub) {
-    return { active: false, status: null, planName: null, endDate: null, daysRemaining: null, inGracePeriod: false, autoRenews: false };
+    return { active: false, status: null, planName: null, endDate: null, daysRemaining: null, inGracePeriod: false, autoRenews: false, freeze: null };
   }
 
   // The embed comes back as an object or a single-element array depending on
@@ -58,15 +68,20 @@ export async function membershipSnapshot(
   const planRel = sub.membership_plans;
   const planName = Array.isArray(planRel) ? planRel[0]?.name ?? null : planRel?.name ?? null;
   const expired = (sub.end_date ?? '') < today || sub.start_date > today;
+  const active = !expired && (ADMITTING_STATUSES as readonly (string | null)[]).includes(sub.status);
+  const freezeState = isPausedStatus(sub.status) ? 'frozen' as const
+    : active && sub.status === 'pause_requested' ? 'requested' as const
+    : active && bookedFreeze(sub) ? 'booked' as const : null;
 
   return {
-    active: !expired && (sub.status === 'active' || sub.status === 'past_due'),
+    active,
     status: sub.status,
     planName,
     endDate: sub.end_date,
-    daysRemaining: sub.end_date ? daysLeft(sub.end_date) : null,
+    daysRemaining: sub.end_date ? daysToUse(sub) : null,
     inGracePeriod: sub.status === 'past_due' && !expired,
-    autoRenews: sub.status === 'active' && !expired && sub.auto_debit_enabled === true,
+    autoRenews: active && sub.status !== 'past_due' && sub.auto_debit_enabled === true,
+    freeze: freezeState && { state: freezeState, from: sub.pause_start, until: sub.pause_end },
   };
 }
 
@@ -203,7 +218,6 @@ export type UpcomingClass = {
   instructor: string | null;
 };
 
-/** The next few scheduled classes — enough for "what's on this week?". */
 /** The gym's week, day by day. All of it: from the first few class times of the
  *  week, the assistant told members of a busy gym there was nothing on Fridays. */
 export async function upcomingClasses(admin: Admin, gymId: string): Promise<UpcomingClass[]> {

@@ -3,7 +3,8 @@ import { UserError } from '@/lib/action-error';
 import { isOfflineGym } from '@/lib/gym-status';
 import { friendlyDbError } from '@/lib/db-error';
 import { requireWaiverAcceptance } from '@/lib/waiver-core';
-import { daysLeft, watDateISO } from '@/lib/format';
+import { daysLeft } from '@/lib/format';
+import { entryToday, untilPhrase } from '@/lib/membership-entry';
 
 // Door logic for a member: are they allowed in, are they already inside, and
 // what happens when they tap check in / check out / "give me a front-desk code".
@@ -63,30 +64,14 @@ async function linkSuspended(supabase: Sb, gymId: string, memberId: string): Pro
   return !link || (link as { is_active: boolean | null }).is_active !== true;
 }
 
-/**
- * The member's current subscription, if it still entitles them to enter.
- *
- * past_due counts as access while the paid period hasn't run out (end_date >=
- * today) — the same grace window the dashboard honours. A truly lapsed sub
- * (end_date < today) returns null. "Today" is WAT, the gym's local day, not the
- * UTC server day.
- */
-async function currentEntitlement(supabase: Sb, gymId: string, memberId: string): Promise<{ endDate: string | null } | null> {
-  const todayStr = watDateISO();
-  const { data: sub, error } = await supabase
-    .from('member_subscriptions')
-    .select('end_date')
-    .eq('member_id', memberId).eq('gym_id', gymId).in('status', ['active', 'past_due'])
-    .lte('start_date', todayStr)
-    .order('end_date', { ascending: false }).limit(1).maybeSingle();
-  if (error) throw new UserError('Your membership could not be loaded. Please try again.');
-  const row = sub as { end_date: string | null } | null;
-  if (!row || (row.end_date ?? '') < todayStr) return null;
-  return { endDate: row.end_date };
-}
-
-function daysLeftOf(endDate: string | null): number | null {
-  return endDate ? daysLeft(endDate) : null;
+/** Why a member without access today can't come in, in words for them. */
+function refusal(entry: { frozen: boolean; until: string | null }) {
+  return {
+    ok: false as const,
+    error: entry.frozen
+      ? `Your membership is frozen${untilPhrase(entry.until)}. Please see the front desk if you’d like to come back now.`
+      : 'Your membership isn’t active. Renew to check in.',
+  };
 }
 
 async function waiverFailure(supabase: Sb, memberId: string, gym: GymRef) {
@@ -121,13 +106,13 @@ export async function checkInCore(supabase: Sb, memberId: string, gym: GymRef): 
     return { ok: false, error: 'Your membership is suspended. Please see the front desk.' };
   }
 
-  const entitlement = await currentEntitlement(supabase, gym.id, memberId);
-  if (!entitlement) return { ok: false, error: 'Your membership isn’t active. Renew to check in.' };
-  const daysLeft = daysLeftOf(entitlement.endDate);
+  const entry = await entryToday(supabase, gym.id, memberId);
+  if (!entry.allowed) return refusal(entry);
+  const remaining = daysLeft(entry.endDate);
 
   // Already inside? Treat a repeat as success without a dup row.
   const existing = await openVisit(supabase, gym.id, memberId);
-  if (existing) return { ok: true, daysLeft };
+  if (existing) return { ok: true, daysLeft: remaining };
   const waiver = await waiverFailure(supabase, memberId, gym);
   if (waiver) return waiver;
 
@@ -141,11 +126,11 @@ export async function checkInCore(supabase: Sb, memberId: string, gym: GymRef): 
   if (error) {
     // A simultaneous check-in can win after openVisit was read. The database
     // permits one open visit, so return the same successful outcome on retry.
-    if (error.code === '23505' && await openVisit(supabase, gym.id, memberId)) return { ok: true, daysLeft };
+    if (error.code === '23505' && await openVisit(supabase, gym.id, memberId)) return { ok: true, daysLeft: remaining };
     return { ok: false, error: friendlyDbError(error, 'You could not be checked in. Please try again.') };
   }
 
-  return { ok: true, daysLeft };
+  return { ok: true, daysLeft: remaining };
 }
 
 /**
@@ -182,14 +167,12 @@ export async function generateCodeCore(supabase: Sb, memberId: string, gym: GymR
 
   // Require a current subscription to generate a code — the same gate check-in
   // enforces, or reception could be talked into opening the door for an unpaid
-  // membership. Members already inside can still check OUT: an open visit today
-  // keeps code generation available so they aren't trapped.
-  const openToday = await openVisit(supabase, gym.id, memberId);
-  if (!openToday && !(await currentEntitlement(supabase, gym.id, memberId))) {
-    return { ok: false, error: 'Your membership isn’t active. Renew to check in.' };
-  }
-
-  if (!openToday) {
+  // membership. Members already inside can still check OUT: an open visit keeps
+  // code generation available so they aren't trapped.
+  const inside = await openVisit(supabase, gym.id, memberId);
+  if (!inside) {
+    const entry = await entryToday(supabase, gym.id, memberId);
+    if (!entry.allowed) return refusal(entry);
     const waiver = await waiverFailure(supabase, memberId, gym);
     if (waiver) return waiver;
   }

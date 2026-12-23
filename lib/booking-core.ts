@@ -9,6 +9,8 @@ import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
 import { watNow, firstName, fmtDate, fmt12Hr } from '@/lib/format';
 import { nextOccurrenceDate } from '@/lib/class-dates';
+import { freezeOn } from '@/lib/membership-display';
+import { LIVE_SUB_STATUSES } from '@/lib/member-sub-core';
 import { GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, classBooked, classPromoted, classWaitlisted } from '@/lib/email/templates/member';
@@ -80,6 +82,23 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
     const { data: existing, error: existingError } = await activeBooking();
     if (existingError) return { ok: false, error: 'Your bookings could not be loaded. Please try again.' };
     if (existing) return alreadyBooked(existing.status);
+
+    // No new seat on a day they are frozen, booked or already running: the door
+    // would turn them away. Seats they already hold are left for them to give up.
+    const { data: membership, error: membershipError } = await supabase.from('member_subscriptions')
+      .select('status, pause_start, pause_end')
+      .eq('gym_id', gym.id).eq('member_id', memberId).in('status', [...LIVE_SUB_STATUSES])
+      .order('end_date', { ascending: false }).limit(1).maybeSingle();
+    if (membershipError) return { ok: false, error: 'Your membership could not be loaded. Please try again.' };
+    const freeze = freezeOn(membership, bookingDate);
+    if (freeze) {
+      return {
+        ok: false,
+        error: freeze.end
+          ? `Your membership is frozen on ${fmtDate(bookingDate)}. You can book classes from ${fmtDate(freeze.end)}.`
+          : 'Your membership is frozen. Ask the gym to resume it, then book your class.',
+      };
+    }
 
     // The database's locked capacity trigger is authoritative. Two members
     // racing for the last seat can both request booked, but one is persisted

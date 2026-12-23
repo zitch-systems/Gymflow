@@ -33,37 +33,50 @@ function insideWindow(lastInboundAt: string | null): boolean {
   return Boolean(lastInboundAt) && Date.now() - new Date(lastInboundAt!).getTime() < WINDOW_MS;
 }
 
-/** What the member's subscription looks like after fulfilment credited it. */
-type SubscriptionFacts = { planName: string | null; startDate: string | null; endDate: string | null };
+/** What a payment bought: the plan, and the first and last day it covers. */
+type ReceiptFacts = { planName: string | null; startDate: string | null; endDate: string | null };
+
+const dateOnly = (value: unknown): string | null =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 
 /**
- * The subscription a payment just credited, read back from the DB.
+ * What a payment bought, read back from the payment.
  *
- * Read back rather than being told: fulfilment has already written the row, and
- * quoting the stored values means the member is told the same plan and dates the
- * app will show them. The plan name lives on membership_plans, one hop from
- * member_subscriptions.plan_id, which is nullable — a subscription created
- * before the plan was deleted has none, and that has to read as "no plan line",
- * never as "undefined". The same goes for a detail that can't be read: the member
- * is still told their payment arrived.
+ * The receipt used to quote the membership's own dates. Its start never moves
+ * when a member renews, so every renewal's receipt claimed to cover the whole
+ * membership: a ₦5,000 day pass added to a long one came with a receipt for
+ * sixteen months. The days a payment paid for are saved with it.
+ *
+ * A payment without them only says where the membership now ends. Any detail
+ * that is missing or can't be read is left out, and the member is still told
+ * their payment arrived.
  */
-async function subscriptionFacts(admin: Admin, memberId: string, gymId: string): Promise<SubscriptionFacts> {
-  const found = await loadExtra('the dates for a WhatsApp receipt', admin
-    .from('member_subscriptions')
-    .select('start_date, end_date, plan_id')
-    .eq('member_id', memberId).eq('gym_id', gymId)
-    .order('end_date', { ascending: false })
-    .limit(1).maybeSingle());
-  const sub = (found?.data ?? null) as { start_date: string | null; end_date: string | null; plan_id: string | null } | null;
-  if (!sub) return { planName: null, startDate: null, endDate: null };
+async function receiptFacts(
+  admin: Admin, p: { reference?: string | null; memberId: string; gymId: string },
+): Promise<ReceiptFacts> {
+  const paid = p.reference ? await loadExtra('what a payment bought, for a WhatsApp receipt', admin
+    .from('payments').select('plan_id, metadata')
+    .eq('paystack_reference', p.reference).eq('gym_id', p.gymId).maybeSingle()) : null;
+  const payment = (paid?.data ?? null) as { plan_id: string | null; metadata: { coverage_start?: unknown; fulfilled_end_date?: unknown } | null } | null;
+  let planId = payment?.plan_id ?? null;
+  let startDate = dateOnly(payment?.metadata?.coverage_start);
+  let endDate = dateOnly(payment?.metadata?.fulfilled_end_date);
 
-  let planName: string | null = null;
-  if (sub.plan_id) {
-    const plan = await loadExtra('the plan name for a WhatsApp receipt', admin
-      .from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle());
-    planName = (plan?.data as { name: string | null } | null | undefined)?.name ?? null;
+  if (!startDate || !endDate) {
+    const found = await loadExtra('the end date for a WhatsApp receipt', admin
+      .from('member_subscriptions').select('end_date, plan_id')
+      .eq('member_id', p.memberId).eq('gym_id', p.gymId)
+      .order('end_date', { ascending: false })
+      .limit(1).maybeSingle());
+    const sub = (found?.data ?? null) as { end_date: string | null; plan_id: string | null } | null;
+    startDate = null;
+    endDate = sub?.end_date ?? null;
+    planId ??= sub?.plan_id ?? null;
   }
-  return { planName, startDate: sub.start_date, endDate: sub.end_date };
+
+  const plan = planId ? await loadExtra('the plan name for a WhatsApp receipt', admin
+    .from('membership_plans').select('name').eq('id', planId).maybeSingle()) : null;
+  return { planName: (plan?.data as { name: string | null } | null | undefined)?.name ?? null, startDate, endDate };
 }
 
 /**
@@ -75,19 +88,21 @@ async function subscriptionFacts(admin: Admin, memberId: string, gymId: string):
  * each is dropped whole when it's missing — a confirmation with fewer lines is
  * fine, one with a blank "Plan:" or an "Invalid Date" is not.
  *
- * Dates go through fmtDate like everywhere else members see one. start_date and
- * end_date are `date` columns, so they parse as UTC midnight and format back to
- * the same calendar day — no WAT shift to undo here, unlike a timestamp.
+ * Dates go through fmtDate like everywhere else members see one. They are plain
+ * dates, so they parse as UTC midnight and format back to the same calendar day —
+ * no WAT shift to undo here, unlike a timestamp.
  */
 export function paymentConfirmationBody(
-  params: { gymName: string; amount: string; reference?: string | null } & SubscriptionFacts,
+  params: { gymName: string; amount: string; reference?: string | null } & ReceiptFacts,
 ): string {
   const head = `✅ Payment received — *${params.amount}* to ${params.gymName}. Thank you!`;
 
   const details: string[] = [];
   if (params.planName) details.push(`Plan: ${params.planName}`);
   if (params.startDate && params.endDate) {
-    details.push(`Covers: ${fmtDate(params.startDate)} to ${fmtDate(params.endDate)}`);
+    details.push(params.startDate === params.endDate
+      ? `Covers: ${fmtDate(params.startDate)}`
+      : `Covers: ${fmtDate(params.startDate)} to ${fmtDate(params.endDate)}`);
   } else if (params.endDate) {
     // No start date to pair it with — say the one thing we do know, in the
     // sentence this message used before it carried details at all.
@@ -127,7 +142,7 @@ export async function confirmWhatsAppPayment(
 
     await markIntentPaid(admin, params.reference);
 
-    const facts = await subscriptionFacts(admin, intent.member_id, intent.gym_id);
+    const facts = await receiptFacts(admin, { reference: params.reference, memberId: intent.member_id, gymId: intent.gym_id });
     const endDate = facts.endDate;
 
     const { data } = await load(admin
@@ -196,7 +211,7 @@ async function confirmForMember(
   const settings = await loadGymWhatsAppSettings(admin, gym);
   if (!settings.enabled) return;
 
-  const facts = await subscriptionFacts(admin, params.memberId, params.gymId);
+  const facts = await receiptFacts(admin, params);
   const endDate = facts.endDate;
   const amount = fmtNaira(params.amountKobo / 100);
 
@@ -253,7 +268,7 @@ async function receiptImageId(
   admin: Admin,
   p: {
     memberId: string; gymId: string; gymName: string; gymPhone: string | null;
-    amountKobo: number; reference: string; channel: string | null; facts: SubscriptionFacts;
+    amountKobo: number; reference: string; channel: string | null; facts: ReceiptFacts;
   },
 ): Promise<string | null> {
   try {
@@ -307,7 +322,7 @@ async function sendInWindowConfirmation(
     contact: { id: string; wa_id: string };
     gymId: string; memberId: string; gymName: string; gymPhone: string | null;
     amountKobo: number; body: string; reference: string | null; channel: string | null;
-    facts: SubscriptionFacts;
+    facts: ReceiptFacts;
   },
 ): Promise<void> {
   const imageId = p.reference

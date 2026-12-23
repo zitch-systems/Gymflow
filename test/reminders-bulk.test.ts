@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   inserted: [] as { user_id: string; body: string }[],
   dupesError: null as { message: string } | null,
   notifEq: [] as unknown[][],
+  or: [] as string[],
   not: [] as unknown[][],
   contactsError: null as { message: string } | null,
   insertError: null as { message: string } | null,
@@ -28,6 +29,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
     let ids: string[] = [];
     const q: Record<string, unknown> = {
       select: () => q, eq: (...a: unknown[]) => { if (table === 'notifications') mocks.notifEq.push(a); return q; }, gte: () => q, lt: () => q, filter: () => q,
+      or: (filter: string) => { if (table === 'member_subscriptions') mocks.or.push(filter); return q; },
       not: (...a: unknown[]) => { if (table === 'member_subscriptions') mocks.not.push(a); return q; },
       maybeSingle: async () => {
         if (table === 'member_subscriptions') return { data: mocks.subs[0] ?? null, error: null };
@@ -52,12 +54,13 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
 }) }));
 
 import { remindAllDue, remindMember } from '@/lib/actions/reminders';
+import { REMINDABLE } from '@/lib/reminders';
 
 const end = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 beforeEach(() => {
   mocks.subs = Array.from({ length: 320 }, (_, i) => ({ id: `sub-${i}`, member_id: `member-${i}`, end_date: end }));
   mocks.reminded = new Set(); mocks.order = []; mocks.limit = 0; mocks.inSizes = []; mocks.inserted = []; mocks.dupesError = null; mocks.notifEq = [];
-  mocks.not = []; mocks.contactsError = null; mocks.insertError = null; mocks.delivered.mockClear();
+  mocks.not = []; mocks.or = []; mocks.contactsError = null; mocks.insertError = null; mocks.delivered.mockClear();
 });
 
 describe('bulk renewal reminders', () => {
@@ -114,6 +117,12 @@ describe('bulk renewal reminders', () => {
   it('leaves out members whose card renews it automatically', async () => {
     await remindAllDue();
     expect(mocks.not).toEqual([['auto_debit_enabled', 'is', true]]);
+  });
+
+  // Which memberships that filter lets through is tested in daily-job.test.ts.
+  it('asks for the same memberships as the daily job', async () => {
+    await remindAllDue();
+    expect(mocks.or).toEqual([REMINDABLE]);
   });
 
   it('records nothing when the contact details can’t be read, so the next try still sends', async () => {

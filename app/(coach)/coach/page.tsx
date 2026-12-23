@@ -3,7 +3,8 @@ import { CalendarCheck, Users, Wallet, Calendar, ArrowRight } from 'lucide-react
 import { requireInstructor, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow } from '@/lib/format';
+import { fmtNaira, fmtDate, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow } from '@/lib/format';
+import { notOverYet, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Today · Instructor' };
 
@@ -23,8 +24,9 @@ export default async function CoachToday() {
       .gte('scheduled_at', dayStart.toISOString()).lt('scheduled_at', dayEnd.toISOString())
       .order('scheduled_at', { ascending: true }),
     supabase.from('instructor_subscriptions')
-      .select('member_id, status, end_date')
-      .eq('instructor_id', user.id).eq('gym_id', gym.id).eq('status', 'active'),
+      .select('member_id, status, start_date, end_date')
+      .eq('instructor_id', user.id).eq('gym_id', gym.id).eq('status', 'active')
+      .or(notOverYet()).order('end_date', { ascending: true }),
     supabase.from('instructor_subscriptions')
       .select('amount_paid, start_date')
       .eq('instructor_id', user.id).eq('gym_id', gym.id).gte('start_date', watMonthStartISO()),
@@ -53,7 +55,8 @@ export default async function CoachToday() {
     weeks[bucket] += (Number(s.amount_paid ?? 0) * sharePct) / 100;
   }
   const maxW = Math.max(1, ...weeks);
-  const clientCount = new Set((subs ?? []).map((s) => s.member_id).filter(Boolean)).size;
+  const clients = [...new Map((subs ?? []).filter((s) => s.member_id && packageState(s) === 'running').map((s) => [s.member_id as string, s])).entries()];
+  const clientCount = clients.length;
   // One timeline for the day: PT sessions and group classes, in start order.
   type Slot = { key: string; time: string; tag: string; title: string; detail: string; badge: string; done: boolean };
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -76,7 +79,7 @@ export default async function CoachToday() {
   const sessionsToday = (today ?? []).length + classSlots.length;
 
   // Names for today's session rows + client list.
-  const memberIds = [...new Set([...(today ?? []).map((t) => t.member_id), ...(subs ?? []).map((s) => s.member_id)].filter(Boolean) as string[])];
+  const memberIds = [...new Set([...(today ?? []).map((t) => t.member_id), ...clients.map(([id]) => id)].filter(Boolean) as string[])];
   const { data: profiles } = memberIds.length
     ? await load(supabase.from('profiles').select('id, full_name, email').in('id', memberIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
@@ -139,13 +142,13 @@ export default async function CoachToday() {
             </div>
           </div>
           <div className="panel">
-            <div className="panel-h"><div><h2>PT clients</h2><div className="sub">{clientCount} active pack{clientCount === 1 ? '' : 's'}</div></div></div>
-            {(subs ?? []).length === 0 ? (
-              <div className="sub">No active clients yet.</div>
+            <div className="panel-h"><div><h2>PT clients</h2><div className="sub">{clientCount} active</div></div><Link className="link" href="/coach/clients">See all <ArrowRight strokeWidth={2} /></Link></div>
+            {clientCount === 0 ? (
+              <div className="sub">No active clients.</div>
             ) : (
-              [...new Map((subs ?? []).map((s) => [s.member_id, s])).values()].slice(0, 6).map((s) => {
-                const nm = s.member_id ? (nameById.get(s.member_id) ?? 'Member') : 'Member';
-                return <div className="cl-row" key={s.member_id}><span className="gf-avatar gf-avatar-sm">{nm.charAt(0).toUpperCase()}</span><div className="m"><strong>{nm}</strong><small>Active PT pack</small></div></div>;
+              clients.slice(0, 6).map(([id, s]) => {
+                const nm = nameById.get(id) ?? 'Member';
+                return <Link className="cl-row" key={id} href={`/coach/clients/${id}`}><span className="gf-avatar gf-avatar-sm">{nm.charAt(0).toUpperCase()}</span><div className="m"><strong>{nm}</strong><small>{s.end_date ? `Until ${fmtDate(s.end_date)}` : 'Active'}</small></div></Link>;
               })
             )}
           </div>

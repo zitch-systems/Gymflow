@@ -3,10 +3,10 @@ import { Repeat, Users, CreditCard, Check, Pencil, PlusCircle, UserRoundCheck } 
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { readBoundedPages } from '@/lib/paged-query';
 import { fmtNaira } from '@/lib/format';
-import { planPeriodLabel, planCadenceLabel, monthlyEquivalent, renewsEvery } from '@/lib/plan-duration';
+import { monthlyRecurring, planLength, planPeriodLabel, renewsEvery } from '@/lib/plan-duration';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
+import { parseGymReportingSummary, type ReportingRpcClient } from '@/lib/reporting';
 
 export const metadata = { title: 'Pricing & plans' };
 
@@ -14,23 +14,26 @@ export default async function AdminPricing() {
   const { gym } = await requireStaff(MANAGER_ROLES);
   const supabase = await createClient();
 
-  // Counted here plan by plan, so every row is needed: one read stops at 1,000.
-  const [{ data: plans }, activeSubs] = await loadAll([
+  // The members come from the same count as the dashboard and the members page.
+  // This page used to count every row marked 'active', and that mark stays on
+  // after a membership ends, so people who had left kept adding to the figures.
+  const [{ data: plans }, { data: summary }] = await loadAll([
     supabase.from('membership_plans').select('id, name, price, duration_days, duration_months, description, is_active, features, trainer_addon_enabled, trainer_addon_price').eq('gym_id', gym.id).order('price', { ascending: true }),
-    readBoundedPages((from, to) => supabase.from('member_subscriptions').select('id, plan_id').eq('gym_id', gym.id).eq('status', 'active').order('id').range(from, to), 50_000),
+    (supabase as unknown as ReportingRpcClient).rpc('gym_reporting_summary', { p_gym_id: gym.id }),
   ]);
-
-  const countByPlan = new Map<string, number>();
-  for (const s of activeSubs.rows) if (s.plan_id) countByPlan.set(s.plan_id, (countByPlan.get(s.plan_id) ?? 0) + 1);
+  const { activeAccess, planMix } = parseGymReportingSummary(summary);
+  const membersOn = new Map(planMix.map((m) => [m.planId, m.total]));
 
   const rows = (plans ?? []).map((p) => {
-    const members = countByPlan.get(p.id) ?? 0;
-    const perMonth = monthlyEquivalent(Number(p.price), p);
-    return { ...p, members, mrr: perMonth * members };
+    const members = membersOn.get(p.id) ?? 0;
+    const perMember = monthlyRecurring(Number(p.price), p);
+    return { ...p, members, perMember, mrr: perMember * members };
   });
-  const subscribers = rows.reduce((s, r) => s + r.members, 0);
   const mrrTotal = rows.reduce((s, r) => s + r.mrr, 0);
-  const arpu = subscribers > 0 ? mrrTotal / subscribers : 0;
+  // Averaged over the members who bring in that money. Someone on a day pass
+  // adds nothing to it and would only pull the average down.
+  const payingMonthly = rows.reduce((s, r) => s + (r.perMember > 0 ? r.members : 0), 0);
+  const arpu = payingMonthly > 0 ? mrrTotal / payingMonthly : 0;
   const popularId = rows.reduce<{ id: string | null; n: number }>((best, r) => (r.members > best.n ? { id: r.id, n: r.members } : best), { id: null, n: -1 }).id;
 
   return (
@@ -42,8 +45,8 @@ export default async function AdminPricing() {
 
       <section className="kpis k3">
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#c6f24e1f', color: '#a8d92e' }}><Repeat strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(Math.round(mrrTotal))}</div><div className="kpi-lbl">Monthly recurring</div></div>
-        <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#11d18b1f', color: '#11d18b' }}><Users strokeWidth={1.9} /></div></div><div className="kpi-val">{subscribers}</div><div className="kpi-lbl">On a paid plan</div></div>
-        <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#4080ff1f', color: '#4080ff' }}><CreditCard strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(Math.round(arpu))}</div><div className="kpi-lbl">Avg revenue / member</div></div>
+        <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#11d18b1f', color: '#11d18b' }}><Users strokeWidth={1.9} /></div></div><div className="kpi-val">{activeAccess}</div><div className="kpi-lbl">Active members</div></div>
+        <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#4080ff1f', color: '#4080ff' }}><CreditCard strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(Math.round(arpu))}</div><div className="kpi-lbl">Avg per member a month</div></div>
       </section>
 
       {rows.length === 0 ? (
@@ -61,7 +64,7 @@ export default async function AdminPricing() {
                   <Link href={`/admin/pricing/${p.id}/edit`} className="icon-btn" style={{ width: 32, height: 32 }} aria-label="Edit plan"><Pencil strokeWidth={1.9} /></Link>
                 </div>
                 <div className="amt">{fmtNaira(Number(p.price))}<small>{planPeriodLabel(p)}</small></div>
-                <div className="desc">{p.description ?? planCadenceLabel(p)}</div>
+                <div className="desc">{p.description || `Covers ${planLength(p)}`}</div>
                 {offersTrainer(p) && (
                   // What members are actually offered on top of the headline
                   // price. Without it the card claims a price this plan can be

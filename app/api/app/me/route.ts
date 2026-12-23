@@ -1,6 +1,6 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight, publicGym } from '@/lib/api-app';
-import { daysLeft, watNow, watDateISO, watDayStartUtc } from '@/lib/format';
-import { membershipDisplayState } from '@/lib/membership-display';
+import { watNow, watDateISO, watDayStartUtc } from '@/lib/format';
+import { daysToUse, membershipDisplayState } from '@/lib/membership-display';
 import { nextMemberBooking } from '@/lib/member-schedule';
 
 export const dynamic = 'force-dynamic';
@@ -100,7 +100,7 @@ export async function GET(req: Request) {
       return { date: key, done: daySet.has(key), today: key === today, future: key > today };
     });
 
-    const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
+    const remaining = sub ? daysToUse(sub) : 0;
     const displayState = sub ? membershipDisplayState({
       status: sub.status, startDate: sub.start_date, daysRemaining: remaining, today,
     }) : null;
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
     const termDays = sub?.start_date && sub?.end_date
       ? Math.max(1, Math.round((Date.parse(sub.end_date) - Date.parse(sub.start_date)) / 86_400_000))
       : 0;
-    const progressPct = displayState === 'active' && termDays > 0
+    const progressPct = displayState !== 'scheduled' && displayState !== 'expired' && termDays > 0
       ? Math.min(100, Math.max(0, Math.round((remaining / termDays) * 100)))
       : 0;
 

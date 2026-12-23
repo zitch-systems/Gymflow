@@ -9,7 +9,7 @@ import { deliverRenewalReminder, inSlices, type NotifyGym } from '@/lib/notify';
 import { load, saveExtra } from '@/lib/load';
 import { watDateISO, daysUntilDate, endsInPhrase } from '@/lib/format';
 import { chunksOf } from '@/lib/paged-query';
-import { REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
+import { REMINDABLE, REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
 
 export type RemindResult = { ok: boolean; sent: number; error: string | null };
 
@@ -136,7 +136,7 @@ export async function remindAllDue(): Promise<RemindResult> {
     const weekAhead = watDateISO(new Date(Date.now() + 7 * 86_400_000));
     const { data: subs, error: subsError } = await supabase
       .from('member_subscriptions').select('id, member_id, end_date')
-      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lt('end_date', weekAhead)
+      .eq('gym_id', gym.id).or(REMINDABLE).gte('end_date', today).lt('end_date', weekAhead)
       // Not the ones that renew automatically: see remindMember().
       .not('auto_debit_enabled', 'is', true)
       // Soonest first, and a stable order: an unordered LIMIT 100 could hand

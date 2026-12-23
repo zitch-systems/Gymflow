@@ -5,14 +5,15 @@ import { expireStaleIntents } from '@/lib/whatsapp/payments';
 import { firstName, fmt12Hr, fmtDate, watDateISO, watNow, watDayStartUtc, daysUntilDate, endsInPhrase } from '@/lib/format';
 import { gymBillingState } from '@/lib/platform-plans';
 import { memberAppUrl, platformAppUrl, sendGymEmail, sendPlatformEmail } from '@/lib/email/send';
-import { adminOrNull, getContacts, getGymOwnerEmails, GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
-import { classesToday, freezeResumed, MEMBER_TEMPLATES, type ClassFacts } from '@/lib/email/templates/member';
+import { adminOrNull, getGymOwnerEmails, GYM_EMAIL_COLUMNS } from '@/lib/email/recipients';
+import { emailTargets, gymNameOf } from '@/lib/email/targets';
+import { classesToday, MEMBER_TEMPLATES, type ClassFacts } from '@/lib/email/templates/member';
 import { trialEnded, trialEnding } from '@/lib/email/templates/platform';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { markJobFailed, markJobStarted, markJobSucceeded } from '@/lib/operational-jobs';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
 import { loadAll } from '@/lib/load';
-import { REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
+import { REMINDABLE, REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
 import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
 
@@ -33,37 +34,6 @@ const EXPIRED_BUDGET_MS = 60_000;
 /** The WAT calendar date `offset` days from now. Day boundaries are Lagos ones
  *  everywhere in this route — the server clock is UTC, an hour behind. */
 const watDay = (offset: number): string => watDateISO(new Date(Date.now() + offset * 86_400_000));
-
-/**
- * Gym branding + member contact details for a fan-out, in two round trips.
- *
- * Both member fan-outs below need exactly this pair, and doing it per row is
- * the N+1 the renewal branch above had to be rewritten out of. GYM_EMAIL_COLUMNS
- * rather than the notif_* toggles alone: these messages carry the gym's logo,
- * colour and subdomain, and a narrow select quietly posts them dressed as
- * GymFlow with links pointing at the wrong host.
- */
-async function emailTargets(admin: Admin, gymIds: string[], memberIds: string[]) {
-  const [{ data: gyms, error: gymsError }, contacts] = await Promise.all([
-    // Offline gyms drop out of the map here, and every fan-out below already
-    // skips a member whose gym is missing (`if (!gym ...) return`). That makes
-    // this one filter the choke point for the whole route: a gym GymFlow has
-    // switched off stops sending mail dressed in its own logo, colour and
-    // subdomain — a subdomain whose landing page now 404s.
-    admin.from('gyms').select(GYM_EMAIL_COLUMNS).in('id', [...new Set(gymIds)])
-      .not('status', 'in', OFFLINE_GYM_FILTER),
-    getContacts(admin, memberIds),
-  ]);
-  if (gymsError) throw new Error(`Email gym lookup failed: ${gymsError.message}`);
-  return {
-    gymById: new Map(((gyms ?? []) as unknown as EmailGym[]).map((g) => [g.id, g])),
-    contactById: new Map(contacts.map((c) => [c.id, c])),
-  };
-}
-
-/** gyms.name is nullable and holds blanks from early imports; "your membership
- *  at  ends today" is worse than a generic noun. */
-const gymNameOf = (gym: { name?: string | null }): string => (gym.name ?? '').trim() || 'Your gym';
 
 /** Gyms whose trial_ends_at falls inside a WAT calendar-day window.
  *
@@ -132,7 +102,7 @@ export async function GET(req: Request) {
     try {
       ({ rows: subs } = await readBoundedPages<DueSub>((from, to) => admin.from('member_subscriptions')
         .select('id, member_id, gym_id, end_date')
-        .eq('status', 'active').gte('end_date', today).lte('end_date', in3)
+        .or(REMINDABLE).gte('end_date', today).lte('end_date', in3)
         // Someone whose card renews it automatically would pay twice.
         .not('auto_debit_enabled', 'is', true)
         .order('id', { ascending: true }).range(from, to), SCAN_MAX));
@@ -388,72 +358,6 @@ export async function GET(req: Request) {
     } catch (e) { warn('class digests', e); }
   }
 
-  // Auto-resume freezes whose scheduled window has ended. The RPC owns the
-  // WAT calendar calculation, member-term lock, paid-coverage shift and audit;
-  // using the same path as staff resume prevents a cron/payment race from
-  // granting or losing days.
-  let freezesResumed = 0;
-  const resumed: Array<{ gymId: string; memberId: string; daysCredited: number; newEndDate: string }> = [];
-  await required('ending freezes', async (admin) => {
-    // watDay, matching the rest of this route — pause_end is a WAT date-only
-    // column, so a UTC "today" resumes a freeze a day early or late.
-    const today = watDay(0);
-    const { rows: due } = await readBoundedPages<{ id: string; gym_id: string }>((from, to) => admin.from('member_subscriptions')
-      .select('id, gym_id')
-      .eq('status', 'paused').not('pause_end', 'is', null).lte('pause_end', today)
-      .order('pause_end', { ascending: true }).order('id', { ascending: true }).range(from, to), SCAN_MAX);
-    for (const s of due) {
-      const { data, error } = await admin.rpc('resume_member_freeze' as never, {
-        p_gym_id: s.gym_id,
-        p_subscription_id: s.id,
-      } as never);
-      if (error) { failed(`ending the freeze on membership ${s.id}`, error); continue; }
-      const result = data as unknown as {
-        created: boolean; member_id: string; end_date: string; days_credited: number;
-      } | null;
-      if (!result?.created) continue;
-      freezesResumed++;
-      resumed.push({
-        gymId: s.gym_id,
-        memberId: result.member_id,
-        daysCredited: result.days_credited,
-        newEndDate: result.end_date,
-      });
-    }
-  });
-
-  // The freeze is over and the days are back on the end date — say so. Runs
-  // after the writes above, never instead of them: the membership is already
-  // active whether or not any of this delivers.
-  let freezeNoticesSent = 0;
-  if (admin && resumed.length && process.env.RESEND_API_KEY) {
-    try {
-      const { gymById, contactById } = await emailTargets(admin, resumed.map((r) => r.gymId), resumed.map((r) => r.memberId));
-      const spec = MEMBER_TEMPLATES.freezeResumed;
-      await inSlices(resumed, 5, async (r) => {
-        const gym = gymById.get(r.gymId);
-        const contact = contactById.get(r.memberId);
-        if (!gym || !contact?.email) return;
-        const res = await sendGymEmail({
-          gym,
-          to: { email: contact.email, fullName: contact.fullName, wantsEmail: contact.wantsEmail },
-          template: spec.template,
-          category: spec.category,
-          ...freezeResumed({
-            gymName: gymNameOf(gym),
-            firstName: firstName(contact.fullName),
-            daysCredited: r.daysCredited,
-            newEndDate: fmtDate(r.newEndDate),
-            classesUrl: memberAppUrl(gym, '/classes'),
-          }),
-          idempotencyKey: `freeze_resumed:${r.memberId}:${r.newEndDate}`,
-        });
-        if (res.ok) freezeNoticesSent++;
-        else if (!res.skipped) warn('“your freeze has ended” emails were not sent');
-      });
-    } catch (e) { warn('“your freeze has ended” emails', e); }
-  }
-
   // Auto-close stale visits: a member who forgot to check out shouldn't
   // stay "in gym" indefinitely (breaks the front desk's "in gym now" count
   // and stops them re-entering the next day). Cap the session at 6h from
@@ -632,7 +536,7 @@ export async function GET(req: Request) {
   if (admin) await markJobSucceeded(admin, 'notifications');
   return Response.json({
     ok: true, warmed: true, serviceRole: Boolean(admin),
-    remindersCreated, trialNoticesSent, classDigestsSent, freezesResumed, freezeNoticesSent, staleVisitsClosed,
+    remindersCreated, trialNoticesSent, classDigestsSent, staleVisitsClosed,
     expiredNoticesSent, intentsExpired, bestEffortWarnings: warnings.length,
   });
   } catch (error) {

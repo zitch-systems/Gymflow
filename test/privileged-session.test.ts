@@ -275,6 +275,9 @@ describe('privileged predicate coverage', () => {
           -- there is no privileged session to demand; using the link later
           -- still needs one (has_gym_role).
           and p.proname <> 'accept_staff_invite'
+          -- A trigger nobody can call. It looks up whether the member's COACH
+          -- still works at the gym, and decides nothing about the caller.
+          and p.proname <> 'move_trainer_package_with_membership'
         order by 1,2`);
       return rows;
     });

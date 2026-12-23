@@ -63,6 +63,7 @@ const RESOLVERS: Array<{ file: string; why: string }> = [
   { file: 'app/login/page.tsx', why: 'gym-branded sign-in on the subdomain' },
   { file: 'app/sitemap.ts', why: 'hands tenant URLs to crawlers' },
   { file: 'app/api/cron/route.ts', why: 'nightly gym-branded email + WhatsApp' },
+  { file: 'lib/email/targets.ts', why: 'whose gym-branded email the scheduled jobs send' },
 ];
 
 describe('public gym resolvers exclude switched-off tenants', () => {

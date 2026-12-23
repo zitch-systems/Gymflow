@@ -82,6 +82,9 @@ export async function withSession<T>(
         `select set_config('request.jwt.claims', $1, true)`,
         [JSON.stringify({ sub: ctx.uid, role: ctx.role, session_id: sessionId })],
       );
+    } else {
+      // A key without a person behind it still says which role it is.
+      await client.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ role: ctx.role })]);
     }
     await client.query(`select set_config('request.jwt.claim.role', $1, true)`, [ctx.role]);
     await client.query(`SET LOCAL ROLE ${ctx.role}`);

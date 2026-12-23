@@ -20,7 +20,7 @@ import {
   monthlyEquivalentKobo, CYCLE_SUFFIX, type BillingState, type PlanTier,
 } from '@/lib/platform-plans';
 import { arrangementLabel, estimatedCommission, refundAdjustedCommission } from '@/lib/commission-breakdown';
-import { monthlyEquivalent, planLength } from '@/lib/plan-duration';
+import { monthlyRecurring, planLength } from '@/lib/plan-duration';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { CommissionEditor } from '@/components/superadmin/commission-editor';
 import { GymControls } from '@/components/superadmin/gym-controls';
@@ -130,7 +130,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   // Totals are counted by the database, or read page by page where they are
   // sums: the lists below them stop at a handful of rows.
   const [
-    { count: activeMembers }, { count: newMembers30 }, { data: staffLinks }, { data: plans }, { count: classCount },
+    { count: listedMembers }, { count: newMembers30 }, { data: staffLinks }, { data: plans }, { count: classCount },
     { count: checkIns30 }, { data: payments, count: paymentCount }, { rows: paidPays }, { data: platPay }, summaryRes,
     { data: payoutAccounts }, { data: payouts }, { data: unpaidPayouts }, { count: zoneCount }, { count: hoursCount },
     { data: audit }, { data: tickets }, { count: openTickets },
@@ -164,17 +164,17 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   const planById = new Map(planList.map((p) => [p.id, p]));
   const accounts = ((payoutAccounts ?? []) as unknown as PayoutAccount[]);
 
-  // Member-side MRR: monthly equivalent of the gym's currently-active
-  // memberships. This is the gym's revenue, NOT GymFlow's — the platform earns
-  // the subscription plus its commission on these.
-  let planMix: GymReportingSummary['planMix'] | null = null;
+  // Member-side MRR: what the memberships running today bring the gym in a
+  // month, worked out as on its own Pricing page. This is the gym's revenue, NOT
+  // GymFlow's — the platform earns the subscription plus its commission on these.
+  let summary: GymReportingSummary | null = null;
   if (summaryRes) {
-    try { planMix = parseGymReportingSummary(summaryRes.data).planMix; } catch { planMix = null; }
+    try { summary = parseGymReportingSummary(summaryRes.data); } catch { summary = null; }
   }
-  const memberMrr = planMix === null ? null : planMix.reduce((s, r) => {
+  const memberMrr = summary === null ? null : Math.round(summary.planMix.reduce((s, r) => {
     const p = r.planId ? planById.get(r.planId) : null;
-    return s + (p ? monthlyEquivalent(Number(p.price ?? 0), p) * r.total : 0);
-  }, 0);
+    return s + (p ? monthlyRecurring(Number(p.price ?? 0), p) * r.total : 0);
+  }, 0));
 
   const pays = payments ?? [];
   const memberGmv = paidPays.reduce((s, p) => s + paymentAmounts(p).net, 0);
@@ -244,7 +244,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
   const host = `${gym.slug}.${ROOT_DOMAIN}`;
 
   const KPIS = [
-    { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: String(activeMembers ?? 0), lbl: `Active members · ${newMembers30 ?? 0} joined in 30d` },
+    { icon: Users, fg: '#11d18b', bg: '#11d18b1f', val: String(listedMembers ?? 0), lbl: `Members · ${summary === null ? '' : `${summary.activeAccess} active · `}${newMembers30 ?? 0} joined in 30d` },
     { icon: Coins, fg: '#4080ff', bg: '#4080ff1f', val: memberMrr === null ? '—' : fmtNaira(memberMrr), lbl: 'Member MRR (the gym’s own)' },
     { icon: Activity, fg: '#c6f24e', bg: '#c6f24e24', val: String(checkIns30 ?? 0), lbl: 'Check-ins · last 30 days' },
     { icon: Wallet, fg: '#ffb020', bg: '#ffb0201f', val: fmtNaira(platformMrr), lbl: planName ? `Platform MRR · ${planName}` : 'Platform MRR · no plan' },

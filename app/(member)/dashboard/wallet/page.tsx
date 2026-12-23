@@ -43,13 +43,11 @@ export default async function WalletPage() {
   const cards = savedCards?.data ?? [];
   const membershipSummary = displayState === 'scheduled'
     ? `Starts ${fmtDate(sub!.start_date)}`
-    : displayState === 'active'
+    : displayState === 'active' || displayState === 'freeze_pending'
       ? `${sub!.auto_debit_enabled ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}`
       : displayState === 'frozen'
         ? 'Membership frozen'
-        : displayState === 'freeze_pending'
-          ? 'Freeze pending'
-          : 'No active membership';
+        : 'No active membership';
 
   const max = Math.max(1, ...months.map((m) => m.amount));
 

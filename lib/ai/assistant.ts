@@ -34,7 +34,7 @@ const TOOLS: ToolSpec[] = [
   {
     name: 'get_membership',
     description:
-      'The signed-in member\'s membership at this gym: whether it is active, the plan name, the expiry date and how many days remain. Use this for any question about days left, expiry, renewal timing, or whether they can train.',
+      'The signed-in member\'s membership at this gym: whether it is active, the plan name, the expiry date, how many days remain, and any freeze. Use this for any question about days left, expiry, renewal timing, freezes, or whether they can train.',
     parameters: { type: 'object', properties: {}, required: [] },
   },
   {
@@ -222,6 +222,14 @@ async function runTool(
   }
 }
 
+// Said in full, because a status like "pause_requested" reads like "paused", and
+// someone who can train would be told they can't.
+const FREEZE_MEANS = {
+  requested: 'They asked for a freeze and the gym has not decided yet. They can train as usual.',
+  booked: 'A freeze is agreed but has not started. They can train until it does.',
+  frozen: 'Their membership is frozen. They cannot check in, and they keep all their remaining days.',
+} as const;
+
 async function lookUp(
   admin: Admin,
   name: string,
@@ -240,6 +248,7 @@ async function lookUp(
             days_remaining: snap.daysRemaining,
             in_grace_period: snap.inGracePeriod,
             renews_automatically: snap.autoRenews,
+            freeze: snap.freeze && { what: FREEZE_MEANS[snap.freeze.state], from: snap.freeze.from, back_on: snap.freeze.until },
           }
         : { active: false, note: 'No membership on record at this gym.' };
     }

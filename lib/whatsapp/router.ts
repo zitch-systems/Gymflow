@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fmtDate, fmtNaira, watDateISO } from '@/lib/format';
+import { fmtDate, fmtNaira } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
   logInbound, logOutbound, markRead, retagInbound,
@@ -17,8 +17,8 @@ import { load, loadExtra } from '@/lib/load';
 import { rateLimit } from '@/lib/rate-limit';
 import { captureServerEvent } from '@/lib/server-error';
 import { gymById, gymByMemberCode, gymBySlug, gymHomeUrl, loadGymWhatsAppSettings, type WhatsAppGym, type WhatsAppGymSettings } from '@/lib/whatsapp/settings';
-import { membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
-import { isPausedStatus, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
+import { isPausedStatus, membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
+import { onHold, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { askAssistant } from '@/lib/ai/assistant';
 import { isOfflineGym } from '@/lib/gym-status';
@@ -597,9 +597,9 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   // A frozen membership is not an expired one, and telling a member who asked
   // for a pause that they have "expired" sends them to pay for time they own.
-  if (!snap.active && isPaused(snap.status) && snap.endDate >= watDateISO()) {
-    return pausedReply(ctx, gym);
-  }
+  // That goes for one whose end date passes during the freeze, too: the frozen
+  // days are added when it ends.
+  if (isPaused(snap.status)) return pausedReply(ctx, gym, snap.freeze?.until);
 
   if (!snap.active) {
     return ctx.buttons(
@@ -616,6 +616,8 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
     `${snap.autoRenews ? 'Renews automatically' : 'Ends'}: ${fmtDate(snap.endDate)}`,
     `Days left: *${days}*`,
     snap.inGracePeriod ? '\nYour last payment didn’t go through, but you can still train until the date above.' : null,
+    snap.freeze?.state === 'requested' ? '\nYou asked for a freeze. You can train as usual while the gym decides.' : null,
+    snap.freeze?.state === 'booked' ? `\nYour freeze runs from ${fmtDate(snap.freeze.from)} until ${fmtDate(snap.freeze.until)}. You can train as usual until it starts.` : null,
     days <= 7 && !snap.autoRenews ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
   ].filter((line) => line !== null);
 
@@ -627,27 +629,14 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 }
 
 /**
- * The door, offered camera-first.
- *
- * Tapping "Check in" used to check the member in on the spot, from wherever
- * they happened to be — a message is not evidence of standing in the building.
- * Scanning the QR at the entrance is, so that is now the offer, and the link
- * lands on /checkin, which opens the camera on arrival (see
- * app/(member)/checkin/checkin-client.tsx). The printed door QR encodes that
- * same URL with ?via=qr, so one scan checks them in either way.
- *
- * WhatsApp cannot open a camera itself — no message type does that — so "open
- * the camera" is necessarily a link that opens it. The two buttons under it are
- * the honest fallbacks for when it can't: no camera permission, a locked-down
- * browser, or a member whose phone simply won't cooperate at the door.
- */
-/**
  * The door. Two ways through it, and neither is "send a message".
  *
  * A WhatsApp message proves someone has a phone, not that they are standing in
  * the building — so this offers the QR at the entrance (a link to /checkin,
- * which opens the camera on arrival) or a 6-digit code read out to a human at
- * reception. Both put a physical act between the member and the door.
+ * which opens the camera on arrival; no WhatsApp message can open one itself)
+ * or a 6-digit code read out to a human at reception, for a phone without a
+ * camera or permission to use it. Both put a physical act between the member
+ * and the door.
  *
  * There is deliberately no in-chat "check in here" button. One existed briefly
  * and it made the other two pointless: anyone could log a visit from bed.
@@ -666,7 +655,7 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   // always be able to check out (checkin.ts#eligibility).
   if (!state.insideNow) {
     const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
-    if (!snap.active && isPaused(snap.status)) return pausedReply(ctx, gym);
+    if (isPaused(snap.status)) return pausedReply(ctx, gym, snap.freeze?.until);
     if (!snap.active) {
       return ctx.buttons(
         snap.endDate
@@ -707,7 +696,7 @@ async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<
   if (!ctx.contact.verified_at) return signInToContinue(ctx, 'getting a check-in code');
   const res = await whatsappCheckinCode(ctx.admin, { gym, memberId });
   if (!res.ok) {
-    if (res.paused) return pausedReply(ctx, gym);
+    if (res.paused) return pausedReply(ctx, gym, res.until);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   const minutes = Math.max(1, Math.round((new Date(res.expiresAt).getTime() - Date.now()) / 60_000));
@@ -738,7 +727,9 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, offset =
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const intro = snap.active && snap.endDate
     ? `Your membership runs to ${fmtDate(snap.endDate)}. A renewal starts the day after.\n\nPick a package:`
-    : 'Pick a package to get started:';
+    : isPaused(snap.status)
+      ? 'Your membership is on hold, and your remaining days are safe. A new package is added after them.\n\nPick a package:'
+      : 'Pick a package to get started:';
 
   await ctx.list(
     offset > 0 ? 'More packages:' : intro,
@@ -750,9 +741,9 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, offset =
 
 const isPaused = isPausedStatus;
 
-async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
+async function pausedReply(ctx: Ctx, gym: WhatsAppGym, until: string | null | undefined): Promise<void> {
   await ctx.buttons(
-    `Your *${gym.name}* membership is on hold, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk when you’re ready to come back.`,
+    onHold(gym, until),
     [{ id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
   );
 }
@@ -1017,7 +1008,7 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
 async function doQrCheckin(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
   const res = await whatsappCheckToggle(ctx.admin, { gym, memberId, method: 'whatsapp_qr' });
   if (!res.ok) {
-    if (res.paused) return pausedReply(ctx, gym);
+    if (res.paused) return pausedReply(ctx, gym, res.until);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   if (res.action === 'checked_out') {

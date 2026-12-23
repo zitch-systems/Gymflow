@@ -3,7 +3,8 @@ import { createClient } from '@/lib/supabase/server';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { csvFilename, toCsv } from '@/lib/csv';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
-import { watDateISO } from '@/lib/format';
+import { daysLeft, watDateISO } from '@/lib/format';
+import { membershipDisplayState } from '@/lib/membership-display';
 
 // Cap on rows per export. Reached => the CSV carries a truncation notice.
 const EXPORT_LIMIT = 5000;
@@ -12,8 +13,21 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 type Profile = { id: string; full_name: string | null; email: string | null; phone: string | null };
-type Sub = { id: string; member_id: string | null; plan_id: string | null; status: string | null; end_date: string | null };
+type Sub = { id: string; member_id: string | null; plan_id: string | null; status: string | null; start_date: string | null; end_date: string | null };
 type Plan = { id: string; name: string | null };
+
+// In the words of the members page. The stored status can't be printed as it is:
+// it stays 'active' after a membership ends, so everyone who had left was
+// exported as active.
+const STATUS = { active: 'Active', scheduled: 'Scheduled', expired: 'Expired', frozen: 'Frozen', freeze_pending: 'Freeze pending' } as const;
+
+function statusOf(sub: Sub | undefined, today: string): string {
+  if (!sub) return 'No membership';
+  const state = membershipDisplayState({
+    status: sub.status, startDate: sub.start_date, daysRemaining: sub.end_date ? daysLeft(sub.end_date) : 0, today,
+  });
+  return state === 'active' && sub.status === 'past_due' ? 'Payment due' : STATUS[state];
+}
 
 // GET /admin/members/export — CSV of the gym's members (staff only).
 export async function GET() {
@@ -49,7 +63,7 @@ export async function GET() {
 
     const subPage = await readBoundedPages(
       (from, to) => supabase.from('member_subscriptions')
-        .select('id, member_id, plan_id, status, end_date')
+        .select('id, member_id, plan_id, status, start_date, end_date')
         .eq('gym_id', gym.id).in('member_id', idChunk)
         .order('end_date', { ascending: false, nullsFirst: false }).order('id', { ascending: false })
         .range(from, to),
@@ -78,7 +92,9 @@ export async function GET() {
     if (s.member_id && !subByMember.has(s.member_id)) subByMember.set(s.member_id, s);
   }
 
-  const header = ['Name', 'Email', 'Phone', 'Plan', 'Status', 'Ends', 'Joined', 'Active'];
+  const today = watDateISO();
+  // "Suspended" used to be "Active", with yes beside every expired membership.
+  const header = ['Name', 'Email', 'Phone', 'Plan', 'Status', 'Ends', 'Joined', 'Suspended'];
   const body = links.map((l) => {
     const mid = (l.member_id ?? l.user_id) as string;
     const p = pById.get(mid);
@@ -86,8 +102,8 @@ export async function GET() {
     const plan = sub?.plan_id ? (planById.get(sub.plan_id) ?? '') : '';
     return [
       p?.full_name ?? '', p?.email ?? '', p?.phone ?? '', plan,
-      sub?.status ?? '', sub?.end_date ?? '',
-      l.joined_at ? watDateISO(new Date(l.joined_at)) : '', l.is_active ? 'yes' : 'no',
+      statusOf(sub, today), sub?.end_date ?? '',
+      l.joined_at ? watDateISO(new Date(l.joined_at)) : '', l.is_active ? 'no' : 'yes',
     ];
   });
 

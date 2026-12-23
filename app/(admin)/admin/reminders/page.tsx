@@ -4,7 +4,7 @@ import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
 import { readBoundedPages } from '@/lib/paged-query';
-import { paidAfterReminder, reminderChannelNames } from '@/lib/reminders';
+import { paidAfterReminder, REMINDABLE, reminderChannelNames } from '@/lib/reminders';
 import { daysUntilDate, endsInPhrase, watDateISO } from '@/lib/format';
 import { RemindButton, RemindAllButton } from '@/components/admin/reminder-buttons';
 
@@ -29,7 +29,7 @@ export default async function AdminReminders() {
   const [{ data: expiring, count }, { data: log }, reminders, payments] = await loadAll([
     supabase.from('member_subscriptions')
       .select('id, member_id, end_date, auto_debit_enabled, membership_plans(name)', { count: 'exact' })
-      .eq('gym_id', gym.id).eq('status', 'active').gte('end_date', today).lt('end_date', weekAhead)
+      .eq('gym_id', gym.id).or(REMINDABLE).gte('end_date', today).lt('end_date', weekAhead)
       .order('end_date', { ascending: true }).order('id', { ascending: true }).limit(LIST_MAX),
     supabase.from('reminder_logs').select('id, action, channel, sent_count, recipient_count, created_at').eq('gym_id', gym.id).order('created_at', { ascending: false }).limit(6),
     // The reminders themselves, so that the automatic ones count too.

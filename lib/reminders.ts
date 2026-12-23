@@ -1,5 +1,10 @@
 // What reminder_logs and the Reminders page say about renewal reminders.
 
+/** The memberships whose end date is worth a reminder, for .or(). One with a
+ *  freeze request still runs out unless the gym agrees to it. One with a freeze
+ *  already booked doesn't: its end date moves on by the days it is frozen. */
+export const REMINDABLE = 'status.eq.pause_requested,and(status.eq.active,pause_start.is.null)';
+
 export const REMINDER_PREVIEW = 'Your membership ends soon. Renew to keep training.';
 
 /** What reminder_logs.channel stores: the app always, then what else was sent. */

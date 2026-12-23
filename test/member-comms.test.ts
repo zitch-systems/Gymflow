@@ -327,9 +327,9 @@ describe('a membership on hold is never told to renew', () => {
 
   it('the front-desk code and the door QR answer a paused member with the on-hold reply', () => {
     const code = router.slice(router.indexOf('async function codeReply'), router.indexOf('async function plansReply'));
-    expect(code).toMatch(/if \(res\.paused\) return pausedReply\(ctx, gym\);[\s\S]*Renew/);
+    expect(code).toMatch(/if \(res\.paused\) return pausedReply\(ctx, gym, res\.until\);[\s\S]*Renew/);
     const qr = router.slice(router.indexOf('async function doQrCheckin'));
-    expect(qr.slice(0, qr.indexOf('\n}\n'))).toContain('if (res.paused) return pausedReply(ctx, gym);');
+    expect(qr.slice(0, qr.indexOf('\n}\n'))).toContain('if (res.paused) return pausedReply(ctx, gym, res.until);');
   });
 
   it('there is one definition of “paused”', () => {

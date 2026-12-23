@@ -1,4 +1,4 @@
-import { membershipDisplayState } from '@/lib/membership-display';
+import { bookedFreeze, membershipDisplayState } from '@/lib/membership-display';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
@@ -8,12 +8,13 @@ import {
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, daysLeft, watDateISO, watDayStartUtc } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
 import { MemberActions } from '@/components/admin/member-actions';
 import { FreezeActions } from '@/components/admin/freeze-actions';
 import { AutoRenewAction } from '@/components/admin/auto-renew-action';
 import { TrainerAssign, type TrainerOption } from '@/components/admin/trainer-assign';
 import { paymentAmounts, paymentStatusLabel, type RefundAwarePayment } from '@/lib/payment-display';
+import { notOverYet } from '@/lib/trainer-package';
 import { checkInMethodLabel, paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Member' };
@@ -67,7 +68,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   ]);
   if (!profile || !link) notFound();
 
-  const [{ data: subs }, { data: payments }, { data: checkIns }, { data: plans }, { count: visitCount }] = await loadAll([
+  const [{ data: subs }, { data: payments }, { data: checkIns }, { data: plans }, { count: visitCount }, { data: match }] = await loadAll([
     // Narrowed from select('*') to the columns consumed below — including the
     // fields handed to FreezeActions/AutoRenewAction (subs) — see each render site.
     supabase.from('member_subscriptions').select('id, status, start_date, end_date, plan_id, payment_method, auto_debit_enabled, paystack_subscription_code, paused_at, pause_reason, pause_start, pause_end, trainer_addon').eq('gym_id', gym.id).eq('member_id', id).order('end_date', { ascending: false }),
@@ -75,6 +76,10 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
     supabase.from('check_ins').select('id, status, checked_in_at, checked_out_at, check_in_method').eq('gym_id', gym.id).eq('member_id', id).order('checked_in_at', { ascending: false }).limit(60),
     supabase.from('membership_plans').select('id, name, price').eq('gym_id', gym.id),
     supabase.from('check_ins').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id).eq('member_id', id),
+    // The trainer they are matched with now. The status stays 'active' after the
+    // last day, so the date decides.
+    supabase.from('instructor_subscriptions').select('instructor_id, end_date').eq('gym_id', gym.id).eq('member_id', id).eq('status', 'active')
+      .or(notOverYet()).order('created_at', { ascending: false }).limit(1).maybeSingle(),
   ]);
 
   const planById = new Map((plans ?? []).map((p) => [p.id, p]));
@@ -82,15 +87,13 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   const cins = checkIns ?? [];
   const subList = subs ?? [];
 
-  // Currently inside? (open visit today, WAT) — flips Quick actions to "Check out".
-  const dayStartIso = watDayStartUtc(watDateISO());
-  const checkedIn = cins.some((c) => c.status === 'active' && !c.checked_out_at && (c.checked_in_at ?? '') >= dayStartIso);
+  // Currently inside? Flips Quick actions to "Check out". Someone who came in
+  // before midnight still is.
+  const checkedIn = cins.some((c) => c.status === 'active' && !c.checked_out_at);
 
   const name = profile.full_name || [profile.first_name, profile.last_name].filter(Boolean).join(' ') || profile.email || 'Member';
   const initial = name.charAt(0).toUpperCase();
 
-  // WAT, matching dayStartIso above — this file already used watDateISO on
-  // one line and UTC on the next, so expiry read differently in one panel.
   const today = watDateISO();
   const stateOf = (s: typeof subList[number]) => membershipDisplayState({
     status: s.status, startDate: s.start_date, daysRemaining: daysLeft(s.end_date), today,
@@ -99,6 +102,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   const remaining = activeSub?.end_date ? daysLeft(activeSub.end_date) : 0;
   const displayState = activeSub ? stateOf(activeSub) : null;
   const isActive = displayState === 'active';
+  const booked = isActive ? bookedFreeze(activeSub) : null;
   const statusBadge: [string, string] = isActive
     ? (activeSub?.status === 'past_due' ? ['gf-badge-warning', 'Payment due'] : remaining <= 7 ? ['gf-badge-warning', `Expiring · ${remaining}d`] : ['gf-badge-success', 'Active'])
     : displayState === 'scheduled' ? ['gf-badge-neutral', 'Scheduled']
@@ -106,17 +110,15 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
     : displayState === 'freeze_pending' ? ['gf-badge-warning', 'Freeze pending']
     : activeSub ? ['gf-badge-danger', 'Expired'] : ['gf-badge', 'No plan'];
 
-  // Private-trainer add-on: only members who actually paid for one get the
-  // assign panel, so the roster read is skipped entirely for everyone else.
-  const paidForTrainer = Boolean(activeSub?.trainer_addon);
+  // Private-trainer add-on: only members with trainer time left get the assign
+  // panel, so the roster read is skipped entirely for everyone else. The time
+  // comes with the membership running now, or is still left from the payment
+  // before it. Once both are over there is nothing to match them for.
+  const hasTrainerTime = Boolean(match) || (Boolean(activeSub?.trainer_addon) && displayState !== 'expired');
   let trainerOptions: TrainerOption[] = [];
-  let assignedTrainerId: string | null = null;
-  if (paidForTrainer) {
-    const [{ data: coachLinks }, { data: assigned }] = await loadAll([
-      supabase.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true),
-      supabase.from('instructor_subscriptions').select('instructor_id').eq('gym_id', gym.id).eq('member_id', id).eq('status', 'active').maybeSingle(),
-    ]);
-    assignedTrainerId = assigned?.instructor_id ?? null;
+  if (hasTrainerTime) {
+    const { data: coachLinks } = await load(
+      supabase.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true));
     const coachIds = (coachLinks ?? []).map((c) => c.user_id).filter(Boolean) as string[];
     const { data: coachProfiles } = coachIds.length
       ? await load(supabase.from('profiles').select('id, full_name, email').in('id', coachIds))
@@ -195,9 +197,9 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
       <FreezeActions
         sub={(() => {
           // Prefer a request/paused row; otherwise offer to freeze the active sub.
-          const s = subList.find((x) => x.status === 'pause_requested' || x.status === 'paused')
+          const s = subList.find((x) => stateOf(x) === 'freeze_pending' || stateOf(x) === 'frozen')
             ?? (isActive ? activeSub : null);
-          return s ? { id: s.id, status: s.status ?? '', paused_at: s.paused_at, pause_reason: s.pause_reason, pause_start: s.pause_start, pause_end: s.pause_end } : null;
+          return s ? { id: s.id, status: s.status ?? '', end_date: s.end_date, paused_at: s.paused_at, pause_reason: s.pause_reason, pause_start: s.pause_start, pause_end: s.pause_end } : null;
         })()}
       />
 
@@ -206,8 +208,8 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         on={Boolean(activeSub?.auto_debit_enabled && activeSub?.paystack_subscription_code)}
       />
 
-      {paidForTrainer && (
-        <TrainerAssign memberId={id} instructors={trainerOptions} currentId={assignedTrainerId} />
+      {hasTrainerTime && (
+        <TrainerAssign memberId={id} instructors={trainerOptions} currentId={match?.instructor_id ?? null} until={match?.end_date ?? null} />
       )}
 
       <div className="md-grid">
@@ -217,12 +219,13 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
             {activeSub ? (
               <div className="md-sub">
                 <div className="md-sub-top">
-                  <div><strong>{activeSub.plan_id ? planById.get(activeSub.plan_id)?.name ?? 'Plan' : 'Plan'}</strong><small>{isActive ? `${remaining} day${remaining === 1 ? '' : 's'} left` : displayState === 'scheduled' ? `Starts ${fmtDate(activeSub.start_date)}` : statusBadge[1]}</small></div>
+                  <div><strong>{activeSub.plan_id ? planById.get(activeSub.plan_id)?.name ?? 'Plan' : 'Plan'}</strong><small>{isActive || displayState === 'freeze_pending' ? `${remaining} day${remaining === 1 ? '' : 's'} left` : displayState === 'scheduled' ? `Starts ${fmtDate(activeSub.start_date)}` : statusBadge[1]}</small></div>
                   <span className={`gf-badge ${statusBadge[0]}`}>{statusBadge[1]}</span>
                 </div>
                 <div className="md-sub-rows">
                   <div><span>Start</span><b>{fmtDate(activeSub.start_date)}</b></div>
                   <div><span>{activeSub.auto_debit_enabled ? 'Renews' : 'Ends'}</span><b>{fmtDate(activeSub.end_date)}</b></div>
+                  {booked && <div><span>Freeze booked</span><b>{fmtDate(booked.start)} to {fmtDate(booked.end)}</b></div>}
                   <div><span>Payment method</span><b>{paymentMethodLabel(activeSub.payment_method, '—')}</b></div>
                   <div><span>Auto-debit</span><b>{activeSub.auto_debit_enabled ? 'On' : 'Off'}</b></div>
                 </div>

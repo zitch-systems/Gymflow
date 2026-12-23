@@ -3,6 +3,7 @@ export const OPERATIONAL_JOB_SCHEDULES = {
   gym_backups: { label: 'gym backups', overdueAfterMs: 30 * 60 * 1000 },
   paystack_reconciliation: { label: 'paystack reconciliation', overdueAfterMs: 30 * 60 * 1000 },
   payment_webhook_recovery: { label: 'payment webhook recovery', overdueAfterMs: 10 * 60 * 1000 },
+  membership_freezes: { label: 'membership freezes', overdueAfterMs: 30 * 60 * 1000 },
 } as const;
 
 export type OperationalJobName = keyof typeof OPERATIONAL_JOB_SCHEDULES;

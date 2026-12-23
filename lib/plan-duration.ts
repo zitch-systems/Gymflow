@@ -16,7 +16,7 @@ export const MAX_PLAN_DAYS = 366;
 export const MAX_PLAN_MONTHS = 36;
 
 // Days in an average calendar month — used only to express short plans as a
-// monthly-equivalent for MRR/ARPU roll-ups, never to compute real end dates.
+// monthly-equivalent, never to compute real end dates.
 const DAYS_PER_MONTH = 30.4375;
 
 export const INTERVAL_PRESETS: {
@@ -102,15 +102,6 @@ export function renewsEvery(p: PlanDuration): string | null {
   return interval && EVERY[interval];
 }
 
-// Human sentence for the billing cadence, e.g. "Billed weekly".
-export function planCadenceLabel(p: PlanDuration): string {
-  const i = intervalOf(p);
-  if (i !== 'custom') return `Billed ${i}`;
-  if ((p.duration_days ?? 0) > 0) return `Billed every ${p.duration_days} days`;
-  const m = p.duration_months ?? 1;
-  return `Billed every ${m} month${m === 1 ? '' : 's'}`;
-}
-
 // The first covered date of a renewal. end_date is inclusive, so an existing
 // period that still covers today is followed by end_date + 1; a lapsed member
 // starts on today's WAT calendar date. Keeping this as date-only UTC arithmetic
@@ -173,9 +164,72 @@ function utcDate(isoDay: string): Date {
   return new Date(`${isoDay}T00:00:00Z`);
 }
 
-// Monthly-equivalent price, for MRR/ARPU only (a ₦2,000/week plan ≈ ₦8,673/mo).
+// Monthly-equivalent price, to compare plans of different lengths (a ₦2,000/week
+// plan ≈ ₦8,673/mo).
 export function monthlyEquivalent(price: number, p: PlanDuration): number {
   const d = p.duration_days ?? 0;
   if (d > 0) return price * (DAYS_PER_MONTH / d);
   return price / Math.max(1, p.duration_months ?? 1);
+}
+
+/** What a member on this plan brings in each month, for "monthly recurring". A
+ *  pass for a few days isn't a monthly income: counted as 30 of them a month,
+ *  one ₦5,000 day pass added ₦152,000 to the gym's figure. */
+export function monthlyRecurring(price: number, p: PlanDuration): number {
+  const days = p.duration_days ?? 0;
+  return days > 0 && days < 7 ? 0 : monthlyEquivalent(price, p);
+}
+
+/**
+ * The price to put after "from": the lowest per month, among plans that last a
+ * month or longer. A gym that only sells passes has no price per month, so it
+ * gets its cheapest pass with the pass's own period.
+ */
+export function priceFrom(plans: (PlanDuration & { price: number | null })[]): { amount: number; per: string } | null {
+  const priced = plans.filter((p) => Number(p.price) > 0);
+  const months = priced.filter((p) => (p.duration_days ?? 0) === 0 || p.duration_days! >= 28);
+  if (months.length) {
+    return { amount: Math.round(Math.min(...months.map((p) => monthlyEquivalent(Number(p.price), p)))), per: '/mo' };
+  }
+  const [cheapest] = priced.sort((a, b) => Number(a.price) - Number(b.price));
+  return cheapest ? { amount: Number(cheapest.price), per: planPeriodLabel(cheapest) } : null;
+}
+
+export type PlanBadge = { label: string; best: boolean };
+
+/**
+ * The badge each plan has earned, by plan id. Plans without one are left out.
+ *
+ * "Save 22%" is measured against the gym's own monthly plan, the choice a member
+ * is really weighing. It used to be measured against the dearest plan per month,
+ * which at most gyms is a day pass bought every single day, so even the plain
+ * monthly plan claimed to save 70% or more.
+ *
+ * "Best value" is the one plan that costs least per month. Nobody gets it on a
+ * tie, or when every plan is the same length: then it is only the cheapest.
+ */
+export function planBadges(plans: (PlanDuration & { id: string; price: number | null })[]): Map<string, PlanBadge> {
+  const priced = plans.filter((p) => Number(p.price) > 0).map((p) => ({
+    id: p.id,
+    length: planLength(p),
+    perMonth: Math.round(monthlyEquivalent(Number(p.price), p)),
+    isMonthly: planIntervalFor(p.duration_days ?? null, p.duration_months ?? null) === 'monthly',
+  }));
+  const badges = new Map<string, PlanBadge>();
+
+  const monthly = priced.filter((p) => p.isMonthly).map((p) => p.perMonth);
+  if (monthly.length) {
+    const usual = Math.min(...monthly);
+    for (const p of priced) {
+      const save = Math.round((1 - p.perMonth / usual) * 100);
+      if (save >= 5) badges.set(p.id, { label: `Save ${save}%`, best: false });
+    }
+  }
+
+  const least = Math.min(...priced.map((p) => p.perMonth));
+  const cheapest = priced.filter((p) => p.perMonth === least);
+  if (cheapest.length === 1 && new Set(priced.map((p) => p.length)).size > 1) {
+    badges.set(cheapest[0].id, { label: 'Best value', best: true });
+  }
+  return badges;
 }

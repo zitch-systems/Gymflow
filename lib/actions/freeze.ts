@@ -10,16 +10,23 @@ import { redactOperationalText } from '@/lib/operational-core';
 import { requestMemberFreeze } from '@/lib/member-freeze-core';
 import { logAudit } from '@/lib/audit';
 import { firstName, fmtDate, watDateISO } from '@/lib/format';
+import { bookedFreeze } from '@/lib/membership-display';
 import type { EmailContent } from '@/lib/email/layout';
 import { memberAppUrl, sendGymEmail, type EmailCategory } from '@/lib/email/send';
-import { MEMBER_TEMPLATES, freezeApproved, freezeDenied, freezeResumed, freezeStarted } from '@/lib/email/templates/member';
+import {
+  MEMBER_TEMPLATES, freezeApproved, freezeCancelled, freezeDenied, freezeResumed, freezeStarted,
+} from '@/lib/email/templates/member';
 
 // Membership freeze — staff-approved flow with an explicit date window.
 //
-// Member requests: /dashboard route sets status='pause_requested' (only when the
-//   gym has member_freeze_enabled — otherwise the request is rejected).
-// Staff freeze/approve: status='paused', paused_at=now(), plus a pause_start →
-//   pause_end window the resume credit is computed from.
+// Member requests: status='pause_requested' (only when the gym has
+//   member_freeze_enabled — otherwise the request is rejected). They train as
+//   usual until staff decide.
+// Staff freeze/approve, starting today: status='paused', paused_at=now(), plus a
+//   pause_start → pause_end window the resume credit is computed from.
+// Staff freeze/approve, starting later: the same window on a membership that
+//   stays active. lib/freeze-schedule.ts starts it on its first day, and ends
+//   every freeze on the day the member is back.
 // Staff resumes: status='active', end_date extended by the frozen days (capped
 //   at the planned window) so the member gets back the days they lost.
 //
@@ -55,7 +62,7 @@ type StaffGym = Awaited<ReturnType<typeof requireStaff>>['gym'];
 /**
  * Mail the member about a freeze decision staff just made.
  *
- * All four staff-side transitions below need the same thing — the member's
+ * Every staff-side transition below needs the same thing — the member's
  * address, their own email opt-out, and a first name for the greeting — so the
  * lookup, the gate and the swallow live here once. The RESEND_API_KEY check
  * comes first: a gym with email switched off must not pay for a profile read on
@@ -123,6 +130,26 @@ function readWindow(formData: FormData): { start: string; end: string } | { erro
   return { start, end };
 }
 
+/** Why this membership can't be frozen from that day, if it can't. */
+function freezeProblem(sub: { end_date: string | null }, start: string): string | null {
+  if (!sub.end_date || sub.end_date < todayIso()) return 'This membership has ended, so there’s nothing to freeze.';
+  if (start > sub.end_date) return `This membership ends on ${fmtDate(sub.end_date)}, before the freeze would start. Choose an earlier date.`;
+  return null;
+}
+
+/** A freeze that starts today starts now. One that starts later is only booked:
+ *  the member trains as usual until that day. */
+function freezeRow(win: { start: string; end: string }) {
+  const later = win.start > todayIso();
+  return {
+    later,
+    row: { status: later ? 'active' : 'paused', paused_at: later ? null : new Date().toISOString(), pause_start: win.start, pause_end: win.end },
+    done: later
+      ? `Freeze booked from ${fmtDate(win.start)} until ${fmtDate(win.end)}. They can train as usual until it starts.`
+      : `Membership frozen until ${fmtDate(win.end)}.`,
+  };
+}
+
 // Staff freezes an active membership directly, specifying the from → to window.
 export async function freezeMembership(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const subId = String(formData.get('subId') ?? '');
@@ -134,24 +161,28 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
     const { user, gym } = await requireStaff(ADMIN_ROLES);
     const supabase = await createClient();
     const { data: sub } = await load(supabase
-      .from('member_subscriptions').select('id, status, member_id')
+      .from('member_subscriptions').select('id, status, member_id, end_date, pause_start, pause_end')
       .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'active') return { ok: false, error: 'Only an active membership can be frozen.' };
+    if (bookedFreeze(sub)) return { ok: false, error: 'A freeze is already booked for this membership. Cancel it first to choose other dates.' };
+    const problem = freezeProblem(sub, win.start);
+    if (problem) return { ok: false, error: problem };
+    const { later, row, done } = freezeRow(win);
 
     // Guarded on the status just checked: the read and this write are two
     // statements, and a second staff member (or the member cancelling) can
     // land between them. Zero rows back means the membership moved on.
     const { data: changed, error } = await supabase
       .from('member_subscriptions')
-      .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end, pause_reason: reason || null })
-      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'active')
+      .update({ ...row, pause_reason: reason || null })
+      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'active').is('pause_start', null)
       .select('id');
     if (error) return { ok: false, error: friendlyDbError(error) };
     if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
 
     void logAudit({
-      action: 'membership_frozen',
+      action: later ? 'membership_freeze_booked' : 'membership_frozen',
       table: 'member_subscriptions',
       actorId: user.id, gymId: gym.id, recordId: sub.id,
       values: { member_id: sub.member_id, pause_start: win.start, pause_end: win.end },
@@ -166,10 +197,11 @@ export async function freezeMembership(_prev: ActionState, formData: FormData): 
       freezeEnd: fmtDate(win.end),
       dashboardUrl: memberAppUrl(gym),
       reason: reason || null,
+      later,
     }));
 
     revalidatePath(`/admin/members/${sub.member_id}`);
-    return { ok: true, error: null, message: `Frozen ${win.start} → ${win.end}.` };
+    return { ok: true, error: null, message: done };
   } catch (e) {
     return { ok: false, error: actionError(e) };
   }
@@ -189,17 +221,20 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     // words from the request — the approval mail quotes it back so the member
     // can see which request was approved.
     const { data: sub } = await load(supabase
-      .from('member_subscriptions').select('id, status, member_id, pause_reason')
+      .from('member_subscriptions').select('id, status, member_id, end_date, pause_reason')
       .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
     if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
     if (sub.status !== 'pause_requested') return { ok: false, error: 'No pending freeze request on this membership.' };
+    const problem = freezeProblem(sub, win.start);
+    if (problem) return { ok: false, error: problem };
+    const { row, done } = freezeRow(win);
 
     // Guarded on the status just checked: the read and this write are two
     // statements, and a second staff member (or the member cancelling) can
     // land between them. Zero rows back means the membership moved on.
     const { data: changed, error } = await supabase
       .from('member_subscriptions')
-      .update({ status: 'paused', paused_at: new Date().toISOString(), pause_start: win.start, pause_end: win.end })
+      .update(row)
       .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
       .select('id');
     if (error) return { ok: false, error: friendlyDbError(error) };
@@ -222,7 +257,7 @@ export async function approveFreeze(_prev: ActionState, formData: FormData): Pro
     }));
 
     revalidatePath(`/admin/members/${sub.member_id}`);
-    return { ok: true, error: null, message: 'Membership frozen.' };
+    return { ok: true, error: null, message: done };
   } catch (e) {
     return { ok: false, error: actionError(e) };
   }
@@ -247,7 +282,8 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
     // land between them. Zero rows back means the membership moved on.
     const { data: changed, error } = await supabase
       .from('member_subscriptions')
-      .update({ status: 'active', pause_reason: null })
+      // The dates go too: on an active membership they would read as a booking.
+      .update({ status: 'active', pause_start: null, pause_end: null, pause_reason: null })
       .eq('id', sub.id).eq('gym_id', gym.id).eq('status', 'pause_requested')
       .select('id');
     if (error) return { ok: false, error: friendlyDbError(error) };
@@ -273,6 +309,53 @@ export async function denyFreeze(_prev: ActionState, formData: FormData): Promis
 
     revalidatePath(`/admin/members/${sub.member_id}`);
     return { ok: true, error: null, message: 'Freeze request denied.' };
+  } catch (e) {
+    return { ok: false, error: actionError(e) };
+  }
+}
+
+// Calls off a freeze that is booked but hasn't started. Nothing has to be given
+// back: the member could train the whole time.
+export async function cancelFreeze(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const subId = String(formData.get('subId') ?? '');
+  if (!UUID_RE.test(subId)) return { ok: false, error: 'Invalid subscription id.' };
+  try {
+    const { user, gym } = await requireStaff(ADMIN_ROLES);
+    const supabase = await createClient();
+    const { data: sub } = await load(supabase
+      .from('member_subscriptions').select('id, status, member_id, end_date, pause_start, pause_end')
+      .eq('id', subId).eq('gym_id', gym.id).maybeSingle());
+    if (!sub) return { ok: false, error: 'Subscription not found in this gym.' };
+    const booked = bookedFreeze(sub);
+    if (!booked) return { ok: false, error: 'This freeze has already started or been cancelled. Refresh to see where it stands.' };
+
+    // Guarded on the booking just read: the scheduled job may be starting it.
+    const { data: changed, error } = await supabase
+      .from('member_subscriptions')
+      .update({ pause_start: null, pause_end: null, pause_reason: null })
+      .eq('id', sub.id).eq('gym_id', gym.id).eq('status', sub.status ?? '').eq('pause_start', booked.start)
+      .select('id');
+    if (error) return { ok: false, error: friendlyDbError(error) };
+    if (!changed?.length) return { ok: false, error: 'This membership changed while you were working. Refresh and try again.' };
+
+    void logAudit({
+      action: 'membership_freeze_cancelled',
+      table: 'member_subscriptions',
+      actorId: user.id, gymId: gym.id, recordId: sub.id,
+      values: { member_id: sub.member_id, pause_start: booked.start, pause_end: booked.end },
+    });
+
+    await mailMember(supabase, gym, sub.member_id, MEMBER_TEMPLATES.freezeCancelled, (name) => freezeCancelled({
+      gymName: gym.name,
+      firstName: name,
+      freezeStart: fmtDate(booked.start),
+      freezeEnd: fmtDate(booked.end),
+      dashboardUrl: memberAppUrl(gym),
+      endDate: sub.end_date ? fmtDate(sub.end_date) : null,
+    }));
+
+    revalidatePath(`/admin/members/${sub.member_id}`);
+    return { ok: true, error: null, message: 'Freeze cancelled. The membership carries on as usual.' };
   } catch (e) {
     return { ok: false, error: actionError(e) };
   }

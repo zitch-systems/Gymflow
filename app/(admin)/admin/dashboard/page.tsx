@@ -69,7 +69,7 @@ export default async function AdminDashboard() {
     return {
       id: member.memberId, name, initial: initialOf(name), email: member.email ?? '—',
       plan: member.planName ?? '—', status,
-      ends: member.displayState === 'active' && member.endDate
+      ends: (member.displayState === 'active' || member.displayState === 'freeze_pending') && member.endDate
         ? (remaining <= 7 ? endsInPhrase(daysUntilDate(member.endDate)) : fmtDate(member.endDate))
         : member.displayState === 'scheduled' && member.startDate ? `starts ${fmtDate(member.startDate)}` : '—',
       value: member.planPrice !== null ? fmtNaira(member.planPrice) : '—',

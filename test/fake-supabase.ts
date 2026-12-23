@@ -25,11 +25,29 @@ const at = (row: Row, column: string): unknown => {
 /** The API never returns more rows than this for one request, and doesn't say so. */
 const PAGE_MAX = 1000;
 
+/** Splits on the commas that aren't inside brackets. */
+const parts = (filter: string): string[] => filter.match(/(?:[^,(]|\([^)]*\))+/g) ?? [];
+/** One condition of an or(): "status.eq.active", or "and(…,…)". Null when it is
+ *  something this doesn't know. */
+const matches = (row: Row, condition: string): boolean | null => {
+  const all = /^and\((.*)\)$/.exec(condition);
+  if (all) {
+    const answers = parts(all[1]).map((c) => matches(row, c));
+    return answers.includes(null) ? null : answers.every(Boolean);
+  }
+  const [, column, op, value] = /^(\w+)\.(eq|is|gt|gte|lt|lte)\.([\w-]+)$/.exec(condition) ?? [];
+  if (!column) return null;
+  if (op === 'is') return String(row[column] ?? null) === value;
+  if (row[column] == null) return false;
+  const d = order(String(row[column]), value);
+  return { eq: d === 0, gt: d > 0, gte: d >= 0, lt: d < 0, lte: d <= 0 }[op] ?? null;
+};
+
 export function fakeDb() {
   const tables: Record<string, Row[]> = {};
   const functions: Record<string, (args: Row) => unknown> = {};
   const calls: Call[] = [];
-  /** `or` decides which rows match an or() that isn't just a list of eq and is. */
+  /** `or` decides which rows match an or() that matches() can't read. */
   const settings: { or?: (row: Row, filter: string, on: string) => boolean } = {};
   let failing: { on: string; op?: Op; error: Failure }[] = [];
 
@@ -116,11 +134,9 @@ export function fakeDb() {
       }),
       or: where('or', (row, filter: string) => {
         if (settings.or) return settings.or(row, filter, on);
-        return filter.split(',').some((part) => {
-          const [, column, op, value] = /^(\w+)\.(eq|is)\.([\w-]+)$/.exec(part) ?? [];
-          if (!column) throw new Error(`fake database: set db.settings.or to say which rows match ${filter}`);
-          return op === 'eq' ? row[column] != null && String(row[column]) === value : String(row[column] ?? null) === value;
-        });
+        const answers = parts(filter).map((condition) => matches(row, condition));
+        if (answers.includes(null)) throw new Error(`fake database: set db.settings.or to say which rows match ${filter}`);
+        return answers.some(Boolean);
       }),
       lt: compare('lt', (d) => d < 0), lte: compare('lte', (d) => d <= 0),
       gt: compare('gt', (d) => d > 0), gte: compare('gte', (d) => d >= 0),

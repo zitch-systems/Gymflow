@@ -49,24 +49,18 @@ afterEach(() => vi.useRealTimers());
 
 describe('the daily job', () => {
   // It used to stop at the first of these, and again the next day, at the same row.
-  it('goes on after a freeze it can’t end, and still says that it failed', async () => {
-    db.tables.profiles = ['ada', 'ben', 'chi'].map(person);
-    db.tables.member_subscriptions = [
-      membership('ada', '2027-01-20', { status: 'paused', pause_end: '2026-12-20' }),
-      membership('ben', '2027-01-20', { status: 'paused', pause_end: '2026-12-21' }),
-      membership('chi', '2026-12-21'),
-    ];
-    db.tables.check_ins = [{ id: 'visit', status: 'active', checked_out_at: null, checked_in_at: '2026-12-21T06:00:00.000Z' }];
-    db.functions.resume_member_freeze = (args) => ({ created: true, member_id: args.p_subscription_id, end_date: '2027-01-22', days_credited: 2 });
-    db.fail('resume_member_freeze', 'rpc', { message: 'this membership is locked', times: 1 });
+  it('goes on after a visit it can’t close, and still says that it failed', async () => {
+    db.tables.profiles = ['chi'].map(person);
+    db.tables.member_subscriptions = [membership('chi', '2026-12-21')];
+    const visit = (id: string): Row => ({ id, status: 'active', checked_out_at: null, checked_in_at: '2026-12-21T06:00:00.000Z' });
+    db.tables.check_ins = [visit('visit-1'), visit('visit-2')];
+    db.fail('check_ins', 'update', { message: 'this visit is locked', times: 1 });
 
     expect((await run()).status).toBe(500);
-    expect(m.mail.mock.calls.map(([mail]) => mail.to.email)).toEqual(['ben@example.com']);
-    expect(db.tables.check_ins[0]).toMatchObject({ status: 'completed', checked_out_at: '2026-12-21T12:00:00.000Z' });
+    expect(db.tables.check_ins).toMatchObject([{ status: 'active' }, { status: 'completed', checked_out_at: '2026-12-21T12:00:00.000Z' }]);
     expect(told()).toEqual(['chi']);
-    expect(job()).toMatchObject({ job_name: 'notifications', consecutive_failures: 1, last_error: 'ending the freeze on membership ada: this membership is locked' });
+    expect(job()).toMatchObject({ job_name: 'notifications', consecutive_failures: 1, last_error: 'closing visit visit-1: this visit is locked' });
 
-    db.tables.member_subscriptions = [];
     expect((await run()).status).toBe(200);
     expect(job()).toMatchObject({ consecutive_failures: 0, last_error: null });
   });
@@ -86,16 +80,18 @@ describe('the daily job', () => {
 
   describe('reminding people to renew', () => {
     beforeEach(() => {
-      db.tables.profiles = ['ada', 'ben', 'chi', 'dan', 'eve', 'far'].map(person);
+      db.tables.profiles = ['ada', 'ben', 'chi', 'dan', 'eve', 'far', 'gus', 'hal'].map(person);
       db.tables.member_subscriptions = [
         membership('ada', '2026-12-22'), membership('ben', '2026-12-25'), membership('chi', '2026-12-24', { gym_id: 'other' }),
         membership('dan', '2026-12-24', { auto_debit_enabled: true }), membership('eve', '2026-12-24', { gym_id: 'closed' }),
         membership('far', '2026-12-26'),
+        membership('gus', '2026-12-24', { pause_start: '2026-12-23', pause_end: '2027-01-02' }),
       ];
     });
 
-    // Dan's card is charged by itself, so renewing would make him pay twice. Eve's
-    // gym is switched off and takes no payments.
+    // Dan's card is charged by itself, so renewing would mean paying twice. Eve's
+    // gym is switched off and takes no payments. Gus's end date moves on by the
+    // days of a freeze that is already agreed.
     it('leaves out whoever can’t, or needn’t', async () => {
       expect((await run()).status).toBe(200);
       expect(reminded().sort()).toEqual(['gym:ada', 'gym:ben', 'other:chi']);
@@ -104,6 +100,13 @@ describe('the daily job', () => {
         ['ben', 'Your membership ends in 3 days. Renew to keep training.'],
         ['chi', 'Your membership ends in 2 days. Renew to keep training.'],
       ]);
+    });
+
+    // Their freeze may be refused, or answered after the membership has run out.
+    it('still reminds somebody whose freeze request nobody has answered', async () => {
+      db.tables.member_subscriptions = [membership('hal', '2026-12-24', { status: 'pause_requested', pause_start: '2026-12-23', pause_end: '2027-01-02' })];
+      await run();
+      expect(reminded()).toEqual(['gym:hal']);
     });
 
     it('writes one line in each gym’s own list of reminders', async () => {

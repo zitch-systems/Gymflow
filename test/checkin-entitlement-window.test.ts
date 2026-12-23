@@ -16,7 +16,7 @@ const invalid = [
   ['expired date', "update public.member_subscriptions set end_date=(now() at time zone 'Africa/Lagos')::date-1 where member_id=$1"],
   ['future start', "update public.member_subscriptions set start_date=(now() at time zone 'Africa/Lagos')::date+1 where member_id=$1"],
   ['paused', "update public.member_subscriptions set status='paused' where member_id=$1"],
-  ['pause requested', "update public.member_subscriptions set status='pause_requested' where member_id=$1"],
+  ['pause requested, after its last day', "update public.member_subscriptions set status='pause_requested',end_date=(now() at time zone 'Africa/Lagos')::date-1 where member_id=$1"],
   ['cancelled', "update public.member_subscriptions set status='cancelled' where member_id=$1"],
   ['expired status', "update public.member_subscriptions set status='expired' where member_id=$1"],
   ['suspended member', 'update public.gym_member_links set is_active=false where user_id=$1'],
@@ -31,7 +31,8 @@ describe('paid check-in window enforced at the DB boundary', () => {
     });
   }
 
-  for (const status of ['active', 'past_due']) {
+  // A freeze somebody asked for changes nothing until the gym agrees to it.
+  for (const status of ['active', 'past_due', 'pause_requested']) {
     it.each(actors)(`allows a paid ${status} member through the final WAT day for $label`, async (actor) => {
       await asSuperuser((c) => c.query(`update public.member_subscriptions
         set status=$2,end_date=(now() at time zone 'Africa/Lagos')::date where member_id=$1`, [IDS.memberA, status]));
@@ -39,11 +40,29 @@ describe('paid check-in window enforced at the DB boundary', () => {
     });
   }
 
+  it.each(actors)('allows a member whose freeze is booked but hasn’t started, for $label', async (actor) => {
+    await asSuperuser((c) => c.query(`update public.member_subscriptions
+      set pause_start=(now() at time zone 'Africa/Lagos')::date+1,pause_end=(now() at time zone 'Africa/Lagos')::date+8 where member_id=$1`, [IDS.memberA]));
+    expect((await entry(actor)).rowCount).toBe(1);
+  });
+
   it('rejects a future-start code before the member arrives', async () => {
     await asSuperuser((c) => c.query("update public.member_subscriptions set start_date=(now() at time zone 'Africa/Lagos')::date+1 where member_id=$1", [IDS.memberA]));
     await expect(withSession({ role: 'authenticated', uid: IDS.memberA }, (c) => c.query(
       "insert into public.checkin_codes (gym_id,member_id,code,expires_at) values ($1,$2,'384920',now()+interval '10 minutes')", [IDS.gymA, IDS.memberA],
     ))).rejects.toThrow(/paid membership/i);
+  });
+
+  it.each([
+    ['who asked for a freeze', "status='pause_requested'", true],
+    ['whose freeze is running', "status='paused'", false],
+  ])('gives a front-desk code to a member %s only if they may come in', async (_who, columns, allowed) => {
+    await asSuperuser((c) => c.query(`update public.member_subscriptions set ${columns} where member_id=$1`, [IDS.memberA]));
+    const code = withSession({ role: 'authenticated', uid: IDS.memberA }, (c) => c.query(
+      "insert into public.checkin_codes (gym_id,member_id,code,expires_at) values ($1,$2,'384920',now()+interval '10 minutes')", [IDS.gymA, IDS.memberA],
+    ));
+    if (allowed) expect((await code).rowCount).toBe(1);
+    else await expect(code).rejects.toThrow(/paid membership|row-level security/i);
   });
 
   it('two concurrent entry inserts leave exactly one open visit', async () => {

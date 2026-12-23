@@ -77,6 +77,15 @@ describe('RBAC helper RPC surface', () => {
     }
   });
 
+  it('only the scheduled job can start booked freezes', async () => {
+    const start = (role: 'anon' | 'authenticated' | 'service_role') => withSession({ role, uid: role === 'service_role' ? undefined : IDS.ownerA }, async (c) => {
+      try { return Object.values((await c.query('select public.start_due_member_freezes()')).rows[0])[0]; } catch (e) { return (e as { code?: string }).code; }
+    });
+    expect(await start('anon')).toBe('42501');
+    expect(await start('authenticated')).toBe('42501');
+    expect(await start('service_role')).toBe(0);
+  });
+
   it('no SECURITY DEFINER function in public is executable by anon', async () => {
     // A SECURITY DEFINER function runs as its owner, so RLS is not the boundary
     // — the grant is. This is a whole-schema sweep rather than a named list so

@@ -9,6 +9,7 @@ import { whatsappConfigured } from '@/lib/whatsapp/cloud-api';
 import { notifyDoorEvent, sendMembershipExpired, sendRenewalReminder, type DoorAction } from '@/lib/whatsapp/notify';
 import type { EmailContent } from '@/lib/email/layout';
 import { memberAppUrl, sendGymEmail, type EmailCategory } from '@/lib/email/send';
+import { gymNameOf } from '@/lib/email/targets';
 import { MEMBER_TEMPLATES, membershipExpired, paymentFailed, receipt, renewalReminder } from '@/lib/email/templates/member';
 
 // Member-facing delivery beyond the in-app inbox. Until now every
@@ -120,8 +121,6 @@ async function sendMemberTemplate(
   });
   return res.ok;
 }
-
-const gymNameOf = (gym: NotifyGym): string => (gym.name ?? '').trim() || 'Your gym';
 
 /**
  * Fire-and-forget WhatsApp confirmation for a door event staff performed.

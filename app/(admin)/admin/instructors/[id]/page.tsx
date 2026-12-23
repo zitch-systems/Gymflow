@@ -7,6 +7,7 @@ import { load, loadAll } from '@/lib/load';
 import { isUuid } from '@/lib/uuid';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { notOverYet, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Staff member' };
 export const dynamic = 'force-dynamic';
@@ -48,11 +49,14 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
   const monthStart = new Date(watDayStartUtc(watMonthStartISO()));
 
   const [{ data: clients }, { count: sessions30 }, { count: classesCount }] = await loadAll([
-    supabase.from('instructor_subscriptions').select('member_id, status, end_date, amount_paid').eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'active'),
+    supabase.from('instructor_subscriptions').select('member_id, status, start_date, end_date, amount_paid').eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'active')
+      .or(notOverYet()).order('end_date', { ascending: true }),
     supabase.from('instructor_sessions').select('id', { count: 'exact', head: true }).eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'completed').gte('scheduled_at', monthStart.toISOString()),
     supabase.from('class_schedules').select('id', { count: 'exact', head: true }).eq('instructor_id', id).eq('gym_id', gym.id),
   ]);
-  const clientList = clients ?? [];
+  // The status stays 'active' after a package's last day, so past clients were
+  // counted here for good. The dates decide.
+  const clientList = (clients ?? []).filter((c) => packageState(c) === 'running');
   const clientIds = [...new Set(clientList.map((c) => c.member_id).filter(Boolean) as string[])];
   const { data: cProfiles } = clientIds.length
     ? await load(supabase.from('profiles').select('id, full_name, email').in('id', clientIds))
@@ -129,14 +133,14 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
             {!isInstructor ? (
               <div className="empty sm"><div className="eic"><ShieldCheck strokeWidth={1.6} /></div><h2>{ROLE_LABEL[role] ?? role}</h2><p>This role doesn’t coach PT clients.</p></div>
             ) : clientList.length === 0 ? (
-              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active clients</h2><p>PT clients appear here when this instructor sells a pack.</p></div>
+              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active clients</h2><p>When a member pays for a private trainer, match them with this instructor on the member&rsquo;s page.</p></div>
             ) : (
               <div className="ci-list">
                 {clientList.map((c, i) => (
                   <div className="ci-item" key={i}>
                     <span className="ci-ic"><Dumbbell strokeWidth={1.8} size={16} /></span>
-                    <div className="ci-m"><strong>{c.member_id ? (nameById.get(c.member_id) ?? 'Member') : 'Member'}</strong><small>{c.end_date ? `Ends ${fmtDate(c.end_date)}` : 'Active pack'}</small></div>
-                    <span className="naira">{fmtNaira(Number(c.amount_paid ?? 0))}</span>
+                    <div className="ci-m"><strong>{c.member_id ? <Link href={`/admin/members/${c.member_id}`}>{nameById.get(c.member_id) ?? 'Member'}</Link> : 'Member'}</strong><small>{c.end_date ? `Until ${fmtDate(c.end_date)}` : 'Active'}</small></div>
+                    {Number(c.amount_paid) > 0 && <span className="naira">{fmtNaira(Number(c.amount_paid))}</span>}
                   </div>
                 ))}
               </div>

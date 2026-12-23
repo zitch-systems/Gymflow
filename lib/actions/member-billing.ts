@@ -19,7 +19,6 @@ import { requestOrigin } from '@/lib/request-origin';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type { StartResult };
 export type ActionState = { ok: boolean; error: string | null; message?: string };
 
 export async function startAutoRenewal(planId: string, withTrainer = false): Promise<StartResult> {

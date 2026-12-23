@@ -71,11 +71,22 @@ back off. A timed-out lease becomes claimable after ten minutes. The response
 and operator page report queue depth and the oldest due timestamp; an oldest
 item overdue by 48 hours opens a durable incident.
 
+## Membership freezes
+
+`/api/cron/freezes` runs every 15 minutes. It starts booked freezes on their
+first day (`start_due_member_freezes()`), and ends each freeze on the day the
+member is back, adding the frozen days to their end date
+(`resume_member_freeze()`). A run that is missed costs nobody a day: the days
+are counted from the freeze's own dates, not from when the job ran. Until it
+does run, a member who is due back is still refused at the door, and staff can
+let them in with **Resume membership** on the member's page.
+
 ## Heartbeats and HTTP status
 
 `operational_job_state` records start, heartbeat, success, watermark, last
 error, and consecutive failure count for notifications, backups,
-reconciliation, and webhook recovery. Missing service credentials return 503.
+reconciliation, webhook recovery, and membership freezes. Missing service
+credentials return 503.
 Mandatory job failures return 500 so Vercel records a failed invocation. The
 platform Job health page is guarded by `requirePlatformAdmin()`, which requires
 the current session's privileged proof.

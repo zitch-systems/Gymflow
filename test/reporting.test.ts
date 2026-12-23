@@ -182,6 +182,30 @@ describe('gym_reporting_summary', () => {
     expect(summary.planMix.reduce((sum, plan) => sum + plan.total, 0)).toBe(summary.activeAccess);
   });
 
+  // A freeze somebody only asked for hasn't taken them out of the gym's numbers.
+  it('counts a member with a freeze request as active until the membership ends', async () => {
+    const before = await summaryAs(IDS.ownerA);
+    const pending = async (end: string) => {
+      await asSuperuser((client) => client.query(
+        `update public.member_subscriptions set status = 'pause_requested', end_date = (now() at time zone 'Africa/Lagos')::date + ${end} where member_id = $1`, [memberId(9)]));
+      return { summary: await summaryAs(IDS.ownerA), row: (await rosterAs(IDS.ownerA, { search: 'scale-9@example.com' })).rows[0], waiting: (await rosterAs(IDS.ownerA, { filter: 'freeze' })).total };
+    };
+    try {
+      const running = await pending('20');
+      expect(running.summary).toMatchObject({ activeAccess: before.activeAccess, freezePending: before.freezePending + 1, lapsed: before.lapsed });
+      expect(running.summary.planMix.reduce((sum, plan) => sum + plan.total, 0)).toBe(before.activeAccess);
+      expect(running.row.displayState).toBe('freeze_pending');
+
+      const over = await pending('-1');
+      expect(over.summary).toMatchObject({ activeAccess: before.activeAccess - 1, freezePending: before.freezePending, lapsed: before.lapsed + 1 });
+      expect(over.row.displayState).toBe('expired');
+      expect(over.waiting).toBe(running.waiting - 1);
+    } finally {
+      await asSuperuser((client) => client.query(
+        `update public.member_subscriptions set status = 'active', end_date = (now() at time zone 'Africa/Lagos')::date + 20 where member_id = $1`, [memberId(9)]));
+    }
+  });
+
   it('stays tenant-scoped under the caller and is unavailable to anon', async () => {
     const own = await summaryAs(IDS.ownerA, IDS.gymA);
     expect(own.roster).toBeGreaterThan(1_000);

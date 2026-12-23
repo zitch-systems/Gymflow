@@ -4,7 +4,7 @@ import { SuspendedWall } from '@/components/admin/suspended-wall';
 import { OnboardingBanner } from '@/components/admin/onboarding-banner';
 import { requireAdminStaff, getProfile, getStaffGyms, getGymBillingStatus, ADMIN_ROLES, MANAGER_ROLES } from '@/lib/auth/dal';
 import { gymBillingState, isBlocked, isPlanTier, isBillingCycle, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
-import { initialsOf, roleLabel } from '@/lib/format';
+import { initialsOf, roleLabel, watDateISO } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
 import { loadExtra } from '@/lib/load';
 import { isOfflineGym } from '@/lib/gym-status';
@@ -54,7 +54,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     getProfile(),
     getStaffGyms(ADMIN_ROLES),
     loadExtra('the freeze request count', supabase.from('member_subscriptions').select('id', { head: true, count: 'exact' })
-      .eq('gym_id', gym.id).eq('status', 'pause_requested')),
+      .eq('gym_id', gym.id).eq('status', 'pause_requested').gte('end_date', watDateISO())),
   ]);
   const name = profile?.full_name?.trim() || user.email?.split('@')[0] || roleLabel(role);
   const meta = `${gym.city ? `${gym.city} · ` : ''}${gym.slug}.gymflow.ng`;

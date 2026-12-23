@@ -4493,6 +4493,7 @@ export type Database = {
         }
         Returns: Json
       }
+      start_due_member_freezes: { Args: never; Returns: number }
       use_payout_account: {
         Args: { p_account_id?: string; p_gym_id: string; p_remove_id?: string }
         Returns: undefined

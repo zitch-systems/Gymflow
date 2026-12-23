@@ -5,7 +5,8 @@ import { numericCode } from '@/lib/crypto/secret-box';
 import { isOfflineGym } from '@/lib/gym-status';
 import { gymCanUse } from '@/lib/entitlements';
 import { load, save } from '@/lib/load';
-import { membershipSnapshot } from '@/lib/whatsapp/membership';
+import { untilPhrase } from '@/lib/membership-entry';
+import { isPausedStatus, membershipSnapshot } from '@/lib/whatsapp/membership';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import type { Database } from '@/lib/database.types';
 
@@ -27,22 +28,19 @@ type Admin = SupabaseClient<Database>;
 //
 // The app's own QR path (/checkin?via=qr) is not touched by any of this.
 //
-// The eligibility rules mirror lib/actions/checkin.ts exactly — suspended
-// members are refused, an active OR past-due-but-unexpired subscription is
-// required, and a repeat check-in while already inside is a no-op rather than a
-// duplicate row. Two doors into one building should not have two different
-// locks.
+// The eligibility rules mirror lib/checkin-core.ts exactly: suspended members
+// are refused, a membership has to be running today (one with a failed payment,
+// or a freeze nobody has answered yet, still is), and a repeat check-in while
+// already inside is a no-op rather than a duplicate row. Two doors into one
+// building should not have two different locks.
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 
-/** A frozen membership, or one the member has asked to freeze. */
-export const isPausedStatus = (status: string | null) => status === 'paused' || status === 'pause_requested';
-
 export type CheckinOutcome =
   | { ok: true; action: 'checked_in' | 'checked_out' | 'already_in'; daysRemaining: number | null }
-  | { ok: false; error: string; paused?: true };
+  | { ok: false; error: string; paused?: true; until?: string | null };
 
-export type CodeOutcome = { ok: true; code: string; expiresAt: string } | { ok: false; error: string; paused?: true };
+export type CodeOutcome = { ok: true; code: string; expiresAt: string } | { ok: false; error: string; paused?: true; until?: string | null };
 
 /** The member's open visit today, in gym-local (WAT) terms. */
 async function openVisit(admin: Admin, gymId: string, memberId: string) {
@@ -69,7 +67,7 @@ async function eligibility(
   gym: WhatsAppGym,
   memberId: string,
   opts: { allowWhenInside?: boolean } = {},
-): Promise<{ ok: true; daysRemaining: number | null } | { ok: false; error: string; paused?: true }> {
+): Promise<{ ok: true; daysRemaining: number | null } | { ok: false; error: string; paused?: true; until?: string | null }> {
   if (isOfflineGym(gym)) {
     return { ok: false, error: `${gym.name} is not open on GymFlow right now. Please see the front desk.` };
   }
@@ -110,7 +108,8 @@ async function eligibility(
     return {
       ok: false,
       paused: true,
-      error: `Your *${gym.name}* membership is on hold, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk when you’re ready to come back.`,
+      until: snap.freeze?.until ?? null,
+      error: onHold(gym, snap.freeze?.until),
     };
   }
   if (!snap.active) {
@@ -118,6 +117,10 @@ async function eligibility(
   }
   return { ok: true, daysRemaining: snap.daysRemaining };
 }
+
+/** What a member whose membership is frozen is told, wherever they ask. */
+export const onHold = (gym: WhatsAppGym, until: string | null | undefined): string =>
+  `Your *${gym.name}* membership is on hold${untilPhrase(until)}, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk if you’re ready to come back ${until ? 'sooner' : 'now'}.`;
 
 /**
  * Toggle: check in, or check out if already inside.
