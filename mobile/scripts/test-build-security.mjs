@@ -74,4 +74,27 @@ const badDigestInfo = sequence([
 ]);
 const malformedSignature = privateKey.sign(asn1.toDer(badDigestInfo).getBytes(), 'NONE');
 assert.throws(() => publicKey.verify(hash, malformedSignature), /DigestInfo/);
-console.log('Expo config compatibility, deepmerge poisoning regressions and RSA malformed-signature rejection passed.');
+
+// Xcode project files are read with simple-plist, which asks for plist 3. Our
+// override replaces it, so check the copy it really loads.
+const pluginsRequire = createRequire(configRequire.resolve('@expo/config-plugins/package.json'));
+const xcodeRequire = createRequire(pluginsRequire.resolve('xcode/package.json'));
+const simplePlist = xcodeRequire('simple-plist');
+const info = { CFBundleName: 'GymFlow', LSRequiresIPhoneOS: true, CFBundleVersion: 4, UIBackgroundModes: ['fetch'] };
+assert.deepEqual(simplePlist.parse(simplePlist.stringify(info)), info);
+assert.throws(
+  () => simplePlist.parse('<plist><dict><key>__proto__</key><dict><key>gymflowPoisoned</key><true/></dict></dict></plist>'),
+  /prototype pollution/,
+);
+assert.equal({}.gymflowPoisoned, undefined);
+
+// GHSA-rwwr-mcmf-whxp: a binary file with a list that contains itself must be
+// refused, not followed until the stack runs out.
+const plist = createRequire(xcodeRequire.resolve('simple-plist/package.json'))('plist');
+const loop = Buffer.concat([Buffer.from('bplist00'), Buffer.from([0xa1, 0x00, 0x08]), Buffer.alloc(32)]);
+loop[loop.length - 26] = 1; // bytes per offset
+loop[loop.length - 25] = 1; // bytes per reference
+loop[loop.length - 17] = 1; // number of objects
+loop[loop.length - 1] = 10; // where the offsets start
+assert.throws(() => plist.parseBinary(loop), /circular object reference/);
+console.log('Expo config compatibility, deepmerge and plist attack regressions and RSA malformed-signature rejection passed.');

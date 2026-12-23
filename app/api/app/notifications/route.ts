@@ -31,7 +31,7 @@ export async function GET(req: Request) {
         .eq('user_id', user.id).eq('is_read', false),
     ]);
 
-    if (error || unreadError) return dataUnavailable();
+    if (error || unreadError) return dataUnavailable(error ?? unreadError);
 
     const rows = data ?? [];
     return json({
@@ -51,8 +51,8 @@ export async function GET(req: Request) {
         };
       }),
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }
 
@@ -81,7 +81,6 @@ export async function POST(req: Request) {
     if (error) return json({ ok: false, error: 'Could not update your notifications. Please try again.' }, 422);
     return json({ ok: true });
   } catch (e) {
-    console.error(`[app/notifications] ${(e as Error).message}`);
-    return dataUnavailable();
+    return dataUnavailable(e);
   }
 }

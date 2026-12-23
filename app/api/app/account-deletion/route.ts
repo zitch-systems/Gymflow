@@ -1,3 +1,4 @@
+import { actionError } from '@/lib/action-error';
 import { corsPreflight, json, readJson } from '@/lib/api-app';
 import { deletionPayload, getAccountDeletionRequest, requestAccountDeletion, requireAccountDeletionUser } from '@/lib/account-deletion';
 
@@ -10,8 +11,8 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.res;
   try {
     return json(deletionPayload(await getAccountDeletionRequest(auth.user.id)));
-  } catch {
-    return json({ error: 'We could not load your account deletion request. Please retry.' }, 503);
+  } catch (e) {
+    return json({ error: actionError(e, 'We could not load your account deletion request. Please retry.') }, 503);
   }
 }
 
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
   }
   try {
     return json(deletionPayload(await requestAccountDeletion(auth.user.id)), 202);
-  } catch {
-    return json({ error: 'We could not save your account deletion request. Please retry.' }, 503);
+  } catch (e) {
+    return json({ error: actionError(e, 'We could not save your account deletion request. Please retry.') }, 503);
   }
 }

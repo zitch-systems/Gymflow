@@ -1,11 +1,14 @@
 import { redirect } from 'next/navigation';
 import { consolePage } from '@/lib/console-query';
 import Link from 'next/link';
-import { Users, Clock, UserX, UserPlus, Search, Download, ChevronRight, Snowflake } from 'lucide-react';
+import { Users, Clock, UserX, UserPlus, Search, ChevronRight, Snowflake } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { fmtNaira, fmtDate, daysLeft } from '@/lib/format';
+import { loadAll } from '@/lib/load';
+import { fmtNaira, fmtDate, daysLeft, daysUntilDate, endsInPhrase } from '@/lib/format';
 import { InviteLinkButton } from '@/components/admin/invite-link';
+import { ExportButton } from '@/components/admin/export-button';
+import { gymHasFeature } from '@/lib/entitlements';
 import { Pagination } from '@/components/pagination';
 import { parseGymReportingSummary, parseRosterPage, type ReportingRpcClient } from '@/lib/reporting';
 
@@ -20,12 +23,12 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
   const filter: FilterKey = (FILTERS.find(([k]) => k === sp.f)?.[0] ?? 'all');
   const q = (sp.q ?? '').trim();
   const page = consolePage(sp.page);
-  const { gym } = await requireStaff();
+  const { gym, role } = await requireStaff();
   const supabase = await createClient();
 
   const from = (page - 1) * PAGE_SIZE;
   const rpc = supabase as unknown as ReportingRpcClient;
-  const [summaryRes, rosterRes] = await Promise.all([
+  const [summaryRes, rosterRes] = await loadAll([
     rpc.rpc('gym_reporting_summary', { p_gym_id: gym.id }),
     rpc.rpc('gym_member_roster', {
       p_gym_id: gym.id,
@@ -35,8 +38,6 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
       p_limit: PAGE_SIZE,
     }),
   ]);
-  if (summaryRes.error) throw new Error(`gym_reporting_summary failed: ${summaryRes.error.message}`);
-  if (rosterRes.error) throw new Error(`gym_member_roster failed: ${rosterRes.error.message}`);
   const summary = parseGymReportingSummary(summaryRes.data);
   const roster = parseRosterPage(rosterRes.data);
   const lastPage = Math.max(1, Math.ceil((roster.total) / PAGE_SIZE));
@@ -52,7 +53,7 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
   const freezePending = summary.freezePending;
   const lapsed = summary.lapsed;
 
-  type Row = { id: string; name: string; email: string; initial: string; plan: string; status: [string, string]; joined: string; renews: string; value: string; bucket: FilterKey };
+  type Row = { id: string; name: string; email: string; initial: string; plan: string; status: [string, string]; joined: string; ends: string; value: string; bucket: FilterKey };
   const rows: Row[] = roster.rows.map((member) => {
     const name = member.fullName || [member.firstName, member.lastName].filter(Boolean).join(' ') || member.email || 'Member';
     const remaining = member.endDate ? daysLeft(member.endDate) : 0;
@@ -70,8 +71,8 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
       id: member.memberId, name, email: member.email ?? '—', initial: name.charAt(0).toUpperCase(),
       plan: member.planName ?? '—', status, bucket,
       joined: member.joinedAt ? fmtDate(member.joinedAt) : '—',
-      renews: member.displayState === 'active' && member.endDate
-        ? (remaining <= 7 ? `in ${remaining} day${remaining === 1 ? '' : 's'}` : fmtDate(member.endDate))
+      ends: (member.displayState === 'active' || member.displayState === 'freeze_pending') && member.endDate
+        ? (remaining <= 7 ? endsInPhrase(daysUntilDate(member.endDate)) : fmtDate(member.endDate))
         : member.displayState === 'scheduled' && member.startDate ? `starts ${fmtDate(member.startDate)}` : '—',
       value: member.planPrice !== null ? fmtNaira(member.planPrice) : '—',
     };
@@ -116,8 +117,7 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
             <Search strokeWidth={1.75} /><input name="q" defaultValue={sp.q ?? ''} placeholder="Search by name or email…" aria-label="Search members" />
           </form>
           <div style={{ flex: 1 }} />
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- route handler streaming a CSV download; <Link> would client-navigate */}
-          <a className="gf-btn gf-btn-secondary gf-btn-sm" href="/admin/members/export" style={{ textDecoration: 'none' }}><Download strokeWidth={1.9} size={15} /> Export</a>
+          <ExportButton href="/admin/members/export" label="Export" included={gymHasFeature(gym, 'analytics_exports')} role={role} />
           <InviteLinkButton slug={gym.slug} />
           <Link href="/admin/members/new" className="gf-btn gf-btn-primary gf-btn-sm"><UserPlus strokeWidth={1.9} size={15} /> Add member</Link>
         </div>
@@ -127,7 +127,7 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
           <>
             <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
               <table className="tbl">
-                <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Joined</th><th>Renews</th><th style={{ textAlign: 'right' }}>Value</th><th aria-hidden /></tr></thead>
+                <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Joined</th><th>Ends</th><th style={{ textAlign: 'right' }}>Value</th><th aria-hidden /></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id} className="rowlink">
@@ -135,7 +135,7 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
                       <td>{r.plan}</td>
                       <td><span className={`gf-badge ${r.status[0]}`}>{r.status[1]}</span></td>
                       <td style={{ color: 'var(--gf-text-secondary)' }}>{r.joined}</td>
-                      <td style={{ color: 'var(--gf-text-secondary)' }}>{r.renews}</td>
+                      <td style={{ color: 'var(--gf-text-secondary)' }}>{r.ends}</td>
                       <td className="naira" style={{ textAlign: 'right' }}>{r.value}</td>
                       <td style={{ textAlign: 'right', width: 36 }}><Link href={`/admin/members/${r.id}`} className="row-chev" aria-label={`View ${r.name}`}><ChevronRight strokeWidth={2} size={16} /></Link></td>
                     </tr>

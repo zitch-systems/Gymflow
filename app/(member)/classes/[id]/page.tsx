@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, Check, Clock, Users, Gauge, MapPin, CalendarCheck } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { watNow } from '@/lib/format';
 import { isSameWatDate, nextOccurrenceDate } from '@/lib/class-dates';
 import { BookButtonLarge, CancelButton } from '@/components/member/class-actions';
@@ -48,11 +49,10 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
 
   // Resolve the schedule (a specific time slot) scoped to the member's gym, with
   // its class. 404 for a foreign/unknown id — never leak another gym's timetable.
-  const { data: sched, error: scheduleError } = await supabase
+  const { data: sched } = await load(supabase
     .from('class_schedules')
     .select('id, day_of_week, start_time, end_time, room, class_id, is_active, classes(name, instructor, description, level, category, duration_minutes, max_capacity)')
-    .eq('id', id).eq('gym_id', gym.id).maybeSingle();
-  if (scheduleError) throw new Error('This class could not be loaded. Please try again.');
+    .eq('id', id).eq('gym_id', gym.id).maybeSingle());
   if (!sched) notFound();
 
   const c = (sched as unknown as {
@@ -70,13 +70,12 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
   const isToday = isSameWatDate(bookingDate, now);
 
   // Already booked this occurrence? (mirrors the schedule page's bookedSet.)
-  const { data: existing, error: bookingError } = await supabase
+  const { data: existing } = await load(supabase
     .from('class_bookings')
     .select('id, status')
     .eq('member_id', user.id).eq('gym_id', gym.id).eq('class_schedule_id', sched.id)
     .eq('booking_date', bookingDate).in('status', ['booked', 'waitlisted'])
-    .maybeSingle();
-  if (bookingError) throw new Error('Your booking status could not be loaded. Please try again.');
+    .maybeSingle());
 
   const durMin = Number(c?.duration_minutes ?? 60) || 60;
   const whenLabel = `${isToday ? 'Today' : `${DAYS[dow]} ${bookingDate}`} · ${fmtTime(sched.start_time)} · ${durMin} min`;

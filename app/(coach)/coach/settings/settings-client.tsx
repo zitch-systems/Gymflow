@@ -1,11 +1,12 @@
 'use client';
 
-import { useRef, useState, useActionState } from 'react';
+import { useRef, useState } from 'react';
 import Image from 'next/image';
 import { Check, AlertCircle } from 'lucide-react';
 import { updateOwnProfile, type SaveState } from '@/lib/actions/profile';
 import { uploadAvatar, savePrefs } from '@/lib/actions/instructor';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 // UI order Mon..Sun → stored as JS getDay() ints (0=Sun..6=Sat), matching
 // class_schedules.day_of_week across the app.
@@ -22,10 +23,10 @@ export type CoachProfile = {
 
 export function CoachSettingsClient({ profile }: { profile: CoachProfile }) {
   const [avail, setAvail] = useState<Set<number>>(new Set(profile.availability));
-  const [state, action, pending] = useActionState(updateOwnProfile, initial);
+  const [state, action, pending] = useServerAction(updateOwnProfile, initial);
   const keep = useKeepFormValues(state);
-  const [avState, avAction, avPending] = useActionState(uploadAvatar, initial);
-  const [prefState, prefAction, prefPending] = useActionState(savePrefs, initial);
+  const [avState, avAction, avPending] = useServerAction(uploadAvatar, initial);
+  const [prefState, prefAction, prefPending] = useServerAction(savePrefs, initial);
   const prefKeep = useKeepFormValues(prefState);
   const fileRef = useRef<HTMLInputElement>(null);
   const avFormRef = useRef<HTMLFormElement>(null);

@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
+import { isUuid } from '@/lib/uuid';
 import { PlanForm } from '@/components/admin/plan-form';
 
 export const metadata = { title: 'Edit plan' };
@@ -12,10 +14,11 @@ export const maxDuration = 60;
 export default async function EditPlan({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { gym } = await requireStaff(MANAGER_ROLES);
+  if (!isUuid(id)) notFound();
   const supabase = await createClient();
-  const { data: plan } = await supabase
+  const { data: plan } = await load(supabase
     .from('membership_plans').select('id, name, price, duration_days, duration_months, is_active, trainer_addon_enabled, trainer_addon_price')
-    .eq('id', id).eq('gym_id', gym.id).maybeSingle();
+    .eq('id', id).eq('gym_id', gym.id).maybeSingle());
   if (!plan) notFound();
   return (
     <>

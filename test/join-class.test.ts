@@ -15,10 +15,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
+  unstable_rethrow: (e: Error) => { if (e.message.startsWith('REDIRECT')) throw e; },
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@/lib/rate-limit', () => ({ clientIp: async () => '203.0.113.9', rateLimit: async () => true }));
 vi.mock('@/lib/email/send', () => ({ sendGymEmail: vi.fn(), memberAppUrl: () => 'https://iron.example' }));
+// A new address: nothing to replace (test/repeat-signup.test.ts).
+vi.mock('@/lib/auth/repeat-signup', () => ({ replaceEarlierSignup: async (_email: string, _password: string, details: unknown) => details }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: {

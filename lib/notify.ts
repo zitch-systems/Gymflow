@@ -1,13 +1,15 @@
 import 'server-only';
 
 import { gymCanUse } from '@/lib/entitlements';
-import { firstName, fmtDate, watDateISO } from '@/lib/format';
+import { finishLater } from '@/lib/finish-later';
+import { endsInPhrase, firstName, fmtDate, watDateISO } from '@/lib/format';
 import { sendMessage, smsSafeGymName } from '@/lib/sms';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { whatsappConfigured } from '@/lib/whatsapp/cloud-api';
 import { notifyDoorEvent, sendMembershipExpired, sendRenewalReminder, type DoorAction } from '@/lib/whatsapp/notify';
 import type { EmailContent } from '@/lib/email/layout';
 import { memberAppUrl, sendGymEmail, type EmailCategory } from '@/lib/email/send';
+import { gymNameOf } from '@/lib/email/targets';
 import { MEMBER_TEMPLATES, membershipExpired, paymentFailed, receipt, renewalReminder } from '@/lib/email/templates/member';
 
 // Member-facing delivery beyond the in-app inbox. Until now every
@@ -120,8 +122,6 @@ async function sendMemberTemplate(
   return res.ok;
 }
 
-const gymNameOf = (gym: NotifyGym): string => (gym.name ?? '').trim() || 'Your gym';
-
 /**
  * Fire-and-forget WhatsApp confirmation for a door event staff performed.
  *
@@ -142,13 +142,13 @@ export function deliverDoorEvent(params: {
   sessionMinutes?: number | null;
 }): void {
   if (!whatsappConfigured()) return;
-  void (async () => {
+  finishLater((async () => {
     try {
       await notifyDoorEvent(createAdminClient(), params);
     } catch (e) {
       console.error('[notify] door event whatsapp failed:', (e as Error).message);
     }
-  })();
+  })());
 }
 
 // Renewal reminder: email on every tier, WhatsApp on Growth+. Both honor the
@@ -162,7 +162,6 @@ export async function deliverRenewalReminder(
   if (gym.notif_renewal_nudges === false) return out;
 
   const gymName = gymNameOf(gym);
-  const when = opts.days <= 0 ? 'today' : `in ${opts.days} day${opts.days === 1 ? '' : 's'}`;
 
   if (to.email) {
     // The template quotes the end date in the body, the panel and the preheader.
@@ -201,10 +200,10 @@ export async function deliverRenewalReminder(
           daysLeft: opts.days,
         });
         delivered = res.sent;
-        // 'opted out' and 'blocked' are decisions, not delivery failures —
-        // falling through to Termii would route around the member's own
-        // "stop", or around the gym's block on that number.
-        if (!res.sent && (res.skipped === 'opted out' || res.skipped === 'blocked')) return out;
+        // Falling through to Termii would route around the member's own "stop",
+        // or around the gym's block on that number, or send them the same
+        // reminder twice.
+        if (res.final) return out;
       } catch (e) {
         console.error('[notify] whatsapp cloud reminder failed:', (e as Error).message);
       }
@@ -213,7 +212,7 @@ export async function deliverRenewalReminder(
     if (!delivered) {
       const r = await sendMessage({
         to: to.phone,
-        body: `${smsSafeGymName(gymName)}: your membership ends ${when}. Renew from the app to keep training.`,
+        body: `${smsSafeGymName(gymName)}: your membership ends ${endsInPhrase(opts.days)}. Renew from the app to keep training.`,
         channel: 'whatsapp',
       });
       delivered = r.ok;

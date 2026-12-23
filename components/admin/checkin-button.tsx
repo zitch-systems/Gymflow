@@ -1,15 +1,15 @@
 'use client';
 
-import { useActionState } from 'react';
 import { ScanLine, Check, LogOut } from 'lucide-react';
 import { manualCheckIn, manualCheckOut, type ActionState } from '@/lib/actions/admin-member';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
 // Check-in / check-out toggle for a search result row: members currently
 // inside (open visit today) get "Check out", everyone else "Check in".
 export function CheckInButton({ memberId, checkedIn = false }: { memberId: string; checkedIn?: boolean }) {
-  const [state, action, pending] = useActionState(checkedIn ? manualCheckOut : manualCheckIn, INIT);
+  const [state, action, pending] = useServerAction(checkedIn ? manualCheckOut : manualCheckIn, INIT);
   if (state.ok) {
     return (
       <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--gf-success)', fontFamily: 'var(--gf-font-display)', fontWeight: 700, fontSize: '0.8rem' }}>

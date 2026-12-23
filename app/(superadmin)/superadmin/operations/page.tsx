@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { fmtDateTime } from '@/lib/format';
 import { requeuePaymentWebhook } from '@/lib/actions/operations';
 import { jobDisplayStatus, OPERATIONAL_JOB_SCHEDULES, type OperationalJobName } from '@/lib/operations-status';
+import { ActionForm } from '@/components/ui/action-form';
 
 export const metadata = { title: 'Job health' };
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,8 @@ function when(value: string | null | undefined): string {
 export default async function OperationsPage() {
   await requirePlatformAdmin();
   const admin = createAdminClient();
+  // Not loadAll: this is where an operator looks when things are failing, so
+  // each panel says for itself when it couldn't be read.
   const [jobsRes, incidentsRes, webhookRes, backupRes] = await Promise.all([
     admin.from('operational_job_state')
       .select('job_name, last_heartbeat_at, last_succeeded_at, last_error, consecutive_failures, watermark')
@@ -89,7 +92,7 @@ export default async function OperationsPage() {
         {webhookRes.error ? unavailable('Payment recovery queue state could not be loaded.') : webhook.length === 0 ? <div className="empty sm"><h2>No stuck payment events</h2><p>Retry and repair work is clear.</p></div> : webhook.map((job) => (
           <div className="act-row" key={job.body_hash}>
             <div className="m"><strong>{job.event_name} · {job.reference ?? 'no reference'}</strong><small>{job.status} · attempt {job.attempts} · next {when(job.next_attempt_at)}</small>{job.last_error && <small style={{ color: 'var(--gf-danger)' }}>{job.last_error}</small>}</div>
-            {job.status === 'dead' && <form action={requeuePaymentWebhook}><input type="hidden" name="body_hash" value={job.body_hash} /><button className="gf-btn gf-btn-secondary gf-btn-sm" type="submit">Verify &amp; retry</button></form>}
+            {job.status === 'dead' && <ActionForm action={requeuePaymentWebhook}><input type="hidden" name="body_hash" value={job.body_hash} /><button className="gf-btn gf-btn-secondary gf-btn-sm" type="submit">Verify &amp; retry</button></ActionForm>}
           </div>
         ))}
       </div>

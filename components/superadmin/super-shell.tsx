@@ -4,7 +4,6 @@ import type { Route } from 'next';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useMobileNav, NavBurger, NavBackdrop } from '@/components/mobile-nav';
 import { ConsoleTabBar, type ConsoleTab } from '@/components/console-tabbar';
@@ -13,6 +12,8 @@ import {
   Bot, MessageCircle, Activity,
 } from 'lucide-react';
 import { LogoMark } from '@/components/ui/logo';
+import { NavCount } from '@/components/ui/nav-count';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 // Sub-paths, not absolute hrefs: the console's public base is configured per
 // deployment (SUPERADMIN_PATH — see lib/superadmin-path.ts) and arrives as the
@@ -37,8 +38,11 @@ const NAV: { sub: string; label: string; icon: LucideIcon; section: 'Platform' |
   { sub: '/settings', label: 'Settings', icon: Settings, section: 'Operations' },
 ];
 
-export function SuperShell({ children, base, userName, userEmail, userInitial }: {
-  children: React.ReactNode; base: string; userName: string; userEmail: string; userInitial: string;
+/** What is waiting for the operator, by the same `sub` paths as NAV. */
+export type Waiting = Partial<Record<(typeof NAV)[number]['sub'], number>>;
+
+export function SuperShell({ children, base, userName, userEmail, userInitial, waiting }: {
+  children: React.ReactNode; base: string; userName: string; userEmail: string; userInitial: string; waiting: Waiting;
 }) {
   // usePathname() returns what the browser shows — the secret path — not the
   // internal route the proxy rewrote to, so it lines up with `base`.
@@ -54,6 +58,7 @@ export function SuperShell({ children, base, userName, userEmail, userInitial }:
     return (
       <Link key={n.sub} href={href(n.sub)} aria-current={isActive(n.sub) ? 'page' : undefined} className={`gf-nav-item${isActive(n.sub) ? ' active' : ''}`}>
         <Icon size={17} strokeWidth={1.75} /><span>{n.label}</span>
+        <NavCount count={waiting[n.sub] ?? 0} />
       </Link>
     );
   };
@@ -96,11 +101,11 @@ export function SuperShell({ children, base, userName, userEmail, userInitial }:
               <div style={{ fontFamily: 'var(--gf-font-display)', fontSize: '0.8125rem', fontWeight: 600 }}>{userName}</div>
               <div style={{ fontSize: '0.68rem', color: 'var(--gf-text-muted)' }}>{userEmail}</div>
             </div>
-            <form action={signOut}>
+            <SignOutForm>
               <button type="submit" className="icon-btn" style={{ width: 32, height: 32 }} title="Sign out" aria-label="Sign out">
                 <LogOut size={16} strokeWidth={1.75} />
               </button>
-            </form>
+            </SignOutForm>
           </div>
         </div>
       </aside>
@@ -128,6 +133,7 @@ export function SuperShell({ children, base, userName, userEmail, userInitial }:
           { href: href('/audit'), label: 'Activity', icon: ScrollText },
         ] satisfies ConsoleTab[]}
         moreOpen={open}
+        moreDot={Object.values(waiting).some((n) => n)}
         onMore={toggle}
       />
     </div>

@@ -1077,6 +1077,8 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
 /* Global toast (used by wire.js / admin-shell.js) */
 .toast { position:fixed; bottom:80px; left:50%; transform:translateX(-50%) translateY(20px); background:var(--gf-text); color:var(--gf-bg); font-family:var(--gf-font-display); font-weight:600; font-size:0.875rem; padding:12px 20px; border-radius:var(--gf-radius-pill); box-shadow:var(--gf-shadow-lg); opacity:0; pointer-events:none; transition:all .35s var(--gf-ease-spring); display:flex; align-items:center; gap:8px; z-index:600; }
 .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+/* A sentence rather than a few words: wrap inside the screen, not in half of it. */
+.toast.wraps { width:max-content; max-width:min(440px, calc(100vw - 32px)); margin:0; border-radius:var(--gf-radius-sm); line-height:1.45; }
 .toast :is(i, svg) { width:16px; height:16px; color:var(--gf-brand); }
 
 /* ============================================================================
@@ -2067,6 +2069,8 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .balance .amt { font-family:var(--gf-font-display); font-size:2.8rem; font-weight:800; letter-spacing:-0.03em; margin:8px 0 4px; }
 .ds-admin .balance .sub { font-size:0.84rem; opacity:0.92; }
 .ds-admin .balance .acts { display:flex; gap:10px; margin-top:22px; }
+.ds-admin .balance .bank-note { position:relative; z-index:1; margin-top:20px; max-width:52ch; font-size:0.84rem; line-height:1.5; opacity:0.95; }
+.ds-admin .balance .bank-note a { color:inherit; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
 .ds-admin .balance .acts .gf-btn { background:rgba(255,255,255,0.16); color:#fff; border:none; }
 .ds-admin .balance .acts .gf-btn.solid { background:#fff; color:var(--gf-brand-dark); }
 .ds-admin .wstats { display:grid; grid-template-rows:1fr 1fr; gap:16px; }
@@ -2470,6 +2474,13 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .act-row .m { flex:1; min-width:0; font-size:0.84rem; }
 .ds-admin .act-row .m small { color:var(--gf-text-muted); font-size:0.72rem; display:block; }
 .ds-admin .act-row .t { font-size:0.72rem; color:var(--gf-text-muted); white-space:nowrap; }
+.ds-admin .ticket { padding:16px 0; border-top:1px solid var(--gf-border); }
+.ds-admin .ticket-h { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.ds-admin .ticket h2 { font-family:var(--gf-font-display); font-size:0.9375rem; font-weight:700; margin:0; }
+.ds-admin .ticket small { color:var(--gf-text-muted); font-size:0.75rem; overflow-wrap:anywhere; }
+.ds-admin .ticket > p { margin:10px 0 12px; max-width:75ch; font-size:0.875rem; color:var(--gf-text-secondary); white-space:pre-wrap; overflow-wrap:anywhere; }
+.ds-admin .ticket-acts { display:flex; flex-wrap:wrap; gap:8px; }
+.ds-admin .ticket-acts a { white-space:normal; overflow-wrap:anywhere; }
 @media (max-width:1100px) {
 .ds-admin .kpis {grid-template-columns:1fr 1fr}
 .ds-admin .grid {grid-template-columns:1fr}

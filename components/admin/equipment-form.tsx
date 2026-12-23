@@ -1,10 +1,11 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Save, AlertCircle, Trash2, ImagePlus, X } from 'lucide-react';
 import { saveEquipment, deleteEquipment, type FState } from '@/lib/actions/facility';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const INIT: FState = { ok: false, error: null };
 
@@ -24,7 +25,7 @@ const STATUS = [
 ] as const;
 
 export function EquipmentForm({ equipment: e }: { equipment?: Equipment }) {
-  const [state, action, pending] = useActionState(saveEquipment, INIT);
+  const [state, action, pending] = useServerAction(saveEquipment, INIT, { notTwice: !e });
   const keep = useKeepFormValues(state);
   const [preview, setPreview] = useState<string | null>(e?.photo_url ?? null);
   const [removed, setRemoved] = useState(false);
@@ -115,7 +116,7 @@ export function DeleteEquipmentButton({ id }: { id: string }) {
     const fd = new FormData();
     fd.set('id', id);
     start(async () => {
-      const r = await deleteEquipment(INIT, fd);
+      const r = await callAction(() => deleteEquipment(INIT, fd));
       if (!r.ok) setError(r.error); // success redirects away
     });
   }
@@ -124,7 +125,7 @@ export function DeleteEquipmentButton({ id }: { id: string }) {
       <button type="button" className="gf-btn gf-btn-danger gf-btn-sm" onClick={onClick} disabled={pending}>
         <Trash2 size={15} strokeWidth={2} /> {pending ? 'Deleting…' : 'Delete equipment'}
       </button>
-      {error && <span style={{ color: 'var(--gf-danger)', fontSize: '0.82rem' }}>{error}</span>}
+      {error && <span role="alert" style={{ color: 'var(--gf-danger)', fontSize: '0.82rem' }}>{error}</span>}
     </div>
   );
 }

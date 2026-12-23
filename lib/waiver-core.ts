@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { UserError } from '@/lib/action-error';
 import type { Database } from '@/lib/database.types';
 
 type Client = Pick<SupabaseClient<Database>, 'from'>;
@@ -14,15 +15,15 @@ export type WaiverDocument = {
 };
 export type WaiverState = { document: WaiverDocument; accepted: boolean; signedAt: string | null };
 
-export class WaiverRequiredError extends Error {
+export class WaiverRequiredError extends UserError {
   readonly code = 'waiver_required';
   constructor() { super('Please review and accept your gym waiver before continuing.'); }
 }
-export class WaiverChangedError extends Error {
+export class WaiverChangedError extends UserError {
   readonly code = 'waiver_changed';
   constructor() { super('The waiver has changed. Please review the current document before accepting.'); }
 }
-export class WaiverUnavailableError extends Error {
+export class WaiverUnavailableError extends UserError {
   readonly code = 'retryable';
   constructor() { super('Your waiver could not be loaded or saved. Please try again.'); }
 }

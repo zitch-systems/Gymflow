@@ -1,9 +1,9 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Repeat, Check, AlertCircle } from 'lucide-react';
 import { cancelAutoRenewByStaff } from '@/lib/actions/member-billing';
 import type { ActionState } from '@/lib/actions/member-billing';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -11,7 +11,7 @@ const INIT: ActionState = { ok: false, error: null };
 // detail page. Rendered inside the same panel as the other member actions
 // when the sub actually has auto-renew on.
 export function AutoRenewAction({ subId, on }: { subId: string | null; on: boolean }) {
-  const [state, action, pending] = useActionState(cancelAutoRenewByStaff, INIT);
+  const [state, action, pending] = useServerAction(cancelAutoRenewByStaff, INIT);
 
   if (!subId || !on) return null;
 

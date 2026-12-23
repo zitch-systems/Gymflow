@@ -2,6 +2,11 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createApiAuthClient, provisionMember } from '@/lib/gym-signup';
+import { unconfirmedAccount } from '@/lib/auth/repeat-signup';
+import { splitName } from '@/lib/format';
+import { loadExtra, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
+import { ROOT_DOMAIN } from '@/lib/tenant';
 import { sendGymEmail } from '@/lib/email/send';
 import { whatsappSignupCode, whatsappSignupExistingAccount } from '@/lib/email/templates/whatsapp';
 import { hashCode, numericCode } from '@/lib/crypto/secret-box';
@@ -9,6 +14,8 @@ import { gymById, gymByMemberCode, type WhatsAppGym } from '@/lib/whatsapp/setti
 import { activeGymIds } from '@/lib/whatsapp/contacts';
 import { waIdToLocal } from '@/lib/whatsapp/phone';
 import { rateLimit } from '@/lib/rate-limit';
+import { authErrorCode, friendlyAuthError } from '@/lib/auth/auth-error';
+import { PASSWORD_MAX_BYTES, passwordTooLong } from '@/lib/auth/password';
 import type { Database } from '@/lib/database.types';
 
 type Admin = SupabaseClient<Database>;
@@ -39,10 +46,14 @@ export type AuthOutcome =
   | { ok: false; error: string };
 
 /** Sign-in can succeed without settling on a gym: an account at several gyms
- *  that named none of them is asked which one in the conversation instead. */
+ *  that named none of them is asked which one in the conversation instead.
+ *
+ *  `unfinished`: the password is right, and the account is a sign-up from this
+ *  number that never got its code entered. A new code is on its way to it. */
 export type SigninOutcome =
   | { ok: true; userId: string; gym: WhatsAppGym | null; needsVerification: false; fullName: string | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; unfinished?: undefined }
+  | { ok: false; unfinished: { userId: string; gym: WhatsAppGym; fullName: string | null } };
 
 // ── Account-existence privacy ───────────────────────────────────────────────
 //
@@ -59,6 +70,10 @@ export type SigninOutcome =
 // decoy row there would let a stranger cancel someone's genuine pending code.
 // The decoy counts attempts, expires and locks exactly like
 // consume_whatsapp_email_otp, and can never succeed.
+//
+// One registered address does get a code: an account this same number started
+// and never confirmed (unfinishedSignup). Whoever holds the number knows about
+// that one already.
 //
 // Timing: the two branches do different work (creating a user hashes a
 // password and writes rows; a registered address fails fast), so every
@@ -92,7 +107,56 @@ const MSG = {
   locked: 'Too many wrong codes. Tap “Send a new code” to start again.',
   mismatch: (left: number) => `That code isn’t right. ${left} attempt${left === 1 ? '' : 's'} left.`,
   sendFailed: 'We couldn’t send the confirmation email. Please check the address, or ask your gym to add you.',
+  tooManyCodes: 'Too many codes requested. Please wait an hour and try again.',
+  cantCreate: 'We couldn’t create your account just now. Please try again shortly.',
+  // The code is used up by the time this can happen, so "try again" needs a new one.
+  cantFinish: 'We couldn’t finish setting up your account just now. Tap “Send a new code” to try again.',
 };
+
+/**
+ * Kept on an account until its email is confirmed: the number its sign-up was
+ * started from, and the gym. Only the service role can write app_metadata.
+ */
+type StartedOnWhatsApp = { wa_id: string; gym_id: string };
+const startedOnWhatsApp = (waId: string, gym: WhatsAppGym) => ({ whatsapp_signup: { wa_id: waId, gym_id: gym.id } satisfies StartedOnWhatsApp });
+
+/**
+ * A sign-up started from this number that never got as far as its code: the form
+ * was closed, or the email didn't go out. The account exists, so its address
+ * counts as taken, and nobody can sign in to it before the code is entered. That
+ * used to be the end of it: signing up again said to sign in, and signing in said
+ * to confirm the email first, with nowhere to do so.
+ *
+ * Only the number that started it may carry on, and only while the address is
+ * unconfirmed. Null as well when it can't be found out: then the address gets the
+ * answer every registered address gets.
+ */
+async function unfinishedSignup(
+  admin: Admin, email: string, waId: string,
+): Promise<{ userId: string; gymId: string; fullName: string | null } | null> {
+  try {
+    const user = await unconfirmedAccount(admin, email);
+    const started = user?.app_metadata?.whatsapp_signup as Partial<StartedOnWhatsApp> | null | undefined;
+    if (!user || started?.wa_id !== waId || !started.gym_id) return null;
+    return { userId: user.id, gymId: started.gym_id, fullName: (user.user_metadata?.full_name as string | undefined) ?? null };
+  } catch (e) {
+    console.error('[whatsapp/auth] unfinished sign-up could not be looked up:', redactOperationalText((e as Error).message, 300));
+    return null;
+  }
+}
+
+/**
+ * Every resend mints a fresh code with a fresh attempt allowance, so an unlimited
+ * resend is an unlimited number of guesses at the code (and an email cannon aimed
+ * at whoever owns the address). Same ceiling as sign-up itself.
+ */
+export async function mayResendCode(params: { waId: string; email: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [numberOk, emailOk] = await Promise.all([
+    rateLimit(`wa-resend:wa:${params.waId}`, 5, 3600),
+    rateLimit(`wa-resend:email:${params.email.toLowerCase()}`, 5, 3600),
+  ]);
+  return numberOk && emailOk ? { ok: true } : { ok: false, error: MSG.tooManyCodes };
+}
 
 export type SignupOutcome =
   | {
@@ -109,7 +173,8 @@ export type SignupOutcome =
 /**
  * Step 1 of sign-up: validate, create the (unconfirmed) auth user, email a code.
  * An address that is already registered gets a decoy instead — same answer
- * here, a "sign in instead" email to the mailbox (see above).
+ * here, a "sign in instead" email to the mailbox (see above). A sign-up this
+ * number started and didn't finish starts over with what was typed now.
  *
  * Nothing is written to gym_member_links yet. An account that never confirms
  * its email must not appear in a gym's member list, and reversing that later is
@@ -132,6 +197,9 @@ export async function beginSignup(params: {
   if (!fullName) return { ok: false, error: 'Please enter your full name.' };
   if (params.password.length < MIN_PASSWORD) {
     return { ok: false, error: `Your password needs at least ${MIN_PASSWORD} characters.` };
+  }
+  if (passwordTooLong(params.password)) {
+    return { ok: false, error: `Your password can have at most ${PASSWORD_MAX_BYTES} characters.` };
   }
   // The whole reason the Flow asks twice. Compared here rather than in the Flow
   // JSON because client-side validation is a convenience, not a guarantee.
@@ -169,32 +237,41 @@ async function createOrDecoy(
     // Held back until the code is verified — this is the verification.
     email_confirm: false,
     user_metadata: { full_name: fullName, signup_source: 'whatsapp' },
+    app_metadata: startedOnWhatsApp(params.waId, gym),
   });
 
+  let userId = created?.user?.id ?? null;
   if (error) {
     // Supabase reports an existing address as a 422. Answer exactly as for a
     // new address and tell only the mailbox (see "Account-existence privacy").
     const msg = error.message.toLowerCase();
-    if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
+    const refusal = authErrorCode(error);
+    const registered = refusal === 'email_exists' || refusal === 'user_already_exists'
+      || msg.includes('already') || msg.includes('registered') || msg.includes('exists');
+    if (!registered) return { ok: false, error: friendlyAuthError(error, MSG.cantCreate) };
+
+    const unfinished = await unfinishedSignup(admin, email, params.waId);
+    if (!unfinished) {
       const sent = await sendExistingAccountNotice({ email, gym, fullName });
       if (!sent.ok) return { ok: false, error: sent.error };
       return { ok: true, gym, fullName, userId: null, decoy: freshDecoy() };
     }
-    if (msg.includes('password')) return { ok: false, error: 'That password was rejected. Try a longer one.' };
-    return { ok: false, error: 'We couldn’t create your account just now. Please try again shortly.' };
-  }
-  if (!created.user) return { ok: false, error: 'We couldn’t create your account just now. Please try again shortly.' };
 
-  const sent = await issueEmailOtp(admin, {
-    email,
-    userId: created.user.id,
-    gym,
-    waId: params.waId,
-    fullName,
-  });
+    userId = unfinished.userId;
+    const { error: restartErr } = await admin.auth.admin.updateUserById(userId, {
+      password: params.password,
+      user_metadata: { full_name: fullName },
+      app_metadata: startedOnWhatsApp(params.waId, gym),
+    });
+    if (restartErr) return { ok: false, error: friendlyAuthError(restartErr, MSG.cantCreate) };
+    await saveExtra('the name on a restarted sign-up', admin.from('profiles').update(splitName(fullName)).eq('id', userId));
+  }
+  if (!userId) return { ok: false, error: MSG.cantCreate };
+
+  const sent = await issueEmailOtp(admin, { email, userId, gym, waId: params.waId, fullName });
   if (!sent.ok) return { ok: false, error: sent.error };
 
-  return { ok: true, gym, fullName, userId: created.user.id, decoy: null };
+  return { ok: true, gym, fullName, userId, decoy: null };
 }
 
 /**
@@ -268,15 +345,14 @@ export async function issueEmailOtp(
   params: { email: string; userId: string | null; gym: WhatsAppGym; waId: string; fullName?: string | null },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const email = params.email.trim().toLowerCase();
-  await admin
+  const code = numericCode(6);
+  const saved = await saveExtra('that an earlier WhatsApp code no longer works', admin
     .from('whatsapp_email_otps')
     .update({ consumed_at: new Date().toISOString() })
     .eq('email', email)
     .eq('purpose', 'signup')
-    .is('consumed_at', null);
-
-  const code = numericCode(6);
-  const { error } = await admin.from('whatsapp_email_otps').insert({
+    .is('consumed_at', null))
+  && await saveExtra('a WhatsApp code', admin.from('whatsapp_email_otps').insert({
     email,
     code_hash: hashCode(code),
     purpose: 'signup',
@@ -284,8 +360,8 @@ export async function issueEmailOtp(
     gym_id: params.gym.id,
     wa_id: params.waId,
     expires_at: new Date(Date.now() + OTP_TTL_MIN * 60_000).toISOString(),
-  });
-  if (error) return { ok: false, error: 'We couldn’t start email verification. Please try again.' };
+  }));
+  if (!saved) return { ok: false, error: 'We couldn’t start email verification. Please try again.' };
 
   const res = await sendGymEmail({
     gym: { id: params.gym.id, name: params.gym.name, slug: params.gym.slug },
@@ -333,7 +409,10 @@ export async function verifyEmailOtp(params: {
     p_code_hash: hashCode(code),
     p_max_attempts: OTP_MAX_ATTEMPTS,
   });
-  if (consumeError) return { ok: false, error: 'We couldn’t check that code. Please try again.' };
+  if (consumeError) {
+    console.error('[whatsapp/auth] code could not be checked:', redactOperationalText(consumeError.message, 300));
+    return { ok: false, error: 'We couldn’t check that code. Please try again.' };
+  }
   const otp = data?.[0];
   if (!otp || otp.status === 'missing' || otp.status === 'expired') {
     return { ok: false, error: MSG.expired };
@@ -344,16 +423,25 @@ export async function verifyEmailOtp(params: {
     return { ok: false, error: 'Something went wrong. Please start again.' };
   }
 
-  const { data: gymRow } = await admin
-    .from('gyms').select('id, name, slug, member_code, status, phone, subscription_plan, paystack_subaccount_code, platform_commission_mode, platform_commission_fixed_amount')
-    .eq('id', otp.gym_id).maybeSingle();
-  const gym = gymRow as WhatsAppGym | null;
+  const stuck = (what: string, reason: string): AuthOutcome => {
+    console.error(`[whatsapp/auth] sign-up not finished, ${what}:`, redactOperationalText(reason, 300));
+    return { ok: false, error: MSG.cantFinish };
+  };
+
+  let gym: WhatsAppGym | null;
+  try {
+    gym = await gymById(admin, otp.gym_id);
+  } catch (e) {
+    return stuck('gym not read', (e as Error).message);
+  }
   if (!gym) return { ok: false, error: 'That gym is no longer available. Please contact your gym.' };
 
   // The address is proven. Confirm it, which is what lets the member sign in on
   // the app and the web with the password they just chose.
-  const { error: confirmErr } = await admin.auth.admin.updateUserById(otp.user_id, { email_confirm: true });
-  if (confirmErr) return { ok: false, error: 'We couldn’t confirm your email. Please try again.' };
+  const { error: confirmErr } = await admin.auth.admin.updateUserById(otp.user_id, {
+    email_confirm: true, app_metadata: { whatsapp_signup: null },
+  });
+  if (confirmErr) return stuck('email not confirmed', confirmErr.message);
 
   const { data: userRes } = await admin.auth.admin.getUserById(otp.user_id);
   const fullName = (userRes?.user?.user_metadata?.full_name as string | undefined) ?? null;
@@ -368,9 +456,24 @@ export async function verifyEmailOtp(params: {
     phone: waIdToLocal(params.waId),
     onboardingMethod: 'whatsapp',
   });
-  if (!prov.ok) return { ok: false, error: 'Your email is confirmed, but joining the gym failed. Please contact the front desk.' };
+  if (!prov.ok) return stuck('gym not joined', prov.error);
 
   return { ok: true, userId: otp.user_id, gym, needsVerification: false, fullName };
+}
+
+/** Carry a sign-up on from its code, for someone who came back to sign in. Null when
+ *  the account isn't one this number started. */
+async function resumeSignup(email: string, waId: string): Promise<SigninOutcome | null> {
+  const admin = createAdminClient();
+  const unfinished = await unfinishedSignup(admin, email, waId);
+  const gym = unfinished && await gymById(admin, unfinished.gymId);
+  if (!unfinished || !gym) return null;
+  const { userId, fullName } = unfinished;
+
+  const allowed = await mayResendCode({ waId, email });
+  if (!allowed.ok) return allowed;
+  const sent = await issueEmailOtp(admin, { email, userId, gym, waId, fullName });
+  return sent.ok ? { ok: false, unfinished: { userId, gym, fullName } } : sent;
 }
 
 /**
@@ -403,12 +506,17 @@ export async function signinWithPassword(params: {
   const auth = createApiAuthClient();
   const { data, error } = await auth.auth.signInWithPassword({ email, password: params.password });
   if (error || !data.user) {
-    // Supabase returns the same "invalid credentials" for an unconfirmed
-    // address, so check that case explicitly and give the honest reason.
-    if (error?.message?.toLowerCase().includes('not confirmed')) {
-      return { ok: false, error: 'Please confirm your email first — check your inbox for the code we sent.' };
+    const refusal = authErrorCode(error);
+    if (refusal === 'email_not_confirmed') {
+      // The password was right, or Auth would have said so.
+      return await resumeSignup(email, params.waId) ?? {
+        ok: false,
+        error: `Please confirm your email first. Check your inbox (and spam) for our message, or sign in at ${ROOT_DOMAIN} to get a new one.`,
+      };
     }
-    return { ok: false, error: 'Wrong email or password.' };
+    if (refusal === 'invalid_credentials') return { ok: false, error: 'Wrong email or password.' };
+    // Anything else, such as an outage, says nothing about the password.
+    return { ok: false, error: friendlyAuthError(error, 'We couldn’t sign you in just now. Please try again shortly.') };
   }
   // Nothing in WhatsApp uses the session; holding one open would be a token
   // sitting around with no owner.
@@ -454,9 +562,9 @@ export async function signinWithPassword(params: {
   // message is recognised without another sign-in.
   const local = waIdToLocal(params.waId);
   if (local) {
-    const { data: profile } = await admin.from('profiles').select('phone').eq('id', userId).maybeSingle();
-    if (profile && !(profile as { phone: string | null }).phone) {
-      await admin.from('profiles').update({ phone: local }).eq('id', userId);
+    const profile = await loadExtra('whether a member has a phone number on file', admin.from('profiles').select('phone').eq('id', userId).maybeSingle());
+    if (profile?.data && !(profile.data as { phone: string | null }).phone) {
+      await saveExtra('a member’s WhatsApp number', admin.from('profiles').update({ phone: local }).eq('id', userId));
     }
   }
 

@@ -2,17 +2,20 @@
 
 import { inkFor, normalizeHex, textFor } from '@/lib/accent';
 import type { CSSProperties } from 'react';
-import { useState, useTransition, useActionState } from 'react';
+import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Mail, Lock, ArrowRight, Users, AlertCircle, MailCheck, CheckCircle2, Dumbbell, CalendarCheck, QrCode, UserPlus } from 'lucide-react';
 import { signIn, signUp, resendConfirmation, type AuthState } from '@/lib/auth/actions';
 import { LogoMark } from '@/components/ui/logo';
+import { GYM_NAME_MAX } from '@/lib/tenant';
 import { PasswordInput } from '@/components/ui/password-input';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const initial: AuthState = { error: null };
 
-export type LoginNotice = 'check-email' | 'confirmed' | 'reset' | 'link-expired' | 'platform-denied' | null;
+export type LoginNotice = 'check-email' | 'confirmed' | 'reset' | 'link-expired' | 'link-unchecked' | 'platform-denied' | null;
 
 // Branding for a gym subdomain sign-in (<slug>.gymflow.ng/login). When present,
 // the login screen is the gym's own member sign-in, not the platform login.
@@ -29,7 +32,9 @@ const NOTICES: Record<NonNullable<LoginNotice>, { tone: 'info' | 'success' | 'er
   // The /auth/confirm callback bounces here with ?error=link_expired when a
   // confirmation or reset link is stale or already used — say so, otherwise the
   // user lands on a normal login page with no idea why their link didn't work.
-  'link-expired': { tone: 'error', text: 'That link has expired or was already used. Request a new one below.' },
+  // It covers both kinds of link, and each has its own way to get another.
+  'link-expired': { tone: 'error', text: 'That link has expired or was already used. To reset your password, use “Forgot password?” below. To confirm your email, sign in and we’ll offer to send a new link.' },
+  'link-unchecked': { tone: 'error', text: 'We couldn’t check that link just now. It still works, so please open it again from your email in a few minutes.' },
   // /superadmin reached while signed in on an account that isn't a platform
   // admin. Names the reason rather than the rule: the usual cause is being
   // signed in on a gym account, and "sign in with the platform account" is the
@@ -45,10 +50,11 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
   const memberMode = !!gym;
   const [mode, setMode] = useState<'in' | 'up'>(initialMode);
   const up = memberMode ? false : mode === 'up';
-  const [inState, inAction, inPending] = useActionState(signIn, initial);
-  const [upState, upAction, upPending] = useActionState(signUp, initial);
+  const [inState, inAction, inPending] = useServerAction(signIn, initial);
+  const [upState, upAction, upPending] = useServerAction(signUp, initial);
   const state = up ? upState : inState;
   const pending = up ? upPending : inPending;
+  const keep = useKeepFormValues(upState);
 
   // Controlled so the unconfirmed-email resend can reuse what was typed.
   const [email, setEmail] = useState('');
@@ -58,7 +64,7 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
     const fd = new FormData();
     fd.set('email', email);
     startResend(async () => {
-      const res = await resendConfirmation({ error: null }, fd);
+      const res = await callAction(() => resendConfirmation({ error: null }, fd));
       setResendMsg(res.error ? res.error : 'Confirmation email sent — check your inbox.');
     });
   }
@@ -214,12 +220,12 @@ export function LoginClient({ initialMode = 'in', notice = null, gym = null, nex
 
           {/* role=tabpanel sits on a wrapper: ARIA doesn't allow it on <form>. */}
           <div {...(!memberMode ? { id: 'auth-panel', role: 'tabpanel' as const, 'aria-labelledby': up ? 'auth-tab-up' : 'auth-tab-in' } : {})}>
-          <form action={up ? upAction : inAction} aria-busy={pending}>
+          <form {...keep} action={up ? upAction : inAction} aria-busy={pending}>
             {!up && next && <input type="hidden" name="next" value={next} />}
             {up && (
               <div className="field gf-form-group">
                 <label className="gf-form-label" htmlFor="auth-gym-name">Gym name</label>
-                <input className="gf-input" id="auth-gym-name" name="gym" placeholder="e.g. Powerhouse Fitness" required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? authErrorId : undefined} />
+                <input className="gf-input" id="auth-gym-name" name="gym" placeholder="e.g. Powerhouse Fitness" maxLength={GYM_NAME_MAX} required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? authErrorId : undefined} />
               </div>
             )}
             <div className="field gf-form-group">

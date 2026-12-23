@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { unstable_rethrow } from 'next/navigation';
+import Link from 'next/link';
 import { CreditCard, Lock, AlertCircle, Repeat, CalendarClock, UserRoundCheck } from 'lucide-react';
 import { fmtNaira, fmtDate, daysLeft } from '@/lib/format';
 import { startRenewal } from '@/lib/actions/renew';
 import { startAutoRenewal } from '@/lib/actions/member-billing';
-import { planPeriodLabel, planCadenceLabel, monthlyEquivalent, projectRenewalEnd, renewalBase } from '@/lib/plan-duration';
+import { planBadges, planLength, planPeriodLabel, projectRenewalEnd, renewalBase, renewsEvery } from '@/lib/plan-duration';
 import { offersTrainer, trainerAddonPrice, planTotalPrice } from '@/lib/plan-addon';
+import { callAction } from '@/lib/use-server-action';
 
 export type Plan = {
   id: string; name: string; price: number; duration_days: number | null; duration_months: number; description: string | null;
@@ -32,14 +33,19 @@ export function RenewPicker({
   currentEnd = null,
   currentStart = null,
   scheduled = false,
+  frozen = false,
   currentPlanId = null,
+  autoRenewOn = false,
 }: {
   plans: Plan[];
   currentEnd?: string | null;
   currentStart?: string | null;
   scheduled?: boolean;
+  /** Frozen now: the days added at the end of the freeze move every date later. */
+  frozen?: boolean;
   /** The plan the member is on now — preselected so a renewal doesn't silently switch plans. */
   currentPlanId?: string | null;
+  autoRenewOn?: boolean;
 }) {
   const [picked, setPicked] = useState((plans.find((p) => p.id === currentPlanId) ?? plans[0])?.id ?? '');
   const [autoRenew, setAutoRenew] = useState(false);
@@ -56,56 +62,51 @@ export function RenewPicker({
   const addonPrice = trainerAddonPrice(sel);
   const total = sel ? planTotalPrice(sel, withTrainer) : 0;
 
+  // Only for a plan whose length Paystack can charge for by itself, and not when
+  // it is on already: both are refused at checkout.
+  const renews = sel && !autoRenewOn ? renewsEvery(sel) : null;
+  const recurring = autoRenew && renews !== null;
+
   const activeUntil = currentEnd && daysLeft(currentEnd) > 0 ? currentEnd : null;
-  const projectedStart = sel ? renewalBase(currentEnd) : null;
-  const projectedEnd = sel ? projectRenewalEnd(currentEnd, sel) : null;
+  const from = sel ? fmtDate(renewalBase(currentEnd).toISOString().slice(0, 10)) : null;
+  const to = sel ? fmtDate(projectRenewalEnd(currentEnd, sel).toISOString().slice(0, 10)) : null;
 
   function pay() {
     if (!sel) return;
     setErr(null);
     start(async () => {
-      try {
-      const res = autoRenew
-        ? await startAutoRenewal(sel.id, withTrainer)
-        : await startRenewal(sel.id, withTrainer);
+      const res = await callAction(() => (recurring ? startAutoRenewal : startRenewal)(sel.id, withTrainer));
       if (res.ok) window.location.href = res.url; // → Paystack checkout
       else setErr(res.error);
-      } catch (error) {
-        unstable_rethrow(error);
-        setErr('We could not start checkout. Check your connection and try again.');
-      }
     });
   }
 
-  const perMonth = (p: Plan) => monthlyEquivalent(p.price, p);
-  const baseline = plans.length ? Math.max(...plans.map(perMonth)) : 0;
-  const cheapest = plans.length ? plans.reduce((b, p) => (perMonth(p) < perMonth(b) ? p : b), plans[0]).id : '';
+  const badges = planBadges(plans);
 
   return (
     <div>
       {plans.map((p) => {
-        const save = baseline > 0 ? Math.round((1 - perMonth(p) / baseline) * 100) : 0;
-        const badge = p.id === cheapest && plans.length > 1 ? { label: 'Best value', tone: 'accent' } : save >= 5 ? { label: `Save ${save}%`, tone: 'brand' } : null;
+        const badge = badges.get(p.id);
         return (
           <button key={p.id} type="button" className={`rplan${picked === p.id ? ' on' : ''}`} onClick={() => setPicked(p.id)} style={{ width: '100%', textAlign: 'left' }} aria-pressed={picked === p.id}>
             <span className="rk" aria-hidden />
             <div className="info">
-              <strong>{p.name}{badge && <span className={`gf-badge gf-badge-${badge.tone}`} style={{ marginLeft: 4 }}>{badge.label}</span>}</strong>
-              <small>{p.description ?? planCadenceLabel(p)}</small>
+              <strong>{p.name}{badge && <span className={`gf-badge gf-badge-${badge.best ? 'accent' : 'brand'}`} style={{ marginLeft: 4 }}>{badge.label}</span>}</strong>
+              <small>{p.description || `Covers ${planLength(p)}`}</small>
             </div>
             <div className="pr">{fmtNaira(p.price)}<small>{planPeriodLabel(p)}</small></div>
           </button>
         );
       })}
-      {sel && projectedStart && projectedEnd && (
+      {sel && (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, margin: '14px 2px 2px', padding: '11px 13px', borderRadius: 'var(--gf-radius-sm)', background: 'var(--gf-brand-soft)', border: '1px solid var(--gf-border-glow)', fontSize: '0.83rem', lineHeight: 1.45 }}>
         <CalendarClock strokeWidth={1.9} size={16} style={{ flexShrink: 0, marginTop: 1, color: 'var(--gf-brand-ink)' }} />
           <span>
-            {scheduled && currentStart && activeUntil
-              ? <>Your membership starts <strong>{fmtDate(currentStart)}</strong> and is set up through <strong>{fmtDate(activeUntil)}</strong>. This {sel.name} ({planCadenceLabel(sel).toLowerCase()}) covers <strong>{fmtDate(projectedStart.toISOString().slice(0, 10))}</strong> through <strong>{fmtDate(projectedEnd.toISOString().slice(0, 10))}</strong>, inclusive.</>
-              : activeUntil
-              ? <>You&rsquo;re covered through <strong>{fmtDate(activeUntil)}</strong>. This {sel.name} ({planCadenceLabel(sel).toLowerCase()}) covers <strong>{fmtDate(projectedStart.toISOString().slice(0, 10))}</strong> through <strong>{fmtDate(projectedEnd.toISOString().slice(0, 10))}</strong>, inclusive.</>
-              : <>This {sel.name} ({planCadenceLabel(sel).toLowerCase()}) covers <strong>{fmtDate(projectedStart.toISOString().slice(0, 10))}</strong> through <strong>{fmtDate(projectedEnd.toISOString().slice(0, 10))}</strong>, inclusive.</>}
+            {activeUntil && (scheduled && currentStart
+              ? <>Your membership starts <strong>{fmtDate(currentStart)}</strong> and runs to <strong>{fmtDate(activeUntil)}</strong>. </>
+              : <>You&rsquo;re covered until <strong>{fmtDate(activeUntil)}</strong>. </>)}
+            {sel.name} {activeUntil ? 'adds' : 'gives you'} {planLength(sel)}: <strong>{from}</strong>{to !== from && <> to <strong>{to}</strong></>}.
+            {frozen && ' Your frozen days are added on top when the freeze ends.'}
           </span>
         </div>
       )}
@@ -123,11 +124,18 @@ export function RenewPicker({
           <span className="rtrainer-pr">{addonPrice > 0 ? `+${fmtNaira(addonPrice)}` : 'Included'}</span>
         </label>
       )}
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', cursor: 'pointer', fontSize: '0.86rem' }}>
-        <input type="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} style={{ margin: 0 }} />
-        <Repeat strokeWidth={1.9} size={15} />
-        <span>Auto-renew every period (cancel anytime from your profile)</span>
-      </label>
+      {autoRenewOn ? (
+        <p style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', fontSize: '0.86rem' }}>
+          <Repeat strokeWidth={1.9} size={15} style={{ flexShrink: 0 }} />
+          <span>Auto-renew is on. You can turn it off in <Link href="/dashboard/profile">your profile</Link>.</span>
+        </p>
+      ) : renews && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '14px 4px 4px', cursor: 'pointer', fontSize: '0.86rem' }}>
+          <input type="checkbox" checked={recurring} onChange={(e) => setAutoRenew(e.target.checked)} style={{ margin: 0 }} />
+          <Repeat strokeWidth={1.9} size={15} style={{ flexShrink: 0 }} />
+          <span>Auto-renew: pay {fmtNaira(total)} now and {renews}, until you turn it off in your profile</span>
+        </label>
+      )}
       {withTrainer && addonPrice > 0 && sel && (
         // Two numbers went into this total; showing only the sum leaves the
         // member checking our arithmetic against the plan price they just read.

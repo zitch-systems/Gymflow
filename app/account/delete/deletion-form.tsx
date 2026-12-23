@@ -1,12 +1,14 @@
 'use client';
 
-import { useActionState } from 'react';
 import { submitAccountDeletion, type DeletionState } from '@/lib/actions/account-deletion';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 export function AccountDeletionForm({ authenticated, email, initial }: { authenticated: boolean; email: string | null; initial: DeletionState }) {
-  const [state, action, pending] = useActionState(submitAccountDeletion, initial);
+  const [state, action, pending] = useServerAction(submitAccountDeletion, initial);
+  const keep = useKeepFormValues(state);
   return (
-    <form action={action} style={{ display: 'grid', gap: 16 }}>
+    <form {...keep} action={action} aria-busy={pending} style={{ display: 'grid', gap: 16 }}>
       <input type="hidden" name="mode" value={authenticated ? 'session' : 'credentials'} />
       {authenticated ? <p style={{ margin: 0 }}>Account: <strong>{email ?? 'Your signed-in account'}</strong></p> : <>
         <p style={{ margin: 0, color: 'var(--gf-text-secondary)', fontSize: '0.92rem', lineHeight: 1.5 }}>Verify the account you want to delete. This works even if your gym membership is inactive.</p>

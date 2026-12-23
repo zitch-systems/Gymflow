@@ -1,10 +1,11 @@
-import { consoleDate } from '@/lib/console-query';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { csvFilename, toCsv } from '@/lib/csv';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { applyPaymentFilters, readPaymentFilters } from '@/lib/payment-filters';
+import { watDateISO } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,7 +25,7 @@ type Payment = {
 };
 
 // GET /admin/wallet/export — accounting-ready CSV of the gym's payments (staff
-// only). Optional filters: ?status=successful and ?from=YYYY-MM-DD&to=YYYY-MM-DD.
+// only), narrowed by the wallet page's own filters.
 // Imports cleanly into Zoho Books / QuickBooks / Sage and covers VAT filing.
 export async function GET(req: Request) {
   const { gym } = await requireStaff(ADMIN_ROLES);
@@ -33,23 +34,14 @@ export async function GET(req: Request) {
     return new Response(upgradeMessage('analytics_exports'), { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
   const supabase = await createClient();
-  const url = new URL(req.url);
-  const status = url.searchParams.get('status');       // e.g. 'successful'
-  const method = url.searchParams.get('method');        // e.g. 'card', 'bank_transfer'
-  const from = consoleDate(url.searchParams.get('from'));            // inclusive
-  const to = consoleDate(url.searchParams.get('to'));                // inclusive (end of day)
+  const filters = readPaymentFilters(Object.fromEntries(new URL(req.url).searchParams));
 
-  const page = await readBoundedPages((pageFrom, pageTo) => {
-    let q = supabase.from('payments')
+  const page = await readBoundedPages((first, last) => applyPaymentFilters(
+    supabase.from('payments')
       .select('id, amount, refunded_amount, currency, paystack_reference, payment_method, payment_date, created_at, payment_status, plan_id, member_id')
-      .eq('gym_id', gym.id)
-      .order('payment_date', { ascending: false }).order('id', { ascending: false });
-    if (status) q = q.eq('payment_status', status);
-    if (method) q = q.eq('payment_method', method);
-    if (from) q = q.gte('payment_date', `${from}T00:00:00+01:00`);
-    if (to) q = q.lt('payment_date', new Date(Date.parse(`${to}T00:00:00+01:00`) + 86_400_000).toISOString());
-    return q.range(pageFrom, pageTo);
-  }, EXPORT_LIMIT);
+      .eq('gym_id', gym.id),
+    filters,
+  ).order('payment_date', { ascending: false }).order('id', { ascending: false }).range(first, last), EXPORT_LIMIT);
   const payments = page.rows as Payment[];
   const truncated = page.truncated;
 
@@ -80,8 +72,11 @@ export async function GET(req: Request) {
     // rows leave those columns blank so totals aren't overstated.
     const exVat = settled ? amounts.net / (1 + VAT_RATE) : null;
     const vat = settled && exVat != null ? amounts.net - exVat : null;
+    const paidAt = p.payment_date ?? p.created_at;
     return [
-      (p.payment_date ?? p.created_at ?? '').slice(0, 10),
+      // The day in Lagos, which is what the date filter means too. A payment
+      // just after midnight on the 1st was filed under the month before.
+      paidAt ? watDateISO(new Date(paidAt)) : '',
       p.paystack_reference ?? '',
       prof?.full_name ?? '',
       prof?.email ?? '',
@@ -105,7 +100,7 @@ export async function GET(req: Request) {
   if (truncated) {
     body.push([
       '', '', '', '',
-      `EXPORT TRUNCATED — only the most recent ${EXPORT_LIMIT} payments are included. Narrow the range with ?from=YYYY-MM-DD&to=YYYY-MM-DD to export the rest.`,
+      `EXPORT TRUNCATED — only the most recent ${EXPORT_LIMIT} payments are included. Choose a shorter date range on the Wallet page to export the rest.`,
       '', '', '', '', '', '', '', '',
     ]);
   }

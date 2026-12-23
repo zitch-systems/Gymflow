@@ -1,6 +1,7 @@
 import 'server-only';
 import type { User } from '@supabase/supabase-js';
 import { authFailure, bearerToken, createTokenClient, json } from '@/lib/api-app';
+import { load, save } from '@/lib/load';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export const ACCOUNT_DELETION_DAYS = 30;
@@ -46,10 +47,10 @@ export function deletionPayload(request: AccountDeletionRequest | null) {
 
 // These helpers accept ONLY the id resolved from a verified Auth identity.
 // The service role supplies a durable queue independently of tenant RLS.
+// They throw what went wrong: callers log it and say it in their own words.
 export async function getAccountDeletionRequest(subjectId: string): Promise<AccountDeletionRequest | null> {
-  const { data, error } = await createAdminClient().from('account_deletion_requests')
-    .select(PUBLIC_COLUMNS).eq('subject_id', subjectId).maybeSingle();
-  if (error) throw new Error('We could not load your account deletion request. Please retry.');
+  const { data } = await load(createAdminClient().from('account_deletion_requests')
+    .select(PUBLIC_COLUMNS).eq('subject_id', subjectId).maybeSingle());
   return data as unknown as AccountDeletionRequest | null;
 }
 
@@ -57,10 +58,9 @@ export async function requestAccountDeletion(subjectId: string): Promise<Account
   const admin = createAdminClient();
   // Unique subject_id + ignoreDuplicates makes parallel taps/retries preserve
   // the original due date and processing state instead of resetting the queue.
-  const { error } = await admin.from('account_deletion_requests')
-    .upsert({ subject_id: subjectId } as never, { onConflict: 'subject_id', ignoreDuplicates: true });
-  if (error) throw new Error('We could not save your account deletion request. Please retry.');
+  await save(admin.from('account_deletion_requests')
+    .upsert({ subject_id: subjectId } as never, { onConflict: 'subject_id', ignoreDuplicates: true }));
   const request = await getAccountDeletionRequest(subjectId);
-  if (!request) throw new Error('We could not confirm your account deletion request. Please retry.');
+  if (!request) throw new Error('the account deletion request was not there after saving it');
   return request;
 }

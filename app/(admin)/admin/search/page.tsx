@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Search, Users, CalendarDays, Tag, ChevronRight } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { fmtNaira } from '@/lib/format';
 import {
   MIN_QUERY_LENGTH, countHits, ilikeOrFilter, isSearchable, looksLikeEmail,
@@ -37,7 +38,7 @@ export default async function AdminSearch({ searchParams }: { searchParams: Prom
 
   if (isSearchable(term)) {
     const supabase = await createClient();
-    const [{ data: people }, { data: classes }, { data: plans }] = await Promise.all([
+    const [{ data: people }, { data: classes }, { data: plans }] = await loadAll([
       supabase
         .from('profiles')
         .select('id, full_name, first_name, last_name, email, gym_member_links!inner(gym_id, is_active)')

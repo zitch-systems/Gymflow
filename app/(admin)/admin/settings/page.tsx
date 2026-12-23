@@ -1,5 +1,6 @@
 import { getGymPrivateSettings, requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll, loadExtra } from '@/lib/load';
 import { listBanks, type Bank } from '@/lib/paystack';
 import { cacCertificateUrl } from '@/lib/actions/gym';
 import { arrangementLabel } from '@/lib/commission-breakdown';
@@ -31,28 +32,31 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
   const supabase = await createClient();
   // Settlement bank, Paystack subaccount, commission terms and CAC are private
   // gym columns: owners/managers read them through gym_private_settings.
-  const [{ count }, banks, { data: hoursRows }, { data: payoutRows }, priv] = await Promise.all([
-    supabase.from('gym_staff_links')
+  //
+  // The opening hours fill a form. When they couldn't be read this page showed
+  // the default hours below as if they were the gym's own, and saving wrote
+  // those over the real ones; so without them there is no form.
+  const [staff, banks, { data: hoursRows }, { data: payoutRows }, priv, history] = await loadAll([
+    loadExtra('the staff count', supabase.from('gym_staff_links')
       .select('id', { count: 'exact', head: true })
-      .eq('gym_id', gym.id).eq('is_active', true),
+      .eq('gym_id', gym.id).eq('is_active', true)),
     safeListBanks(),
     supabase.from('business_hours').select('day_of_week, open_time, close_time, is_closed, session').eq('gym_id', gym.id),
     supabase.from('gym_payout_accounts')
       .select('id, bank_name, bank_code, account_number, account_name, verified, is_active')
       .eq('gym_id', gym.id).order('is_active', { ascending: false }).order('created_at', { ascending: true }),
     getGymPrivateSettings(gym.id),
+    // The list is the evidence the schedule is being kept, so a failed read says
+    // so in its own panel. An empty list would read as "never backed up".
+    loadExtra('the backup history', supabase
+      .from('gym_backups')
+      .select('id, created_at, size_bytes, status, trigger, error, row_counts, problems')
+      .eq('gym_id', gym.id)
+      .order('created_at', { ascending: false })
+      .limit(10)),
   ]);
 
-  // Backup history. The list is the evidence the schedule is being kept, so a
-  // read failure shows an empty list rather than taking the settings page down
-  // with it — the same defensive posture as the bank list above.
-  const { data: backupRows } = await supabase
-    .from('gym_backups')
-    .select('id, created_at, size_bytes, status, trigger, error, row_counts, problems')
-    .eq('gym_id', gym.id)
-    .order('created_at', { ascending: false })
-    .limit(10);
-  const backups = ((backupRows as unknown as {
+  const backups = history && ((history.data as unknown as {
     id: string; created_at: string; size_bytes: number | null; status: string;
     trigger: string; error: string | null; row_counts: Record<string, number> | null;
     problems: string[] | null;
@@ -71,7 +75,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
 
   // Signed per view (10 minutes) rather than stored: the URL IS the read
   // capability for a private document, so it should outlive this page by as
-  // little as possible. Null when the gym hasn't uploaded a certificate.
+  // little as possible.
   const cacUrl = await cacCertificateUrl(priv?.cac_certificate_path ?? null);
 
   const payoutAccounts = ((payoutRows as unknown as {
@@ -126,6 +130,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
       // Signed here, in the server component: the URL is a capability with a
       // ten-minute life, so it's minted per page view rather than stored.
       cacUrl={cacUrl}
+      cacOnFile={Boolean(priv?.cac_certificate_path)}
       hours={hours}
       initialSection={initialSection}
       payoutAccounts={payoutAccounts}
@@ -168,7 +173,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: Pr
         notif_membership_updates: (gym as { notif_membership_updates?: boolean }).notif_membership_updates !== false,
         cac_number: priv?.cac_number ?? null,
       }}
-      staffCount={count ?? 0}
+      staffCount={staff && (staff.count ?? 0)}
       providers={{
         // Real configuration state — the client badge renders exactly this.
         paystack: Boolean(process.env.PAYSTACK_SECRET_KEY),

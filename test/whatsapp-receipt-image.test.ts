@@ -98,8 +98,7 @@ describe('sending the receipt', () => {
     expect(src).not.toMatch(/sendWhatsAppTemplate\(\{[\s\S]{0,300}headerImageId/);
   });
 
-  it('gets the payment channel from the webhook', () => {
-    const hook = read('lib/paystack-webhook.ts');
-    expect(hook).toMatch(/confirmWhatsAppPayment\([\s\S]{0,500}channel:/);
+  it('gets the payment channel from the charge', () => {
+    expect(read('lib/paystack-fulfill.ts')).toMatch(/confirmWhatsAppPayment\(admin, \{[^}]*channel/);
   });
 });

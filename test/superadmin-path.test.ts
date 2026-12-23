@@ -180,7 +180,7 @@ describe('platform console sign-in', () => {
     // throttles — and the copy that drifts is the one guarding the account that
     // can read every tenant's data.
     expect(read(page)).toContain("from '@/lib/auth/actions'");
-    expect(read(page)).toContain('useActionState(signIn');
+    expect(read(page)).toContain('useServerAction(signIn');
   });
 
   it('is where the console sends people who cannot open it', () => {

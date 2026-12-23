@@ -1,6 +1,6 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight, publicGym } from '@/lib/api-app';
-import { daysLeft, watNow, watDateISO, watDayStartUtc } from '@/lib/format';
-import { membershipDisplayState } from '@/lib/membership-display';
+import { watNow, watDateISO, watDayStartUtc } from '@/lib/format';
+import { daysToUse, membershipDisplayState } from '@/lib/membership-display';
 import { nextMemberBooking } from '@/lib/member-schedule';
 
 export const dynamic = 'force-dynamic';
@@ -53,7 +53,7 @@ export async function GET(req: Request) {
         .order('booking_date', { ascending: true }).limit(50),
       supabase.from('profiles').select('id, email, full_name, first_name, last_name, phone').eq('id', user.id).maybeSingle(),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: upcoming }, { data: profile }] = results;
     const nextBooking = nextMemberBooking(upcoming ?? [], wnow);
 
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
       sub?.plan_id ? supabase.from('membership_plans').select('name').eq('id', sub.plan_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
       nextBooking?.class_id ? supabase.from('classes').select('name').eq('id', nextBooking.class_id).eq('gym_id', gym.id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     ]);
-    if (details.some((result) => result.error)) return dataUnavailable();
+    if (details.some((result) => result.error)) return dataUnavailable(details.find((result) => result.error)?.error);
     const [{ data: plan }, { data: nextClass }] = details;
 
     const checkins = allCheckins ?? [];
@@ -100,7 +100,7 @@ export async function GET(req: Request) {
       return { date: key, done: daySet.has(key), today: key === today, future: key > today };
     });
 
-    const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
+    const remaining = sub ? daysToUse(sub) : 0;
     const displayState = sub ? membershipDisplayState({
       status: sub.status, startDate: sub.start_date, daysRemaining: remaining, today,
     }) : null;
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
     const termDays = sub?.start_date && sub?.end_date
       ? Math.max(1, Math.round((Date.parse(sub.end_date) - Date.parse(sub.start_date)) / 86_400_000))
       : 0;
-    const progressPct = displayState === 'active' && termDays > 0
+    const progressPct = displayState !== 'scheduled' && displayState !== 'expired' && termDays > 0
       ? Math.min(100, Math.max(0, Math.round((remaining / termDays) * 100)))
       : 0;
 
@@ -160,7 +160,7 @@ export async function GET(req: Request) {
       })),
       unread_notifications: unread ?? 0,
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

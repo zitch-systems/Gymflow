@@ -1,12 +1,13 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { Save, AlertCircle, UserRoundCheck } from 'lucide-react';
 import { savePlan, type CState } from '@/lib/actions/admin-class';
-import { INTERVAL_PRESETS, intervalOf } from '@/lib/plan-duration';
+import { INTERVAL_PRESETS, MAX_PLAN_DAYS, MAX_PLAN_MONTHS, intervalOf } from '@/lib/plan-duration';
 import { fmtNaira } from '@/lib/format';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: CState = { ok: false, error: null };
 type Plan = {
@@ -16,7 +17,7 @@ type Plan = {
 };
 
 export function PlanForm({ plan }: { plan?: Plan }) {
-  const [state, action, pending] = useActionState(savePlan, INIT);
+  const [state, action, pending] = useServerAction(savePlan, INIT, { notTwice: !plan });
   const keep = useKeepFormValues(state);
   // Pre-select the matching preset (daily/weekly/monthly/quarterly/yearly) or
   // fall back to "custom" for an unusual stored duration.
@@ -25,7 +26,7 @@ export function PlanForm({ plan }: { plan?: Plan }) {
   );
   const isCustom = period === 'custom';
   const customCount = plan?.duration_days && plan.duration_days > 0 ? plan.duration_days : plan?.duration_months ?? 1;
-  const customUnit = plan?.duration_days && plan.duration_days > 0 ? 'days' : 'months';
+  const [customUnit, setCustomUnit] = useState(plan?.duration_days && plan.duration_days > 0 ? 'days' : 'months');
   // savePlan validates name ("Plan name is required.") and price ("Enter a
   // valid price.") specifically — tie the error to those two required fields.
   const errorId = 'plan-form-error';
@@ -57,9 +58,9 @@ export function PlanForm({ plan }: { plan?: Plan }) {
       </div>
       {isCustom && (
         <div className="af-grid" style={{ marginTop: 12 }}>
-          <label>Every<input className="gf-input" type="number" name="custom_count" min="1" step="1" defaultValue={String(customCount)} /></label>
+          <label>Every<input className="gf-input" type="number" name="custom_count" min="1" max={customUnit === 'days' ? MAX_PLAN_DAYS : MAX_PLAN_MONTHS} step="1" required defaultValue={String(customCount)} /></label>
           <label>Unit
-            <select className="gf-select" name="custom_unit" defaultValue={customUnit}>
+            <select className="gf-select" name="custom_unit" value={customUnit} onChange={(e) => setCustomUnit(e.target.value)}>
               <option value="days">Days</option>
               <option value="months">Months</option>
             </select>

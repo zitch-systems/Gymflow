@@ -111,7 +111,9 @@ describe('the member surfaces enforce it too', () => {
     expect(signIn).toContain('member_site');
     // The order matters: sign out, THEN report. Returning first would leave an
     // apex session behind for the browser to keep using.
-    expect(signIn.indexOf('signOut()')).toBeLessThan(signIn.indexOf("code: 'member_site'"));
+    const dropped = signIn.lastIndexOf('signOut(THIS_SIGN_IN)');
+    expect(dropped).toBeGreaterThan(-1);
+    expect(dropped).toBeLessThan(signIn.indexOf("code: 'member_site'"));
   });
 
   it('/launch sends members to their gym rather than the apex dashboard', () => {

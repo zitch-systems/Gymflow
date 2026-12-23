@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useActionState } from 'react';
+import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -12,7 +12,9 @@ import { GalleryManager } from '@/components/admin/gallery-manager';
 import { BackupSettings, type BackupRow } from '@/components/admin/backup-settings';
 import type { Bank } from '@/lib/paystack';
 import { fmt12Hr } from '@/lib/format';
+import { GYM_NAME_MAX } from '@/lib/tenant';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const GYM_INIT: GymSaveState = { ok: false, error: null };
 const SWATCHES = ['#11d18b', '#4080ff', '#ff4560', '#c6f24e', '#b67bf3', '#f59e0b', '#06b6d4'];
@@ -182,7 +184,7 @@ function MemberCodeField({ code }: { code: string }) {
   );
 }
 
-export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, backups = [], initialSection = 'profile', providers = { paystack: false, termii: false, resend: false }, cacUrl = null }: { gym: GymProfile; staffCount: number; banks: Bank[]; hours: BusinessHour[]; payoutAccounts: PayoutAccount[]; backups?: BackupRow[]; initialSection?: string; providers?: ProviderStatus; cacUrl?: string | null }) {
+export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, backups = [], initialSection = 'profile', providers = { paystack: false, termii: false, resend: false }, cacUrl = null, cacOnFile = false }: { gym: GymProfile; staffCount: number | null; banks: Bank[]; hours: BusinessHour[]; payoutAccounts: PayoutAccount[]; backups?: BackupRow[] | null; initialSection?: string; providers?: ProviderStatus; cacUrl?: string | null; cacOnFile?: boolean }) {
   const [sec, setSec] = useState<string>(initialSection);
   // Follow the ?onboarding=/?section= query on client-side navigation too.
   // Clicking an onboarding-banner link while ALREADY on /admin/settings changes
@@ -197,19 +199,19 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
     setPrevRequested(requestedSection);
     if (requestedSection && VALID_SECTIONS.has(requestedSection)) setSec(requestedSection);
   }
-  const [gymState, gymAction, gymPending] = useActionState(updateGym, GYM_INIT);
+  const [gymState, gymAction, gymPending] = useServerAction(updateGym, GYM_INIT);
   const gymKeep = useKeepFormValues(gymState);
-  const [brandState, brandAction, brandPending] = useActionState(updateBranding, GYM_INIT);
+  const [brandState, brandAction, brandPending] = useServerAction(updateBranding, GYM_INIT);
   const brandKeep = useKeepFormValues(brandState);
-  const [logoState, logoAction, logoPending] = useActionState(uploadLogo, GYM_INIT);
-  const [hoursState, hoursAction, hoursPending] = useActionState(saveBusinessHours, GYM_INIT);
+  const [logoState, logoAction, logoPending] = useServerAction(uploadLogo, GYM_INIT);
+  const [hoursState, hoursAction, hoursPending] = useServerAction(saveBusinessHours, GYM_INIT);
   const hoursKeep = useKeepFormValues(hoursState);
-  const [freezeState, freezeAction, freezePending] = useActionState(updateFreezePolicy, GYM_INIT);
+  const [freezeState, freezeAction, freezePending] = useServerAction(updateFreezePolicy, GYM_INIT);
   const freezeKeep = useKeepFormValues(freezeState);
-  const [notifState, notifAction, notifPending] = useActionState(updateNotifications, GYM_INIT);
+  const [notifState, notifAction, notifPending] = useServerAction(updateNotifications, GYM_INIT);
   const notifKeep = useKeepFormValues(notifState);
-  const [cacState, cacAction, cacPending] = useActionState(uploadCacCertificate, GYM_INIT);
-  const [mktState, mktAction, mktPending] = useActionState(updateMarketing, GYM_INIT);
+  const [cacState, cacAction, cacPending] = useServerAction(uploadCacCertificate, GYM_INIT);
+  const [mktState, mktAction, mktPending] = useServerAction(updateMarketing, GYM_INIT);
   const mktKeep = useKeepFormValues(mktState);
 
   return (
@@ -235,7 +237,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 <div className="panel-title">Gym profile</div>
                 <div className="panel-desc">Public details shown to members on your subdomain. Membership prices live under Pricing and classes under Classes.</div>
                 <div className="frow">
-                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-name">Gym name</label><input id="set-name" className="gf-input" name="name" defaultValue={gym.name} required /></div>
+                  <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-name">Gym name</label><input id="set-name" className="gf-input" name="name" maxLength={GYM_NAME_MAX} defaultValue={gym.name} required /></div>
                   <div className="gf-form-group"><label className="gf-form-label" htmlFor="set-subdomain">Subdomain</label><input id="set-subdomain" className="gf-input" defaultValue={`${gym.slug}.gymflow.ng`} disabled /><a href={`/g/${gym.slug}`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4, minHeight: 24, fontSize: '0.78rem', fontWeight: 600, color: 'var(--gf-brand)', textDecoration: 'none' }}>View public page ↗</a></div>
                 </div>
                 {gym.member_code && <MemberCodeField code={gym.member_code} />}
@@ -302,13 +304,13 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 <div className="panel-desc">
                   Your certificate of incorporation. Stored privately — only your gym&apos;s staff and GymFlow can open it, through a link that expires after ten minutes. Never shown on your public page.
                 </div>
-                {cacUrl ? (
+                {cacOnFile ? (
                   <div className="set-row">
                     <div className="m">
                       <strong>Certificate on file</strong>
-                      <small>Uploading a new one replaces it.</small>
+                      <small>{cacUrl ? 'Uploading a new one replaces it.' : 'We couldn’t open it just now. Reload the page to try again.'}</small>
                     </div>
-                    <a href={cacUrl} target="_blank" rel="noreferrer" className="gf-btn gf-btn-ghost" style={{ flexShrink: 0 }}>View ↗</a>
+                    {cacUrl && <a href={cacUrl} target="_blank" rel="noreferrer" className="gf-btn gf-btn-ghost" style={{ flexShrink: 0 }}>View ↗</a>}
                   </div>
                 ) : (
                   <div className="set-row">
@@ -319,7 +321,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                   </div>
                 )}
                 <div className="gf-form-group" style={{ marginTop: 12 }}>
-                  <label className="gf-form-label" htmlFor="cac-file">{cacUrl ? 'Replace certificate' : 'Upload certificate'}</label>
+                  <label className="gf-form-label" htmlFor="cac-file">{cacOnFile ? 'Replace certificate' : 'Upload certificate'}</label>
                   <input className="gf-input" id="cac-file" name="certificate" type="file" accept=".pdf,image/png,image/jpeg,image/webp" required />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
@@ -576,7 +578,7 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
               <div className="panel">
                 <div className="panel-title">Team</div>
                 <div className="panel-desc">Staff with admin or instructor access.</div>
-                <div className="set-row"><div className="m"><strong>{staffCount} active staff member{staffCount === 1 ? '' : 's'}</strong><small>Manage roles on the Staff page</small></div><Link href="/admin/instructors" className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Manage</Link></div>
+                <div className="set-row"><div className="m"><strong>{staffCount === null ? 'Active staff' : `${staffCount} active staff member${staffCount === 1 ? '' : 's'}`}</strong><small>Manage roles on the Staff page</small></div><Link href="/admin/instructors" className="gf-btn gf-btn-secondary gf-btn-sm" style={{ textDecoration: 'none' }}>Manage</Link></div>
               </div>
             </section>
           )}

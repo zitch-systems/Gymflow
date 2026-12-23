@@ -25,6 +25,8 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({
 
 import { logExpense } from '@/lib/actions/facility';
 import { savePlan } from '@/lib/actions/admin-class';
+import { MAX_PLAN_DAYS, MAX_PLAN_MONTHS } from '@/lib/plan-duration';
+import { asSuperuser } from './db';
 
 function form(values: Record<string, string>) {
   const f = new FormData();
@@ -46,6 +48,30 @@ describe('numeric form input bounds', () => {
     expect(mocks.inserts).toHaveLength(1);
     expect(mocks.inserts[0].row.amount).toBe(4500);
     expect(String(mocks.inserts[0].row.description)).toHaveLength(500);
+  });
+
+  const custom = (count: string, unit: string) => form({ name: 'Special', price: '9000', interval: 'custom', custom_count: count, custom_unit: unit });
+
+  // A longer plan went on sale and failed when somebody tried to pay for it.
+  it.each([
+    [String(MAX_PLAN_DAYS + 1), 'days'], [String(MAX_PLAN_MONTHS + 1), 'months'],
+    ['0', 'days'], ['-3', 'months'], ['1.5', 'months'], ['', 'days'], ['Infinity', 'months'], ['abc', 'days'],
+  ])('rejects a plan of %s %s', async (count, unit) => {
+    const res = await savePlan({ ok: false, error: null }, custom(count, unit));
+    expect(res).toEqual({ ok: false, error: 'Enter a billing period of 1 to 366 days, or 1 to 36 months.' });
+    expect(mocks.inserts).toHaveLength(0);
+  });
+
+  it('accepts the longest plan the database takes payment for, and no longer', async () => {
+    await savePlan({ ok: false, error: null }, custom(String(MAX_PLAN_DAYS), 'days'));
+    await savePlan({ ok: false, error: null }, custom(String(MAX_PLAN_MONTHS), 'months'));
+    expect(mocks.inserts.map(({ row }) => [row.duration_days, row.duration_months])).toEqual([[366, 1], [null, 36]]);
+
+    const covers = (days: number | null, months: number) => asSuperuser((c) => c.query('select private.coverage_end(current_date, $1, $2)', [days, months]));
+    await covers(MAX_PLAN_DAYS, 1);
+    await covers(null, MAX_PLAN_MONTHS);
+    await expect(covers(MAX_PLAN_DAYS + 1, 1)).rejects.toThrow('Invalid membership duration');
+    await expect(covers(null, MAX_PLAN_MONTHS + 1)).rejects.toThrow('Invalid membership duration');
   });
 
   it.each(['Infinity', '-1', '0', '1e12'])('rejects a plan price of %s', async (price) => {

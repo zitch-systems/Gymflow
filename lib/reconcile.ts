@@ -2,15 +2,11 @@ import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { listTransactionsPage, getTransfer, getSubaccount, updateSubaccountCommission } from '@/lib/paystack';
 import { missingLocally, unknownAtPaystack, chunk, planGymSplitFix, type SubaccountLookupStatus } from '@/lib/reconcile-core';
-import { ensureSubaccount, syncGymFromActive, type PayoutAccount } from '@/lib/payout-sync';
+import { createAccountSubaccount, switchPayoutAccount, PAYOUT_ACCOUNT_COLUMNS, type PayoutAccount } from '@/lib/payout-sync';
 import { logAudit } from '@/lib/audit';
 import { alertGymPayoutChanged } from '@/lib/payout-alerts';
 import { captureServerEvent } from '@/lib/server-error';
-import { fmtDate } from '@/lib/format';
-import type { EmailContent } from '@/lib/email';
-import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
-import { getContact, type EmailContact } from '@/lib/email/recipients';
-import { payoutCompleted, payoutFailed } from '@/lib/email/templates/platform';
+import { PAYOUT_COLUMNS, settlePayout, type PayoutRow, type TransferOutcome } from '@/lib/transfer-fulfill';
 import { enqueueReconciledCharges } from '@/lib/webhook-recovery';
 
 // Daily Paystack ↔ DB reconciliation (called from the cron). Webhooks are the
@@ -25,7 +21,8 @@ import { enqueueReconciledCharges } from '@/lib/webhook-recovery';
 //   2. Local sanity: recent local rows with a real (non-MANUAL-*) reference
 //      should appear in the same Paystack window.
 //   3. Stuck payouts: rows in 'approved' whose transfer.success/failed webhook
-//      never arrived are resolved by polling the transfer's real status.
+//      never arrived, or whose transfer we never got an answer to, are resolved
+//      by asking Paystack what became of it.
 //   4. Gym splits: a gym's stored paystack_subaccount_code can stop resolving
 //      at Paystack (created under a different key/mode, or deleted there), or
 //      its live percentage_charge can drift from platform_commission_pct
@@ -209,126 +206,63 @@ export async function reconcilePayments(admin: Admin): Promise<ReconcileSummary>
     };
     await saveReconcileCursor(admin, next, completedTo);
     const stale = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    await admin.from('paystack_reconciliation_refs').delete().lt('observed_at', stale);
+    const { error: tidyError } = await admin.from('paystack_reconciliation_refs').delete().lt('observed_at', stale);
+    if (tidyError) console.error('[reconcile] old references could not be cleared:', tidyError.message);
     return { ran: true, checked, missingLocally: missingCount, unknownAtPaystack: unknownCount, payoutsResolved: 0, gymSplitsFixed: 0, complete: true, phase: 'local' };
   }
 
   return { ran: true, checked, missingLocally: missingCount, unknownAtPaystack: unknownCount, payoutsResolved: 0, gymSplitsFixed: 0, complete: false, phase: 'local' };
 }
 
-type StuckPayout = {
-  id: string;
-  gym_id: string;
-  instructor_id: string;
-  amount: number;
-  paystack_transfer_code: string | null;
-  bank_name: string | null;
-  account_number: string | null;
-  /** Embedded via instructor_payouts.gym_id → gyms. */
-  gyms: { name: string | null } | null;
+const HOUR_MS = 60 * 60 * 1000;
+
+// Paystack's final answers. 'abandoned' is an approval code nobody entered in
+// time; 'blocked' and 'rejected' were turned down. No money moved in any of
+// them. 'pending', 'queued', 'otp' and 'received' are still in progress.
+const TRANSFER_ENDINGS: Record<string, TransferOutcome> = {
+  success: 'success', reversed: 'reversed',
+  failed: 'failed', abandoned: 'failed', blocked: 'failed', rejected: 'failed',
 };
 
-// Same shape and same reasoning as lib/transfer-fulfill.ts: this sweep sends the
-// mail the missing webhook would have sent, so an email failure must leave the
-// row resolved and the run counted rather than throwing out of the cron.
-async function mailInstructor(
-  admin: Admin,
-  instructorId: string,
-  build: (instructor: EmailContact) => EmailContent,
-  template: string,
-): Promise<void> {
-  if (!process.env.RESEND_API_KEY) return;
-  try {
-    const instructor = await getContact(admin, instructorId);
-    if (!instructor?.email) return;
-    await sendPlatformEmail({ to: instructor.email, ...build(instructor), template });
-  } catch { /* the in-app row is the system of record */ }
+/** What became of a payout's transfer, or null while Paystack can't say. */
+async function transferOutcome(p: PayoutRow): Promise<{ outcome: TransferOutcome | null; detail: string }> {
+  const code = p.paystack_transfer_code;
+  const reference = p.paystack_transfer_reference;
+  // payPayout saves the reference before it asks Paystack for anything, so with
+  // neither of these it stopped before any money could move.
+  if (!code && !reference) return { outcome: 'never_sent', detail: 'no transfer was started' };
+  const tr = await getTransfer(code ? { code } : { reference: reference as string });
+  if (!tr.ok) return { outcome: tr.neverReceived ? 'never_sent' : null, detail: tr.error };
+  return { outcome: TRANSFER_ENDINGS[tr.status] ?? null, detail: `Paystack says "${tr.status}"` };
 }
 
-// Resolve payouts stuck in 'approved' (transfer initiated, confirmation webhook
-// never landed). Mirrors lib/transfer-fulfill.ts state transitions exactly:
-// success → 'paid'; failed/reversed → back to 'requested' for retry.
+// Resolve payouts stuck in 'approved': the confirmation webhook never landed, or
+// Paystack's answer to the transfer itself was lost.
 export async function reconcilePayouts(admin: Admin): Promise<number> {
-  const staleBefore = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // give the webhook an hour
-  const { data: stuck } = await admin.from('instructor_payouts')
-    // Bank snapshot + gym name ride along for the same emails transfer-fulfill
-    // sends; nothing else here would need them.
-    .select('id, gym_id, instructor_id, amount, paystack_transfer_code, bank_name, account_number, gyms(name)')
+  const { data, error } = await admin.from('instructor_payouts')
+    .select(PAYOUT_COLUMNS)
     .eq('status', 'approved')
-    .not('paystack_transfer_code', 'is', null)
-    .lt('processed_at', staleBefore)
+    .lt('processed_at', new Date(Date.now() - HOUR_MS).toISOString()) // give the webhook an hour
+    .order('processed_at')
     .limit(20); // bounded — each row costs a Paystack round-trip
+  if (error) throw new Error(`payouts in progress could not be read: ${error.message}`);
 
   let resolved = 0;
-  for (const p of (stuck ?? []) as StuckPayout[]) {
-    const tr = await getTransfer(p.paystack_transfer_code as string);
-    if (!tr.ok) continue; // transient — next run retries
-
-    if (tr.status === 'success') {
-      // .select() so we can tell "I made this transition" from "it was already
-      // made". An update matching zero rows still returns error:null, so
-      // checking only `!error` would re-notify when the webhook settled this
-      // payout between our select above and this update — the instructor would
-      // hear their money arrived twice.
-      const { data: moved, error } = await admin.from('instructor_payouts')
-        .update({ status: 'paid', processed_at: new Date().toISOString(), notes: null })
-        .eq('id', p.id).eq('status', 'approved')
-        .select('id');
-      if (!error && moved && moved.length > 0) {
-        resolved++;
-        await admin.from('notifications').insert({
-          gym_id: p.gym_id, user_id: p.instructor_id, type: 'payment', channel: 'in_app',
-          title: 'Payout completed', body: `₦${Number(p.amount).toLocaleString('en-NG')} has landed in your bank account.`,
-        });
-        await mailInstructor(admin, p.instructor_id, (instructor) => payoutCompleted({
-          instructorName: instructor.fullName,
-          gymName: p.gyms?.name ?? 'your gym',
-          amountNaira: Number(p.amount),
-          bankName: p.bank_name,
-          last4: (p.account_number ?? '').slice(-4),
-          paidDate: fmtDate(new Date().toISOString()),
-          reference: p.paystack_transfer_code,
-          earningsUrl: platformAppUrl('/coach/earnings'),
-        }), 'payout_completed');
-        void logAudit({
-          action: 'payout_reconciled_paid', table: 'instructor_payouts',
-          gymId: p.gym_id, recordId: p.id,
-          values: { amount: p.amount, transfer_code: p.paystack_transfer_code },
-        });
-      }
-    } else if (tr.status === 'failed' || tr.status === 'reversed') {
-      const why = tr.status === 'reversed' ? 'Transfer was reversed by the bank' : `Transfer failed${tr.reason ? `: ${tr.reason}` : ''}`;
-      // Same rows-affected check as the success branch, for the same race.
-      const { data: moved, error } = await admin.from('instructor_payouts')
-        .update({ status: 'requested', paystack_transfer_code: null, notes: why.slice(0, 300) })
-        .eq('id', p.id).eq('status', 'approved')
-        .select('id');
-      if (!error && moved && moved.length > 0) {
-        resolved++;
-        // The reopened path wrote only an audit entry: an instructor whose
-        // transfer bounced saw nothing at all in the app while the money sat
-        // back in the gym's balance. Same row the webhook path writes.
-        await admin.from('notifications').insert({
-          gym_id: p.gym_id, user_id: p.instructor_id, type: 'warning', channel: 'in_app',
-          title: 'Payout delayed', body: `Your ₦${Number(p.amount).toLocaleString('en-NG')} payout hit a snag (${why.toLowerCase()}). The gym will retry it.`,
-        });
-        await mailInstructor(admin, p.instructor_id, (instructor) => payoutFailed({
-          instructorName: instructor.fullName,
-          gymName: p.gyms?.name ?? 'your gym',
-          amountNaira: Number(p.amount),
-          reason: why,
-          bankName: p.bank_name,
-          last4: (p.account_number ?? '').slice(-4),
-          payoutSettingsUrl: platformAppUrl('/coach/payouts'),
-        }), 'payout_failed');
-        void logAudit({
-          action: 'payout_reconciled_reopened', table: 'instructor_payouts',
-          gymId: p.gym_id, recordId: p.id,
-          values: { amount: p.amount, reason: why },
-        });
-      }
+  for (const p of (data ?? []) as PayoutRow[]) {
+    const { outcome, detail } = await transferOutcome(p);
+    const reference = p.paystack_transfer_reference ?? p.paystack_transfer_code;
+    if (outcome) {
+      const done = await settlePayout(admin, p, outcome, {
+        reference, audit: outcome === 'success' ? 'payout_reconciled_paid' : 'payout_reconciled_reopened',
+      });
+      if (done.ok && done.changed) resolved++;
+      if (!done.ok) console.error(`[reconcile] payout ${p.id} could not be settled: ${done.error}`);
+    } else if (p.processed_at && Date.now() - new Date(p.processed_at).getTime() > 24 * HOUR_MS) {
+      // Until someone looks, the instructor has no money and cannot ask again.
+      await captureServerEvent('an instructor payout is still unconfirmed after a day', {
+        gymId: p.gym_id, reference: reference ?? undefined, source: 'payout', error: detail,
+      });
     }
-    // pending/queued/otp — genuinely still in flight; leave for the webhook.
   }
   return resolved;
 }
@@ -347,12 +281,15 @@ type GymSplitCandidate = {
 // re-triggering the push that would have flagged it.
 async function gymSplitCandidates(admin: Admin): Promise<GymSplitCandidate[]> {
   const staleBefore = new Date(Date.now() - GYM_SPLIT_RECHECK_MS).toISOString();
-  const { data } = await admin.from('gyms')
+  const { data, error } = await admin.from('gyms')
     .select('id, name, paystack_subaccount_code, platform_commission_pct')
     .not('paystack_subaccount_code', 'is', null)
     .or(`paystack_sync_error.not.is.null,paystack_sync_checked_at.is.null,paystack_sync_checked_at.lt.${staleBefore}`)
     .order('paystack_sync_checked_at', { ascending: true, nullsFirst: true })
     .limit(GYM_SPLIT_CAP);
+  // "No gym needs checking" and "we couldn't look" must not read the same: the
+  // second would leave a broken payout connection with nobody the wiser.
+  if (error) throw new Error(`gyms to check could not be read: ${error.message}`);
   return (data ?? []) as unknown as GymSplitCandidate[];
 }
 
@@ -371,11 +308,13 @@ async function markGymSplitChecked(admin: Admin, gymId: string, error: string | 
     paystack_sync_checked_at: new Date().toISOString(),
   } as never).eq('id', gymId);
   if (expectedPct != null) q = q.eq('platform_commission_pct', expectedPct);
-  await q;
+  const { error: writeError } = await q;
+  // Only the note is lost: the gym stays on the list and is checked again.
+  if (writeError) console.error(`[reconcile] gym ${gymId}: the result of its bank check could not be saved:`, writeError.message);
 }
 
 // Recreate a gym's subaccount when the stored code no longer resolves at
-// Paystack, reusing the exact create step lib/actions/payout-accounts.ts uses
+// Paystack, reusing the exact create step the owner's payout settings use
 // (lib/payout-sync.ts) rather than a second implementation. `staleCode` guards
 // a race: if the active payout account's code has already moved off it since
 // this run looked it up — a concurrent sweep, or a human re-editing payouts —
@@ -383,28 +322,36 @@ async function markGymSplitChecked(admin: Admin, gymId: string, error: string | 
 async function recreateGymSubaccount(
   admin: Admin, gymId: string, gymName: string, staleCode: string, dbPct: number,
 ): Promise<{ ok: true; subaccountCode: string } | { ok: false; error: string }> {
-  const { data } = await admin.from('gym_payout_accounts')
-    .select('id, gym_id, bank_name, bank_code, account_number, account_name, verified, is_active, paystack_subaccount_code')
+  const { data, error } = await admin.from('gym_payout_accounts')
+    .select(PAYOUT_ACCOUNT_COLUMNS)
     .eq('gym_id', gymId).eq('is_active', true).maybeSingle();
+  if (error) return { ok: false, error: `The gym’s payout account could not be read: ${error.message}` };
   const account = data as unknown as PayoutAccount | null;
   if (!account) return { ok: false, error: 'No active payout account on file to recreate the subaccount from.' };
 
-  // Only actually mints a new subaccount when the active account's code still
-  // matches what this run started from — see ensureSubaccount's `force` doc.
-  const force = account.paystack_subaccount_code === staleCode;
-  const created = await ensureSubaccount(admin, account, gymName, dbPct, { force });
+  // Only mints a new subaccount when the active account's code is still the one
+  // this run found dead (or was never set). Any other code is newer than the
+  // gym's row: a person, or an earlier run that got no further, already replaced
+  // it, and the row only has to catch up.
+  const current = account.paystack_subaccount_code;
+  const mint = !current || current === staleCode;
+  const created = mint
+    ? await createAccountSubaccount(admin, account, gymName, dbPct)
+    : { ok: true as const, subaccountCode: current };
   if (!created.ok) return created;
 
-  await syncGymFromActive(admin, gymId);
+  // Checkouts read the gym's row. Until it has the new code they keep failing on
+  // the old one, so this gym isn't fixed yet; the next run picks it up here.
+  const failed = await switchPayoutAccount(admin, gymId, { to: account.id });
+  if (failed) return { ok: false, error: `The new subaccount could not be copied to the gym: ${failed.error.message}` };
 
   // A genuine mint repoints where this gym's real member payments settle —
   // the same class of change lib/actions/payout-accounts.ts always audits and
   // alerts the owner about (see alertGymPayoutChanged's header comment: this
   // is the second line of defense against a hijacked session that survives
-  // re-auth). `force` false means ensureSubaccount short-circuited on a code a
-  // human already changed underneath this run — nothing was actually touched,
-  // so nothing to log or alert about.
-  if (force) {
+  // re-auth). When nothing was minted the destination was changed by someone
+  // else, who was told about it then.
+  if (mint) {
     void logAudit({
       action: 'gym_subaccount_recreated',
       table: 'gyms',
@@ -446,8 +393,15 @@ export async function reconcileGymSplits(admin: Admin): Promise<number> {
     // between. Planning off the fresh value here means an already-corrected
     // rate reads as 'noop' instead of a "mismatch" this sweep would otherwise
     // revert back to the old number.
-    const { data: freshRow } = await admin.from('gyms').select('platform_commission_pct').eq('id', gym.id).maybeSingle();
-    const dbPct = Number((freshRow as { platform_commission_pct: number | string | null } | null)?.platform_commission_pct ?? gym.platform_commission_pct ?? 0);
+    const { data: freshRow, error: freshError } = await admin.from('gyms').select('platform_commission_pct').eq('id', gym.id).maybeSingle();
+    const freshPct = (freshRow as { platform_commission_pct: number | string | null } | null)?.platform_commission_pct;
+    // Without the current rate there is nothing to compare or push. The older
+    // one could undo an edit, and no rate at all would read as 0%.
+    if (freshError || freshPct == null) {
+      console.error(`[reconcile] gym ${gym.id}: its commission could not be read, so its bank connection was not checked:`, freshError?.message ?? 'no such gym');
+      continue;
+    }
+    const dbPct = Number(freshPct);
 
     const subaccountStatus: SubaccountLookupStatus = lookup.ok ? 'found' : (lookup.status === 404 ? 'not_found' : 'lookup_failed');
     const plan = planGymSplitFix({ subaccountStatus, livePct: lookup.ok ? lookup.data.percentageCharge : null, dbPct });
@@ -490,22 +444,33 @@ export async function reconcileGymSplits(admin: Admin): Promise<number> {
   return fixed;
 }
 
-// Entrypoint for the cron. Never throws; a failed sweep reports itself and the
-// next daily run covers the gap (the window is 2× the cadence).
+// Entrypoint for the cron. Never throws; a failed part reports itself and the
+// next run covers the gap.
+//
+// The three parts share nothing but the schedule, so each runs whatever happened
+// to the others. One payment page that couldn't be read used to stop a coach's
+// stuck payout and a gym's broken bank connection from being looked at too.
 export async function runReconciliation(): Promise<ReconcileSummary> {
   const empty: ReconcileSummary = { ran: false, checked: 0, missingLocally: 0, unknownAtPaystack: 0, payoutsResolved: 0, gymSplitsFixed: 0 };
   if (!process.env.PAYSTACK_SECRET_KEY) return { ...empty, error: 'PAYSTACK_SECRET_KEY is not set' };
   let admin: Admin;
   try { admin = createAdminClient(); } catch (e) { return { ...empty, error: (e as Error).message }; }
 
-  try {
-    const summary = await reconcilePayments(admin);
-    summary.payoutsResolved = await reconcilePayouts(admin);
-    summary.gymSplitsFixed = await reconcileGymSplits(admin);
-    return summary;
-  } catch (e) {
-    const error = (e as Error).message;
-    void captureServerEvent('reconciliation sweep failed', { error });
-    return { ...empty, error };
-  }
+  const failures: string[] = [];
+  const attempt = async <T>(part: string, run: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await run();
+    } catch (e) {
+      const error = `${part}: ${(e as Error).message}`;
+      failures.push(error);
+      await captureServerEvent('reconciliation sweep failed', { job: 'paystack_reconciliation', error });
+      return null;
+    }
+  };
+
+  const payments = await attempt('payments', () => reconcilePayments(admin)) ?? empty;
+  const payoutsResolved = await attempt('coach payouts', () => reconcilePayouts(admin)) ?? 0;
+  const gymSplitsFixed = await attempt('gym bank connections', () => reconcileGymSplits(admin)) ?? 0;
+  if (payments.error) failures.unshift(payments.error);
+  return { ...payments, payoutsResolved, gymSplitsFixed, ...(failures.length ? { error: failures.join('; ') } : {}) };
 }

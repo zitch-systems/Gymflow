@@ -3,7 +3,8 @@
 import type { Route } from 'next';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getUser, ACTIVE_GYM_COOKIE } from '@/lib/auth/dal';
+import { requireAuth, ACTIVE_GYM_COOKIE } from '@/lib/auth/dal';
+import { load } from '@/lib/load';
 import { createClient } from '@/lib/supabase/server';
 
 // Switch the active gym for a staff member who belongs to more than one. Stores
@@ -18,15 +19,15 @@ export async function setActiveGym(formData: FormData) {
   // control characters are refused for the same reason.
   const redirectTo = /^\/(?![\/\\])[^\\\x00-\x1f]*$/.test(raw) ? raw : '/launch';
 
-  const user = await getUser();
-  if (!user || !gymId) redirect('/login');
+  const user = await requireAuth();
+  if (!gymId) redirect('/launch');
 
   const supabase = await createClient();
-  const { data: link } = await supabase
+  const { data: link } = await load(supabase
     .from('gym_staff_links')
     .select('id')
     .eq('user_id', user.id).eq('gym_id', gymId).eq('is_active', true)
-    .maybeSingle();
+    .maybeSingle());
   if (link) {
     const jar = await cookies();
     jar.set(ACTIVE_GYM_COOKIE, gymId, {

@@ -27,7 +27,11 @@ export default function HomeScreen() {
   const freezePending = sub?.display_state === 'freeze_pending';
   const scheduled = sub?.display_state === 'scheduled';
   const pastDue = sub?.status === 'past_due';
-  const active = sub?.display_state === 'active';
+  // A freeze they asked for changes nothing until the gym agrees to it, and one
+  // that is booked changes nothing until it starts.
+  const active = sub?.display_state === 'active' || freezePending;
+  const booked = sub && !freezePending && active && sub.pause_start && sub.pause_end
+    ? `From ${shortDate(sub.pause_start)} until ${shortDate(sub.pause_end)}. You can train as usual until it starts.` : null;
 
   const statusLabel = frozen ? 'Frozen' : freezePending ? 'Freeze pending' : scheduled ? 'Scheduled' : active ? 'Active' : sub ? 'Expired' : 'No plan';
   const statusTone = frozen || freezePending || scheduled ? 'info' : active ? 'success' : 'warning';
@@ -64,15 +68,15 @@ export default function HomeScreen() {
         </Card>
       ) : null}
 
-      {frozen || freezePending ? (
+      {frozen || freezePending || booked ? (
         <Card style={[styles.banner, { backgroundColor: c.infoSoft, borderColor: c.info }]}>
           <Body size={13.5} weight="600" style={{ color: c.info }}>
-            {frozen ? 'Membership frozen' : 'Freeze request pending'}
+            {frozen ? 'Membership frozen' : booked ? 'Freeze booked' : 'Freeze requested'}
           </Body>
           <Body size={13} style={{ color: c.info, marginTop: 2 }}>
             {frozen
               ? `Your days are paused${sub?.pause_end ? ` until ${shortDate(sub.pause_end)}` : ''}. Contact the gym to resume early.`
-              : 'Waiting for staff to approve your freeze.'}
+              : booked ?? 'You can train as usual while the gym decides.'}
           </Body>
         </Card>
       ) : null}
@@ -96,8 +100,8 @@ export default function HomeScreen() {
         <Button
           // A member who has never subscribed is starting a membership, not
           // renewing one.
-          label={active || scheduled || frozen || freezePending ? 'Manage membership' : sub ? 'Renew membership' : 'Choose a plan'}
-          onPress={() => router.push(active || scheduled || frozen || freezePending ? '/(tabs)/wallet' : '/renew')}
+          label={active || scheduled || frozen ? 'Manage membership' : sub ? 'Renew membership' : 'Choose a plan'}
+          onPress={() => router.push(active || scheduled || frozen ? '/(tabs)/wallet' : '/renew')}
           style={{ marginTop: space.lg }}
         />
         <Button label="Review gym waiver" variant="ghost" onPress={() => router.push('/waiver')} style={{ marginTop: space.sm }} />

@@ -2,8 +2,9 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { daysLeft, fmtDate, watDateISO } from '@/lib/format';
-import { membershipDisplayState } from '@/lib/membership-display';
+import { loadAll } from '@/lib/load';
+import { daysLeft, daysUntilDate, endsInPhrase, fmtDate, watDateISO } from '@/lib/format';
+import { bookedFreeze, membershipDisplayState } from '@/lib/membership-display';
 import { RenewPicker, type Plan } from './renew-picker';
 
 export const metadata = { title: 'Renew membership' };
@@ -12,16 +13,15 @@ export default async function RenewPage() {
   const { user, gym } = await requireMember();
   const supabase = await createClient();
 
-  const [{ data: plans, error: planError }, { data: sub, error: subscriptionError }] = await Promise.all([
+  const [{ data: plans }, { data: sub }] = await loadAll([
     supabase.from('membership_plans')
       .select('id, name, price, duration_days, duration_months, description, trainer_addon_enabled, trainer_addon_price')
       .eq('gym_id', gym.id).eq('is_active', true).order('price', { ascending: true }),
     supabase.from('member_subscriptions')
-      .select('start_date, end_date, plan_id, status, membership_plans(name)')
+      .select('start_date, end_date, plan_id, status, pause_start, pause_end, auto_debit_enabled, membership_plans(name)')
       .eq('member_id', user.id).eq('gym_id', gym.id).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
       .order('end_date', { ascending: false }).limit(1).maybeSingle(),
   ]);
-  if (planError || subscriptionError) throw new Error('Membership options could not be loaded. Please try again.');
 
   const remaining = sub?.end_date ? daysLeft(sub.end_date) : 0;
   const displayState = sub ? membershipDisplayState({
@@ -31,11 +31,13 @@ export default async function RenewPage() {
   const context = displayState === 'scheduled'
     ? `Your ${curPlan ?? 'membership'} starts ${fmtDate(sub!.start_date)}. Paying now adds another period after it.`
     : displayState === 'active'
-      ? `Your ${curPlan ?? 'membership'} renews in ${remaining} day${remaining === 1 ? '' : 's'}. Renew early to lock in your rate.`
+      ? sub!.auto_debit_enabled && sub!.status === 'active'
+        ? `Your ${curPlan ?? 'membership'} renews automatically on ${fmtDate(sub!.end_date)}. A payment now adds another period after that.`
+        : `Your ${curPlan ?? 'membership'} ends ${endsInPhrase(daysUntilDate(sub!.end_date))}. Renew early and the new days are added after that.`
       : displayState === 'frozen'
         ? `Your ${curPlan ?? 'membership'} is frozen. A payment adds another period after your current term.`
         : displayState === 'freeze_pending'
-          ? `Your freeze request is pending. A payment adds another period after your current term.`
+          ? `Your ${curPlan ?? 'membership'} ends ${endsInPhrase(daysUntilDate(sub!.end_date))}, and the gym is deciding on your freeze. A payment adds another period after that.`
           : `Pick a plan to start training at ${gym.name}.`;
 
   return (
@@ -56,7 +58,9 @@ export default async function RenewPage() {
           currentEnd={displayState && displayState !== 'expired' ? (sub?.end_date ?? null) : null}
           currentStart={sub?.start_date ?? null}
           scheduled={displayState === 'scheduled'}
+          frozen={displayState === 'frozen' || (displayState === 'active' && bookedFreeze(sub) !== null)}
           currentPlanId={sub?.plan_id ?? null}
+          autoRenewOn={sub?.auto_debit_enabled === true}
         />
       )}
     </section>

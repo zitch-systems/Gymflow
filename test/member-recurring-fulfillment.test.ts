@@ -1,59 +1,19 @@
-import type { PoolClient } from 'pg';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asSuperuser, withSession } from './db';
+import { pgSupabase } from './pg-supabase';
 import { IDS, seed } from './seed';
 import { handleMemberSubEvent } from '@/lib/member-sub-fulfill';
 
-const deps = vi.hoisted(() => ({ admin: null as unknown, failBind: false }));
+const deps = vi.hoisted(() => ({
+  admin: null as unknown,
+  fail: null as null | ((on: string, op: string) => string | null | undefined),
+  events: [] as Array<{ message: string; extra?: Record<string, unknown> }>,
+}));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => deps.admin }));
 vi.mock('@/lib/audit', () => ({ logAudit: async () => undefined }));
-vi.mock('@/lib/server-error', () => ({ captureServerEvent: async () => undefined }));
-
-// A narrow Supabase transport adapter. All reads, writes, transactions, RLS and
-// settlement arithmetic execute in the real migrations-built PostgreSQL DB.
-function transport(c: PoolClient) {
-  return {
-    from(table: string) {
-      const params: unknown[] = [], where: string[] = [];
-      let order = '', limit = '', patch: Record<string, unknown> | null = null;
-      let row: Record<string, unknown> | null = null;
-      const param = (v: unknown) => { params.push(v); return `$${params.length}`; };
-      const run = async () => {
-        if (deps.failBind && patch && table === 'member_subscriptions') {
-          return { data: null, error: { message: 'Injected mandate write failure' } };
-        }
-        let sql: string;
-        if (row) {
-          sql = `insert into public.${table} (${Object.keys(row).join(',')}) values (${Object.values(row).map(param).join(',')}) returning *`;
-        } else if (patch) {
-          // Build SET parameters after predicate parameters; placeholders keep
-          // their positions and the actual UPDATE executes in PostgreSQL.
-          sql = `update public.${table} set ${Object.entries(patch).map(([k,v]) => `${k}=${param(v)}`).join(',')} where ${where.join(' and ')} returning *`;
-        } else {
-          sql = `select * from public.${table}${where.length ? ` where ${where.join(' and ')}` : ''}${order}${limit}`;
-        }
-        try { return { data: (await c.query(sql, params)).rows, error: null }; }
-        catch (e) { return { data: null, error: e as { message: string } }; }
-      };
-      const b = {
-        select: () => b,
-        eq(k: string, v: unknown) { where.push(`${k}=${param(v)}`); return b; },
-        in(k: string, v: unknown[]) { where.push(`${k}=any(${param(v)})`); return b; },
-        order(k: string, o: { ascending: boolean }) { order = ` order by ${k} ${o.ascending ? 'asc' : 'desc'}`; return b; },
-        limit(n: number) { limit = ` limit ${n}`; return b; },
-        insert(v: Record<string, unknown>) { row = v; return b; },
-        update(v: Record<string, unknown>) { patch = v; return b; },
-        async maybeSingle() { const r = await run(); return { data: r.data?.[0] ?? null, error: r.error }; },
-        then<T>(resolve: (r: { data: unknown[] | null; error: unknown }) => T) { return run().then(resolve); },
-      };
-      return b;
-    },
-    async rpc(name: string, args: Record<string, unknown>) {
-      const { rows } = await c.query(`select public.${name}(${Object.keys(args).map((k,i) => `${k}=>$${i+1}`).join(',')}) as result`, Object.values(args));
-      return { data: rows[0].result, error: null };
-    },
-  };
-}
+vi.mock('@/lib/server-error', () => ({
+  captureServerEvent: async (message: string, extra?: Record<string, unknown>) => { deps.events.push({ message, extra }); },
+}));
 
 const meta = { kind: 'member_subscription', gym_id: IDS.gymA, member_id: IDS.memberA, plan_id: IDS.planA };
 const charge = (reference: string, metadata: Record<string, unknown> = meta) => ({
@@ -65,7 +25,7 @@ const charge = (reference: string, metadata: Record<string, unknown> = meta) => 
   },
 });
 const event = (e: Record<string, unknown>) => withSession({ role: 'service_role', commit: true }, async (c) => {
-  deps.admin = transport(c);
+  deps.admin = pgSupabase(c, { fail: (on, op) => deps.fail?.(on, op) });
   return handleMemberSubEvent(e);
 });
 async function paidState() {
@@ -77,7 +37,8 @@ async function paidState() {
   });
 }
 beforeEach(async () => {
-  deps.failBind = false;
+  deps.fail = null;
+  deps.events = [];
   await seed();
   await asSuperuser(async (c) => {
     await c.query('delete from public.member_subscriptions where member_id=$1', [IDS.memberA]);
@@ -110,11 +71,11 @@ describe('first recurring payment and mandate repair', () => {
   });
 
   it('retry repairs a failed mandate bind after credit without extending access again', async () => {
-    deps.failBind = true;
+    deps.fail = (on, op) => (on === 'member_subscriptions' && op === 'update' ? 'Injected mandate write failure' : null);
     expect((await event(charge('first-member-initial'))).ok).toBe(false);
     const credited = await paidState();
     expect(credited[0].payments).toBe(1);
-    deps.failBind = false;
+    deps.fail = null;
     expect((await event(charge('first-member-initial'))).ok).toBe(true);
     const repaired = await paidState();
     expect(repaired[0].end_date).toBe(credited[0].end_date);
@@ -146,6 +107,102 @@ describe('first recurring payment and mandate repair', () => {
       const current = await asSuperuser(async (c) => (await c.query('select status from public.member_subscriptions where member_id=$1', [IDS.memberA])).rows[0].status);
       expect(current).toBe(status);
     }
+  });
+});
+
+// Reading a failed lookup as "no such subscription" had the event marked as done,
+// and Paystack never sends it again: the member wasn't told their card had
+// failed, or the app went on showing auto-renew as on after it had ended.
+describe('when a lookup fails while an event is handled', () => {
+  const cantRead = (table: string) => { deps.fail = (on, op) => (on === table && op === 'select' ? `${table} is unavailable` : null); };
+  const status = () => asSuperuser(async (c) =>
+    (await c.query('select status, auto_debit_enabled from public.member_subscriptions where member_id=$1', [IDS.memberA])).rows[0]);
+  const notices = () => asSuperuser(async (c) =>
+    (await c.query('select title from public.notifications where user_id=$1 order by created_at', [IDS.memberA])).rows.map((r) => r.title));
+
+  beforeEach(async () => {
+    await asSuperuser((c) => c.query('delete from public.notifications where user_id=$1', [IDS.memberA]));
+  });
+
+  it.each([
+    ['invoice.payment_failed', { status: 'past_due' }, 'Payment failed'],
+    ['subscription.disable', { auto_debit_enabled: false }, 'Auto-renew has ended'],
+  ])('%s is kept for another try, then handled', async (name, after, notice) => {
+    await event(charge('first-member-initial'));
+    const said = await notices();
+    const e = { event: name, data: { subscription_code: 'SUB_first_member' } };
+
+    cantRead('member_subscriptions');
+    const first = await event(e);
+    expect(first).toMatchObject({ ok: false, handled: true, error: expect.stringContaining('member_subscriptions is unavailable') });
+    expect(first.permanent).toBeUndefined();
+    expect(await notices()).toEqual(said);
+
+    deps.fail = null;
+    expect((await event(e)).ok).toBe(true);
+    expect(await status()).toMatchObject(after);
+    expect(await notices()).toEqual([...said, notice]);
+  });
+
+  it.each(['member_payment_checkouts', 'member_subscriptions', 'membership_plans'])('a payment whose %s can’t be read is not recorded yet, and is not given up on', async (table) => {
+    cantRead(table);
+    const first = await event(charge('first-member-initial'));
+    expect(first).toMatchObject({ ok: false, handled: true });
+    expect(first.permanent).toBeUndefined();
+    expect(await paidState()).toHaveLength(0);
+
+    deps.fail = null;
+    expect((await event(charge('first-member-initial'))).ok).toBe(true);
+    expect((await paidState())[0].payments).toBe(1);
+  });
+
+  it('the member hears once that auto-renew ended, and not at all when it was already turned off', async () => {
+    await event(charge('first-member-initial'));
+    for (const name of ['subscription.not_renew', 'subscription.disable', 'subscription.disable']) {
+      await event({ event: name, data: { subscription_code: 'SUB_first_member' } });
+    }
+    expect(await notices()).toEqual(['Membership renewed', 'Auto-renew has ended']);
+
+    await asSuperuser((c) => c.query('delete from public.notifications where user_id=$1', [IDS.memberA]));
+    await event({ event: 'subscription.disable', data: { subscription_code: 'SUB_first_member' } });
+    expect(await notices()).toEqual([]);
+  });
+
+  it('an amount that can never be right is given up on at once', async () => {
+    const bad = charge('first-member-initial');
+    expect(await event({ ...bad, data: { ...bad.data, amount: 0 } })).toMatchObject({ ok: false, permanent: true });
+  });
+
+  it('the member hears once that they were charged, although storing the mandate took two tries', async () => {
+    deps.fail = (on, op) => (on === 'member_subscriptions' && op === 'update' ? 'Injected mandate write failure' : null);
+    expect((await event(charge('first-member-initial'))).ok).toBe(false);
+    deps.fail = null;
+    expect((await event(charge('first-member-initial'))).ok).toBe(true);
+    expect(await notices()).toEqual(['Membership renewed']);
+  });
+});
+
+// Paystack doesn't say whether later automatic charges keep the split they were
+// set up with, so each one is checked.
+describe('an automatic payment that came to GymFlow instead of the gym', () => {
+  const connect = (code: string | null) => asSuperuser((c) => c.query('update public.gyms set paystack_subaccount_code=$2 where id=$1', [IDS.gymA, code]));
+
+  it('is reported with the gym and the payment', async () => {
+    await connect('ACCT_gym');
+    await event(charge('first-member-initial'));
+    expect(deps.events).toEqual([{
+      message: 'automatic renewal was paid to GymFlow instead of the gym',
+      extra: expect.objectContaining({ gymId: IDS.gymA, reference: 'first-member-initial' }),
+    }]);
+  });
+
+  it('is expected when the gym has no payout account, or the split was kept', async () => {
+    await event(charge('first-member-initial'));
+    await connect('ACCT_gym');
+    const next = charge('first-member-next', {});
+    await event({ ...next, data: { ...next.data, subaccount: { subaccount_code: 'ACCT_gym', percentage_charge: 5 } } });
+    expect((await paidState())[0].payments).toBe(2);
+    expect(deps.events).toEqual([]);
   });
 });
 

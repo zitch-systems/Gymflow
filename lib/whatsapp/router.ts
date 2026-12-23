@@ -1,6 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fmtDate, fmtNaira, watDateISO } from '@/lib/format';
+import { fmtDate, fmtNaira } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import {
   logInbound, logOutbound, markRead, retagInbound,
@@ -13,10 +13,12 @@ import {
 } from '@/lib/whatsapp/contacts';
 import { createFlowSession } from '@/lib/whatsapp/flow-session';
 import { SCREEN } from '@/lib/whatsapp/flow-json';
+import { load, loadExtra } from '@/lib/load';
 import { rateLimit } from '@/lib/rate-limit';
+import { captureServerEvent } from '@/lib/server-error';
 import { gymById, gymByMemberCode, gymBySlug, gymHomeUrl, loadGymWhatsAppSettings, type WhatsAppGym, type WhatsAppGymSettings } from '@/lib/whatsapp/settings';
-import { membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
-import { isPausedStatus, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
+import { isPausedStatus, membershipSnapshot, planOptions, planPage, visitState, type PlanOption } from '@/lib/whatsapp/membership';
+import { onHold, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsappCheckinCode } from '@/lib/whatsapp/checkin';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { askAssistant } from '@/lib/ai/assistant';
 import { isOfflineGym } from '@/lib/gym-status';
@@ -74,6 +76,8 @@ const KEYWORDS = new Set([
 /** How long a door scan by a not-yet-signed-in member stays redeemable. */
 const PENDING_QR_MS = 10 * 60_000;
 
+const WENT_WRONG = 'Sorry — something went wrong on our side. Please try again in a moment.';
+
 /** Reply plumbing bound to one conversation, so handlers just say what to send. */
 type Ctx = {
   admin: Admin;
@@ -90,11 +94,19 @@ type Ctx = {
  * Handle one inbound message end to end: recognise the sender, work out what
  * they want, send the reply, log both sides.
  *
- * Never throws. A webhook that rejects makes Meta redeliver the whole batch,
- * which would replay every message in it — including ones already answered.
+ * Whatever goes wrong, the member gets an answer and the operators hear of it.
+ * It throws in one case, when the sender can't be looked up at all, and leaves
+ * reporting that to the webhook. Meta has its 200 by then, so nothing is
+ * delivered again.
  */
 export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMessage): Promise<void> {
-  const contact = await upsertContact(admin, { waId: msg.from, displayName: msg.contactName, inbound: true });
+  let contact: WhatsAppContact | null;
+  try {
+    contact = await upsertContact(admin, { waId: msg.from, displayName: msg.contactName, inbound: true });
+  } catch (e) {
+    await sendWhatsAppText({ phoneNumberId: msg.phoneNumberId, to: msg.from, body: WENT_WRONG });
+    throw e;
+  }
   if (!contact) return;
 
   // Blue ticks plus "typing…" straight away: the reply can be a few seconds
@@ -149,8 +161,10 @@ export async function handleInboundMessage(admin: Admin, msg: IncomingWhatsAppMe
   try {
     await route(ctx);
   } catch (e) {
-    console.error('[whatsapp/router] failed:', (e as Error).message);
-    await ctx.say('Sorry — something went wrong on our side. Please try again in a moment.');
+    const error = (e as Error).message;
+    console.error('[whatsapp/router] failed:', error);
+    await ctx.say(WENT_WRONG);
+    void captureServerEvent('a WhatsApp message could not be answered', { gymId: ctx.gymId ?? undefined, source: 'whatsapp', error });
   }
 }
 
@@ -360,13 +374,6 @@ async function route(ctx: Ctx): Promise<void> {
   return freeText(ctx, gym, settings, memberId, raw);
 }
 
-/**
- * Work out which gym this conversation is about.
- *
- * Order: an explicit member code they just typed, then the gym already on the
- * contact, then — if they belong to exactly one — that one. More than one and
- * we ask, because guessing would show them the wrong membership.
- */
 /** Make `gymId` this conversation's gym: persist it, update the in-memory
  *  contact (outbound logs read it at send time), and move the message that
  *  caused the switch into that gym's log. */
@@ -379,6 +386,13 @@ async function switchGym(ctx: Ctx, gymId: string): Promise<void> {
   ctx.gymId = gymId;
 }
 
+/**
+ * Work out which gym this conversation is about.
+ *
+ * Order: an explicit member code they just typed, then the gym already on the
+ * contact, then — if they belong to exactly one — that one. More than one and
+ * we ask, because guessing would show them the wrong membership.
+ */
 async function resolveGym(ctx: Ctx, raw: string): Promise<WhatsAppGym | null> {
   const { admin, contact } = ctx;
 
@@ -495,12 +509,12 @@ async function unauthenticated(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGym
 }
 
 async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
-  const [snap, state, { data: profile }] = await Promise.all([
+  const [snap, state, name] = await Promise.all([
     membershipSnapshot(ctx.admin, memberId, gym.id),
     visitState(ctx.admin, memberId, gym.id),
-    ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle(),
+    memberName(ctx, memberId),
   ]);
-  const first = firstName((profile as { full_name: string | null } | null)?.full_name ?? ctx.contact.display_name);
+  const first = firstName(name);
 
   // One line that answers the question most people opened the chat with.
   const summary = state.insideNow
@@ -558,6 +572,13 @@ async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
   );
 }
 
+/** What to call them: the name on their account, else the one WhatsApp shows. */
+async function memberName(ctx: Ctx, memberId: string): Promise<string | null> {
+  const profile = await loadExtra('a member’s name for a WhatsApp reply',
+    ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle());
+  return (profile?.data as { full_name: string | null } | null | undefined)?.full_name ?? ctx.contact.display_name;
+}
+
 /** First word of a name, for a greeting. Null for anything that isn't a name. */
 function firstName(full: string | null | undefined): string | null {
   const word = (full ?? '').trim().split(/\s+/)[0] ?? '';
@@ -576,9 +597,9 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 
   // A frozen membership is not an expired one, and telling a member who asked
   // for a pause that they have "expired" sends them to pay for time they own.
-  if (!snap.active && isPaused(snap.status) && snap.endDate >= watDateISO()) {
-    return pausedReply(ctx, gym);
-  }
+  // That goes for one whose end date passes during the freeze, too: the frozen
+  // days are added when it ends.
+  if (isPaused(snap.status)) return pausedReply(ctx, gym, snap.freeze?.until);
 
   if (!snap.active) {
     return ctx.buttons(
@@ -592,10 +613,12 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
     `*${gym.name}* · Active ✅`,
     '',
     snap.planName ? `Package: ${snap.planName}` : null,
-    `Ends: ${fmtDate(snap.endDate)}`,
+    `${snap.autoRenews ? 'Renews automatically' : 'Ends'}: ${fmtDate(snap.endDate)}`,
     `Days left: *${days}*`,
     snap.inGracePeriod ? '\nYour last payment didn’t go through, but you can still train until the date above.' : null,
-    days <= 7 ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
+    snap.freeze?.state === 'requested' ? '\nYou asked for a freeze. You can train as usual while the gym decides.' : null,
+    snap.freeze?.state === 'booked' ? `\nYour freeze runs from ${fmtDate(snap.freeze.from)} until ${fmtDate(snap.freeze.until)}. You can train as usual until it starts.` : null,
+    days <= 7 && !snap.autoRenews ? '\nRenew early and the new days are added after your end date — you don’t lose any.' : null,
   ].filter((line) => line !== null);
 
   await ctx.buttons(lines.join('\n'), [
@@ -606,27 +629,14 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
 }
 
 /**
- * The door, offered camera-first.
- *
- * Tapping "Check in" used to check the member in on the spot, from wherever
- * they happened to be — a message is not evidence of standing in the building.
- * Scanning the QR at the entrance is, so that is now the offer, and the link
- * lands on /checkin, which opens the camera on arrival (see
- * app/(member)/checkin/checkin-client.tsx). The printed door QR encodes that
- * same URL with ?via=qr, so one scan checks them in either way.
- *
- * WhatsApp cannot open a camera itself — no message type does that — so "open
- * the camera" is necessarily a link that opens it. The two buttons under it are
- * the honest fallbacks for when it can't: no camera permission, a locked-down
- * browser, or a member whose phone simply won't cooperate at the door.
- */
-/**
  * The door. Two ways through it, and neither is "send a message".
  *
  * A WhatsApp message proves someone has a phone, not that they are standing in
  * the building — so this offers the QR at the entrance (a link to /checkin,
- * which opens the camera on arrival) or a 6-digit code read out to a human at
- * reception. Both put a physical act between the member and the door.
+ * which opens the camera on arrival; no WhatsApp message can open one itself)
+ * or a 6-digit code read out to a human at reception, for a phone without a
+ * camera or permission to use it. Both put a physical act between the member
+ * and the door.
  *
  * There is deliberately no in-chat "check in here" button. One existed briefly
  * and it made the other two pointless: anyone could log a visit from bed.
@@ -645,7 +655,7 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   // always be able to check out (checkin.ts#eligibility).
   if (!state.insideNow) {
     const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
-    if (!snap.active && isPaused(snap.status)) return pausedReply(ctx, gym);
+    if (isPaused(snap.status)) return pausedReply(ctx, gym, snap.freeze?.until);
     if (!snap.active) {
       return ctx.buttons(
         snap.endDate
@@ -686,7 +696,7 @@ async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<
   if (!ctx.contact.verified_at) return signInToContinue(ctx, 'getting a check-in code');
   const res = await whatsappCheckinCode(ctx.admin, { gym, memberId });
   if (!res.ok) {
-    if (res.paused) return pausedReply(ctx, gym);
+    if (res.paused) return pausedReply(ctx, gym, res.until);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   const minutes = Math.max(1, Math.round((new Date(res.expiresAt).getTime() - Date.now()) / 60_000));
@@ -717,7 +727,9 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, offset =
   const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const intro = snap.active && snap.endDate
     ? `Your membership runs to ${fmtDate(snap.endDate)}. A renewal starts the day after.\n\nPick a package:`
-    : 'Pick a package to get started:';
+    : isPaused(snap.status)
+      ? 'Your membership is on hold, and your remaining days are safe. A new package is added after them.\n\nPick a package:'
+      : 'Pick a package to get started:';
 
   await ctx.list(
     offset > 0 ? 'More packages:' : intro,
@@ -729,9 +741,9 @@ async function plansReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, offset =
 
 const isPaused = isPausedStatus;
 
-async function pausedReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
+async function pausedReply(ctx: Ctx, gym: WhatsAppGym, until: string | null | undefined): Promise<void> {
   await ctx.buttons(
-    `Your *${gym.name}* membership is on hold, so check-in is off for now. Your remaining days are safe.\n\nTalk to the front desk when you’re ready to come back.`,
+    onHold(gym, until),
     [{ id: 'menu:support', title: 'Contact gym' }, { id: 'menu:menu', title: 'Menu' }],
   );
 }
@@ -839,11 +851,15 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
     );
   }
 
-  const { data: profile } = await ctx.admin.from('profiles').select('email').eq('id', memberId).maybeSingle();
+  const { data: profile } = await load(ctx.admin.from('profiles').select('email').eq('id', memberId).maybeSingle());
   const email = (profile as { email: string | null } | null)?.email;
   if (!email) {
     return ctx.say('We need an email address on your account before you can pay. Please ask the front desk to add one.');
   }
+
+  // Read before the checkout is opened, so that a failure here can't leave a
+  // payment link behind that nobody was given.
+  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
 
   const res = await startWhatsAppCheckout(ctx.admin, {
     gym, contactId: ctx.contact.id, memberId, memberEmail: email, planId, withTrainer,
@@ -856,7 +872,6 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
   // the end date instead of starting today (lib/plan-duration.ts#renewalBase).
   // Said before paying, not after: a member who thinks they are buying time that
   // starts now, and finds it starts in three weeks, has been misled by silence.
-  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
   const stacking = snap.active && snap.endDate
     ? `\n\nThis is a renewal. The new days start after ${fmtDate(snap.endDate)}, so you don’t lose any.`
     : '';
@@ -896,7 +911,7 @@ async function siteReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
  * membership with no visible sign of whose.
  */
 async function accountReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
-  const { data } = await ctx.admin.from('profiles').select('full_name, email').eq('id', memberId).maybeSingle();
+  const { data } = await load(ctx.admin.from('profiles').select('full_name, email').eq('id', memberId).maybeSingle());
   const profile = data as { full_name: string | null; email: string | null } | null;
   const who = profile?.full_name?.trim() || profile?.email || 'your account';
   // Phone-matched contacts are recognised, not proven — checkoutReply already
@@ -993,7 +1008,7 @@ async function handleQrCheckin(ctx: Ctx, slug: string, token: string): Promise<v
 async function doQrCheckin(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
   const res = await whatsappCheckToggle(ctx.admin, { gym, memberId, method: 'whatsapp_qr' });
   if (!res.ok) {
-    if (res.paused) return pausedReply(ctx, gym);
+    if (res.paused) return pausedReply(ctx, gym, res.until);
     return ctx.buttons(res.error, [{ id: 'menu:renew', title: 'Renew' }, { id: 'menu:support', title: 'Contact gym' }]);
   }
   if (res.action === 'checked_out') {
@@ -1044,15 +1059,17 @@ async function freeText(
   text: string,
 ): Promise<void> {
   if (settings.aiEnabled) {
-    const { data: profile } = await ctx.admin.from('profiles').select('full_name').eq('id', memberId).maybeSingle();
     const res = await askAssistant(ctx.admin, {
       gym,
       settings,
       memberId,
-      memberName: (profile as { full_name: string | null } | null)?.full_name ?? ctx.contact.display_name,
+      memberName: await memberName(ctx, memberId),
       message: text,
+    }).catch((e: Error) => {
+      console.error('[whatsapp/router] assistant failed:', e.message);
+      return null;
     });
-    if (res.ok) {
+    if (res?.ok) {
       await ctx.say(res.text, { kind: 'text', authoredBy: 'ai' });
       return;
     }

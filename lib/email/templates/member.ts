@@ -58,7 +58,7 @@ export const MEMBER_TEMPLATES = {
 
   // Expiry is the last beat of the renewal sequence, not a state change the gym
   // would expect under "membership updates" — it rides the same toggle as the
-  // 7/3/1-day nudges that preceded it.
+  // reminders that preceded it.
   renewalReminder: { template: 'member_renewal_reminder', category: 'nudges' },
   membershipExpired: { template: 'member_membership_expired', category: 'nudges' },
 
@@ -69,6 +69,7 @@ export const MEMBER_TEMPLATES = {
   freezeStarted: { template: 'member_freeze_started', category: 'updates' },
   freezeApproved: { template: 'member_freeze_approved', category: 'updates' },
   freezeDenied: { template: 'member_freeze_denied', category: 'updates' },
+  freezeCancelled: { template: 'member_freeze_cancelled', category: 'updates' },
   freezeResumed: { template: 'member_freeze_resumed', category: 'updates' },
 
   classBooked: { template: 'member_class_booked', category: 'classes' },
@@ -400,14 +401,18 @@ export type FreezeArgs = MemberEmail & {
 };
 
 /** Staff froze the membership directly, without the member asking. */
-export function freezeStarted(a: FreezeArgs): EmailContent {
+export function freezeStarted(a: FreezeArgs & { /** It starts on a later day. */ later: boolean }): EmailContent {
   return {
-    subject: `Your membership at ${a.gymName} is frozen until ${a.freezeEnd}`,
+    subject: a.later
+      ? `Your membership at ${a.gymName} will be frozen from ${a.freezeStart}`
+      : `Your membership at ${a.gymName} is frozen until ${a.freezeEnd}`,
     preheader: 'Frozen days are added back to your end date, so you keep the time you paid for.',
     blocks: [
-      h1('Your membership is frozen'),
+      h1(a.later ? 'Your freeze is booked' : 'Your membership is frozen'),
       greet(a.firstName),
-      p(t`${strong(a.gymName)} put your membership on hold. Check-in and class booking are off while it's frozen.`),
+      p(a.later
+        ? t`${strong(a.gymName)} is putting your membership on hold from ${strong(a.freezeStart)}. Until then nothing changes: check in and book classes as usual. Both are off while it's frozen, and come back on ${strong(a.freezeEnd)}.`
+        : t`${strong(a.gymName)} put your membership on hold. Check-in and class booking are off while it's frozen.`),
       ...freezeWindow(a),
       button('See your membership', a.dashboardUrl),
     ],
@@ -464,6 +469,35 @@ export function freezeDenied(a: FreezeDeniedArgs): EmailContent {
         ['Membership ends', t`${a.endDate}`],
       ], 'Where you stand'),
       p(t`If the timing matters, reply to this email and talk it through with the team.`),
+      linkLine('See your membership', a.dashboardUrl),
+    ],
+  };
+}
+
+export type FreezeCancelledArgs = MemberEmail & {
+  /** Display-formatted days the freeze was booked for. */
+  freezeStart: string;
+  freezeEnd: string;
+  /** Absolute URL of the member dashboard. */
+  dashboardUrl: string;
+  /** Display-formatted end date, which never moved. */
+  endDate?: string | null;
+};
+
+/** Staff called off a freeze before it started. */
+export function freezeCancelled(a: FreezeCancelledArgs): EmailContent {
+  return {
+    subject: `Your freeze at ${a.gymName} is cancelled`,
+    preheader: 'Your membership carries on as usual, and your end date is exactly where it was.',
+    blocks: [
+      h1('Your freeze is cancelled'),
+      greet(a.firstName),
+      p(t`${strong(a.gymName)} cancelled the freeze booked from ${strong(a.freezeStart)} until ${strong(a.freezeEnd)}. Your membership carries on as usual, so check in and book classes on those days too.`),
+      panel([
+        ['Status', 'Active'],
+        ['Membership ends', t`${a.endDate}`],
+      ], 'Where you stand'),
+      p(t`Still need the break? Reply to this email and talk it through with the team.`),
       linkLine('See your membership', a.dashboardUrl),
     ],
   };

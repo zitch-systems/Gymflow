@@ -1,6 +1,8 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptSecret } from '@/lib/crypto/secret-box';
+import { load, loadExtra, saveExtra } from '@/lib/load';
+import { captureServerEvent } from '@/lib/server-error';
 import { providerUsable } from './dialects';
 import type { GymAiSettings, ProviderRow } from './types';
 import type { Database } from '@/lib/database.types';
@@ -25,17 +27,17 @@ export type AiUnavailable = { reason: 'disabled' | 'unconfigured' | 'capped' | '
 /**
  * Work out whether this gym has a usable assistant right now, and with what.
  *
- * Returns a discriminated result rather than throwing or returning null,
- * because the caller needs to distinguish "the owner switched it off" (say
- * nothing, fall back to the menu) from "the key is wrong" (worth telling the
- * owner about in the admin tab).
+ * Returns a discriminated result rather than null, because the caller needs to
+ * distinguish "the owner switched it off" (say nothing, fall back to the menu)
+ * from "the key is wrong" (worth telling the owner about in the admin tab).
+ * Throws only when the settings can't be read.
  */
 export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi | AiUnavailable> {
-  const { data: settingsRow } = await admin
+  const { data: settingsRow } = await load(admin
     .from('gym_ai_settings')
-    .select('gym_id, provider_slug, model, api_key_encrypted, system_prompt, temperature, max_tokens, enabled, handoff_keywords, monthly_token_cap, tokens_used_this_month, usage_period_start')
+    .select('gym_id, provider_slug, model, api_key_encrypted, system_prompt, temperature, max_tokens, enabled, monthly_token_cap, tokens_used_this_month, usage_period_start')
     .eq('gym_id', gymId)
-    .maybeSingle();
+    .maybeSingle());
 
   const settings = settingsRow as GymAiSettings | null;
   if (!settings?.enabled) return { reason: 'disabled', detail: 'The assistant is switched off for this gym.' };
@@ -44,14 +46,11 @@ export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi
     return { reason: 'unsupported', detail: 'The chosen provider needs credentials GymFlow cannot hold for you yet.' };
   }
 
-  // Spend guard. The counter resets lazily on first use in a new calendar
-  // month — a cron job for this would be a scheduled write that usually has
-  // nothing to do.
-  const { data: providerRow } = await admin
+  const { data: providerRow } = await load(admin
     .from('ai_providers')
     .select('id, slug, name, base_url, default_model, models, api_key_encrypted, enabled, sort_order, docs_url')
     .eq('slug', settings.provider_slug)
-    .maybeSingle();
+    .maybeSingle());
 
   const provider = providerRow as (ProviderRow & { api_key_encrypted: string | null }) | null;
   if (!provider) return { reason: 'unconfigured', detail: 'The chosen AI provider is no longer available.' };
@@ -60,6 +59,12 @@ export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi
   // lets GymFlow offer the assistant as a bundled feature, but a gym that pays
   // its own vendor bill must never be silently billed to us instead.
   const gymKey = decryptSecret(settings.api_key_encrypted);
+  if (settings.api_key_encrypted && !gymKey) {
+    await captureServerEvent('a gym’s saved AI key can’t be read', {
+      gymId, source: 'assistant', error: 'It was saved under an encryption key we no longer hold. The gym has to enter it again.',
+    });
+    return { reason: 'unconfigured', detail: 'Your saved API key can’t be read any more. Enter it again.' };
+  }
   const platformKey = provider.enabled ? decryptSecret(provider.api_key_encrypted) : null;
   const apiKey = gymKey ?? platformKey;
 
@@ -70,7 +75,8 @@ export async function resolveAi(admin: Admin, gymId: string): Promise<ResolvedAi
 
   // Spend guard. A gym paying its own vendor bill may run uncapped (cap 0).
   // On GymFlow's key it may not: the platform ceiling always applies, and the
-  // gym's own cap can only lower it.
+  // gym's own cap can only lower it. The counter resets on first use in a new
+  // calendar month, so no scheduled job has to.
   const periodStart = currentPeriodStart();
   const used = settings.usage_period_start === periodStart ? settings.tokens_used_this_month : 0;
   const cap = effectiveTokenCap(settings.monthly_token_cap, keyOwner);
@@ -128,28 +134,21 @@ export function currentPeriodStart(): string {
 export async function recordUsage(admin: Admin, gymId: string, tokens: number): Promise<void> {
   if (tokens <= 0) return;
   const period = currentPeriodStart();
-  const { data } = await admin
+  const found = await loadExtra('a gym’s assistant usage', admin
     .from('gym_ai_settings')
     .select('tokens_used_this_month, usage_period_start')
     .eq('gym_id', gymId)
-    .maybeSingle();
-  const row = data as { tokens_used_this_month: number; usage_period_start: string } | null;
+    .maybeSingle());
+  const row = (found?.data ?? null) as { tokens_used_this_month: number; usage_period_start: string } | null;
   if (!row) return;
 
   const base = row.usage_period_start === period ? row.tokens_used_this_month : 0;
-  await admin
+  await saveExtra('a gym’s assistant usage', admin
     .from('gym_ai_settings')
     .update({
       tokens_used_this_month: base + tokens,
       usage_period_start: period,
       updated_at: new Date().toISOString(),
     })
-    .eq('gym_id', gymId);
-}
-
-/** The words that stop the assistant and hand over to a person. */
-export async function handoffKeywords(admin: Admin, gymId: string): Promise<string[]> {
-  const { data } = await admin
-    .from('gym_ai_settings').select('handoff_keywords').eq('gym_id', gymId).maybeSingle();
-  return ((data as { handoff_keywords: string[] } | null)?.handoff_keywords ?? []).map((k) => k.toLowerCase());
+    .eq('gym_id', gymId));
 }

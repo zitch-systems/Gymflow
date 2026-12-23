@@ -31,7 +31,8 @@ export async function rateLimit(key: string, max: number, windowSeconds: number)
       p_key: key, p_max: max, p_window_seconds: windowSeconds,
     });
     if (error) {
-      console.warn(`[rate-limit] ${key}: ${error.message} — failing open`);
+      // "login:email", not the address or IP that follows it.
+      console.warn(`[rate-limit] ${key.split(':', 2).join(':')}: ${error.message} — failing open`);
       return true;
     }
     return data !== false;

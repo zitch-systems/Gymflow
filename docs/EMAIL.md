@@ -45,12 +45,12 @@ sent — a member must hear these even if the gym muted the marketing-ish ones):
 | Template | When | Gate |
 |---|---|---|
 | welcome | member added by staff, self-join, or app signup | critical |
-| renewalReminder | 7/3/1 days before expiry (cron) | renewal nudges |
+| renewalReminder | in the last 3 days before expiry, once (cron), or when staff press Remind | renewal nudges |
 | receipt | Paystack, cash, or transfer payment recorded | payment receipts |
 | paymentFailed | auto-renew charge failed | critical |
 | membershipExpired | membership lapsed | renewal nudges |
 | membershipPaused / membershipResumed | staff paused/reactivated | membership updates |
-| freezeStarted / Approved / Denied / Resumed | freeze lifecycle | membership updates |
+| freezeStarted / Approved / Denied / Cancelled / Resumed | freeze lifecycle; Resumed also from `/api/cron/freezes` | membership updates |
 | classBooked / Waitlisted / Promoted / Cancelled | booking events | class reminders |
 | classesToday | morning digest of today's booked classes (cron) | class reminders |
 | autoRenewEnabled / Disabled / Ended | recurring-billing changes | receipts / critical |

@@ -1,8 +1,10 @@
 'use client';
 
-import { useActionState, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { DatabaseBackup, Download, Check, AlertCircle } from 'lucide-react';
 import { saveBackupSettings, runBackupNow, backupDownloadUrl, type BackupState } from '@/lib/actions/backup';
+import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { callAction, useServerAction } from '@/lib/use-server-action';
 
 const INIT: BackupState = { ok: false, error: null };
 
@@ -49,10 +51,11 @@ function when(iso: string): string {
  */
 export function BackupSettings({
   frequency, emailOn, lastRunAt, backups,
-}: { frequency: string; emailOn: boolean; lastRunAt: string | null; backups: BackupRow[] }) {
-  const [saveState, saveAction, savePending] = useActionState(saveBackupSettings, INIT);
-  const [runState, runAction, runPending] = useActionState(runBackupNow, INIT);
+}: { frequency: string; emailOn: boolean; lastRunAt: string | null; /** null when the list couldn't be read */ backups: BackupRow[] | null }) {
+  const [saveState, saveAction, savePending] = useServerAction(saveBackupSettings, INIT);
+  const [runState, runAction, runPending] = useServerAction(runBackupNow, INIT);
   const [freq, setFreq] = useState(frequency || 'off');
+  const keep = useKeepFormValues(saveState);
   const [dlError, setDlError] = useState<string | null>(null);
   const [dlPending, startDl] = useTransition();
 
@@ -62,7 +65,7 @@ export function BackupSettings({
   function download(id: string) {
     setDlError(null);
     startDl(async () => {
-      const res = await backupDownloadUrl(id);
+      const res = await callAction(() => backupDownloadUrl(id));
       if (res.ok) window.location.href = res.url;
       else setDlError(res.error);
     });
@@ -70,7 +73,7 @@ export function BackupSettings({
 
   return (
     <section className="sec on">
-      <form className="panel" action={saveAction}>
+      <form {...keep} className="panel" action={saveAction} aria-busy={savePending}>
         <div className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <DatabaseBackup size={17} strokeWidth={1.9} /> Backups
         </div>
@@ -134,9 +137,11 @@ export function BackupSettings({
           {runState.error && <span role="alert" className="act-fb err" style={{ margin: 0 }}><AlertCircle size={15} strokeWidth={2} /> {runState.error}</span>}
         </form>
 
-        {dlError && <p className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {dlError}</p>}
+        {dlError && <p role="alert" className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {dlError}</p>}
 
-        {backups.length === 0 ? (
+        {!backups ? (
+          <p className="panel-desc" style={{ marginTop: 12 }}>The list of backups couldn’t be loaded. Refresh the page to try again.</p>
+        ) : backups.length === 0 ? (
           <p className="panel-desc" style={{ marginTop: 12 }}>Nothing stored yet.</p>
         ) : (
           <ul className="bk-list">

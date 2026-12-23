@@ -8,6 +8,7 @@ import { PrintQrButton } from '@/components/gym/print-qr-button';
 import { LogoMark } from '@/components/ui/logo';
 import { accentVars } from '@/lib/accent';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { load } from '@/lib/load';
 import { createClient } from '@/lib/supabase/server';
 import { ROOT_DOMAIN } from '@/lib/tenant';
 import { isOfflineGym } from '@/lib/gym-status';
@@ -44,19 +45,19 @@ async function loadGym(slug: string): Promise<PrintableGym | null> {
   let gym: PrintableGym | null = null;
   try {
     const admin = createAdminClient();
-    const { data } = await admin
+    const { data } = await load(admin
       .from('gyms')
       .select('name, slug, logo_url, status, accent_color, accent_ink')
       .eq('slug', slug)
-      .maybeSingle();
+      .maybeSingle());
     gym = data as PrintableGym | null;
   } catch {
     const supabase = await createClient();
-    const { data } = await supabase
+    const { data } = await load(supabase
       .from('gyms')
       .select('name, slug, logo_url, status, accent_color, accent_ink')
       .eq('slug', slug)
-      .maybeSingle();
+      .maybeSingle());
     gym = data as PrintableGym | null;
   }
   return !gym || isOfflineGym(gym) ? null : gym;

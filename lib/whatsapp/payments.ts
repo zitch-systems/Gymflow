@@ -1,12 +1,13 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { initTransaction } from '@/lib/paystack';
+import { openGymCheckout } from '@/lib/gym-checkout';
+import { PAY_AT_THE_DESK, reportProviderProblem } from '@/lib/provider-problem';
 import { reserveMemberCheckout } from '@/lib/member-checkout';
 import { gymCommission } from '@/lib/paystack-payloads';
 import { planTotalKobo, offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import { isOfflineGym } from '@/lib/gym-status';
+import { load, loadExtra, saveExtra } from '@/lib/load';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
-import { captureServerEvent } from '@/lib/server-error';
 import type { Database } from '@/lib/database.types';
 
 type Admin = SupabaseClient<Database>;
@@ -23,8 +24,10 @@ type Admin = SupabaseClient<Database>;
 //
 // What it does add is `whatsapp_payment_intents`: a row tying the Paystack
 // reference back to the WhatsApp thread, so the confirmation lands in the
-// conversation the member started, and so an abandoned checkout is visible to
-// the gym instead of vanishing.
+// conversation the member started, and so the gym can see how many checkouts
+// are still waiting for a payment.
+
+const CANT_CHECK = 'Sorry — I couldn’t check your membership just now. Please try again in a moment.';
 
 export type CheckoutOutcome =
   | { ok: true; url: string; reference: string; planName: string; amountKobo: number }
@@ -49,7 +52,8 @@ export async function startWhatsAppCheckout(
   },
 ): Promise<CheckoutOutcome> {
   if (!process.env.PAYSTACK_SECRET_KEY) {
-    return { ok: false, error: 'Payments aren’t set up for this gym yet. Please speak to the front desk.' };
+    await reportProviderProblem('member payments are not set up', 'PAYSTACK_SECRET_KEY is not set', { gymId: params.gym.id, source: 'whatsapp' });
+    return { ok: false, error: PAY_AT_THE_DESK };
   }
   // A gym the platform has switched off must not take money: the split settles
   // straight to its own bank, so a charge here would leave GymFlow owing either
@@ -88,15 +92,19 @@ export async function startWhatsAppCheckout(
     .limit(1).maybeSingle();
   if (linkErr) {
     console.error('[whatsapp/payments] member link lookup failed:', linkErr.message);
-    return { ok: false, error: 'Sorry — I couldn’t check your membership just now. Please try again in a moment.' };
+    return { ok: false, error: CANT_CHECK };
   }
   if (!link) {
     // Only on the refusal path: is there a link at all, so the reply can tell
     // them which of the two things to actually do.
-    const { data: inactive } = await admin
+    const { data: inactive, error: inactiveErr } = await admin
       .from('gym_member_links').select('id')
       .eq('user_id', params.memberId).eq('gym_id', params.gym.id)
       .limit(1).maybeSingle();
+    if (inactiveErr) {
+      console.error('[whatsapp/payments] suspended link lookup failed:', inactiveErr.message);
+      return { ok: false, error: CANT_CHECK };
+    }
     return inactive
       ? {
           ok: false,
@@ -108,11 +116,15 @@ export async function startWhatsAppCheckout(
         };
   }
 
-  const { data } = await admin
+  const { data, error: planErr } = await admin
     .from('membership_plans')
     .select('id, name, price, duration_days, duration_months, trainer_addon_enabled, trainer_addon_price')
     .eq('id', params.planId).eq('gym_id', params.gym.id).eq('is_active', true)
     .maybeSingle();
+  if (planErr) {
+    console.error('[whatsapp/payments] package lookup failed:', planErr.message);
+    return { ok: false, error: 'Sorry — I couldn’t load that package just now. Please try again in a moment.' };
+  }
 
   const plan = data as {
     id: string; name: string; price: number;
@@ -130,7 +142,7 @@ export async function startWhatsAppCheckout(
   }, admin);
   if (!checkout.ok) return checkout;
 
-  const txParams = {
+  const res = await openGymCheckout({
     reference: checkout.reference,
     email: params.memberEmail,
     amountKobo,
@@ -159,34 +171,8 @@ export async function startWhatsAppCheckout(
     // its flat fee here too, or what the platform keeps depends on which door
     // the member happened to pay through. See lib/renew-core.ts.
     commission: gymCommission(params.gym),
-  };
-  let res = await initTransaction(txParams);
-  // If the stored subaccount code is stale/invalid at Paystack, retry without
-  // it so the member can still pay (funds land in the platform account and the
-  // gym owner is notified to reconnect payouts) — same recovery the web
-  // renewal flow already does in lib/actions/renew.ts.
-  if (!res.ok && txParams.subaccount && /invalid.*subaccount/i.test(res.error)) {
-    res = await initTransaction({ ...txParams, subaccount: null });
-  }
-
-  if (!res.ok) {
-    // Paystack's own message is the only thing that says WHY, and every cause
-    // looks identical from the member's side: a key from the wrong environment,
-    // a subaccount that belongs to a different Paystack account, an amount
-    // below the minimum. Discarding it — as this did — makes the one failure a
-    // member can actually hit the one failure nobody can diagnose. They still
-    // see a generic line, because Paystack's internals are not theirs to read.
-    console.error('[whatsapp/payments] paystack init failed:', res.error);
-    void captureServerEvent('whatsapp checkout init failed', {
-      reason: res.error,
-      gymId: params.gym.id,
-      planId: plan.id,
-      amountKobo,
-      // Whether a subaccount was sent at all is half the answer on its own.
-      subaccount: params.gym.paystack_subaccount_code ?? null,
-    });
-    return { ok: false, error: 'We couldn’t start the payment. Please try again shortly.' };
-  }
+  }, { gymId: params.gym.id, source: 'whatsapp' });
+  if (!res.ok) return res;
 
   // Best-effort: the checkout is already live, so a bookkeeping failure here
   // must not deny the member the link they are waiting for. Losing the row
@@ -199,11 +185,11 @@ export async function startWhatsAppCheckout(
     reference: res.reference,
     amount_kobo: amountKobo,
     with_trainer: trainerAddon,
-    authorization_url: res.authorization_url,
+    authorization_url: res.url,
   });
   if (error) console.error('[whatsapp/payments] intent insert failed:', error.message);
 
-  return { ok: true, url: res.authorization_url, reference: res.reference, planName: plan.name, amountKobo };
+  return { ok: true, url: res.url, reference: res.reference, planName: plan.name, amountKobo };
 }
 
 export type PaymentIntent = {
@@ -216,42 +202,39 @@ export type PaymentIntent = {
   status: string;
 };
 
-/** Look an intent up by Paystack reference, so a webhook can find its thread. */
+/** Look an intent up by Paystack reference, so a payment can find its thread.
+ *  Null when there is none or it can't be read: the member is then found by their
+ *  account instead. */
 export async function intentByReference(admin: Admin, reference: string): Promise<PaymentIntent | null> {
-  const { data } = await admin
+  const found = await loadExtra('the WhatsApp checkout for a payment', admin
     .from('whatsapp_payment_intents')
     .select('id, contact_id, gym_id, member_id, reference, amount_kobo, status')
     .eq('reference', reference)
-    .maybeSingle();
-  return (data as PaymentIntent | null) ?? null;
+    .maybeSingle());
+  return (found?.data as PaymentIntent | null | undefined) ?? null;
 }
 
-export async function markIntent(
-  admin: Admin,
-  reference: string,
-  status: 'paid' | 'failed' | 'abandoned',
-): Promise<void> {
-  await admin
+export async function markIntentPaid(admin: Admin, reference: string): Promise<void> {
+  await saveExtra('that a WhatsApp checkout was paid', admin
     .from('whatsapp_payment_intents')
-    .update({ status, completed_at: new Date().toISOString() })
+    .update({ status: 'paid', completed_at: new Date().toISOString() })
     .eq('reference', reference)
-    // Only ever move a pending intent. A webhook redelivery must not rewrite a
-    // settled one, and a late 'abandoned' sweep must not overwrite 'paid'.
-    .eq('status', 'pending');
+    // 'abandoned' is the daily job's guess after a day without a payment. A
+    // payment that arrives later settles it.
+    .in('status', ['pending', 'abandoned']));
 }
 
 /**
- * Sweep stale pending intents. Called from the daily cron so the gym's WhatsApp
- * tab shows "abandoned" rather than an ever-growing list of things that look
- * like they are still in progress.
+ * Close checkouts nobody paid within a day. Called from the daily cron, so the
+ * gym's WhatsApp tab counts only the ones that may still be paid.
  */
 export async function expireStaleIntents(admin: Admin, olderThanHours = 24): Promise<number> {
   const cutoff = new Date(Date.now() - olderThanHours * 3600_000).toISOString();
-  const { data } = await admin
+  const { data } = await load(admin
     .from('whatsapp_payment_intents')
     .update({ status: 'abandoned', completed_at: new Date().toISOString() })
     .eq('status', 'pending')
     .lt('created_at', cutoff)
-    .select('id');
+    .select('id'));
   return ((data as { id: string }[] | null) ?? []).length;
 }

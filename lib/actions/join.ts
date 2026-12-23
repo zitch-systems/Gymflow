@@ -1,15 +1,20 @@
 'use server';
 
-import { friendlyDbError } from '@/lib/db-error';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { splitName, normalizeNgPhone, firstName } from '@/lib/format';
+import { actionError } from '@/lib/action-error';
+import { normalizeNgPhone, firstName } from '@/lib/format';
+import { provisionMember } from '@/lib/gym-signup';
 import { validatePassword } from '@/lib/auth/password';
-import { GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
+import { alreadyAnswered, CANT_CREATE_ACCOUNT, friendlyAuthError, signUpUnavailable } from '@/lib/auth/auth-error';
+import { replaceEarlierSignup, type SignupDetails } from '@/lib/auth/repeat-signup';
+import { accountUnavailable, authUnreachable } from '@/lib/auth/unreachable';
+import { adminOrNull, GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, welcome } from '@/lib/email/templates/member';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
+import { load, loadExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { classIntent, launchWithClass, memberLanding } from '@/lib/join-class';
 
@@ -19,41 +24,6 @@ export type JoinState = { error: string | null };
  *  the welcome mail is dressed in. member_code isn't in GYM_EMAIL_COLUMNS — it's
  *  the code a member types to find their gym from a fresh app install. */
 type JoinGym = EmailGym & { member_code: string | null };
-
-// Link an auth user to a gym as a member (idempotent). Service-role: the
-// joining user has no privileges on the gym yet. Never demotes an existing
-// profile's role — staff joining another gym as a member keep their role.
-// `created` distinguishes "linked just now" from "was already a member here":
-// this function is idempotent by design (it also backs /launch's self-heal), so
-// without it re-opening a join link mails the welcome again to someone who has
-// been training there for a year.
-async function provisionMember(params: { userId: string; email: string; gymId: string; fullName?: string | null; phone?: string | null }): Promise<{ ok: boolean; created?: boolean; error?: string }> {
-  let admin: ReturnType<typeof createAdminClient>;
-  try { admin = createAdminClient(); } catch (e) { return { ok: false, error: (e as Error).message }; }
-
-  const { data: existing } = await admin
-    .from('gym_member_links').select('id').eq('user_id', params.userId).eq('gym_id', params.gymId).limit(1).maybeSingle();
-  if (existing) return { ok: true, created: false };
-
-  const { data: profile } = await admin.from('profiles').select('id, phone').eq('id', params.userId).maybeSingle();
-  if (!profile) {
-    // full_name is GENERATED in the live DB — write first/last, never full_name.
-    const { error } = await admin.from('profiles').insert({
-      id: params.userId, user_id: params.userId, email: params.email, ...splitName(params.fullName), phone: params.phone ?? null, role: 'member', gym_id: params.gymId,
-    });
-    if (error) return { ok: false, error: friendlyDbError(error) };
-  } else if (params.phone && !(profile as { phone?: string | null }).phone) {
-    // Existing profile with no phone on file (e.g. a prior partial signup) — backfill it.
-    await admin.from('profiles').update({ phone: params.phone }).eq('id', params.userId);
-  }
-
-  const { error: linkErr } = await admin.from('gym_member_links').insert({
-    user_id: params.userId, member_id: params.userId, gym_id: params.gymId,
-    is_active: true, status: 'active', onboarding_method: 'join_link', joined_at: new Date().toISOString(),
-  });
-  if (linkErr) return { ok: false, error: friendlyDbError(linkErr) };
-  return { ok: true, created: true };
-}
 
 // Both join paths end in a welcome email dressed in the gym's own logo, colour
 // and subdomain, so this reads the branding columns in the lookup the flow was
@@ -65,20 +35,20 @@ const JOIN_GYM_COLUMNS = `${GYM_EMAIL_COLUMNS}, member_code`;
 // gym". Without the filter a suspended tenant kept acquiring members — a real
 // auth account, an active gym_member_links row and a gym-branded welcome email
 // pointing at a subdomain the platform had taken down.
+//
+// Throws when it can't be read. That isn't a bad link, and "ask your gym for a
+// fresh one" sent people away with a link that worked.
 async function gymBySlug(slug: string): Promise<JoinGym | null> {
-  try {
-    const admin = createAdminClient();
-    const { data } = await admin.from('gyms').select(JOIN_GYM_COLUMNS).eq('slug', slug)
-      .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle();
-    return (data as unknown as JoinGym | null) ?? null;
-  } catch {
-    // No service key (preview env) — gyms are publicly readable, fall back.
-    const supabase = await createClient();
-    const { data } = await supabase.from('gyms').select(JOIN_GYM_COLUMNS).eq('slug', slug)
-      .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle();
-    return (data as unknown as JoinGym | null) ?? null;
-  }
+  // No service key in previews. Gyms are publicly readable, so the visitor's own
+  // session does as well.
+  const db = adminOrNull() ?? await createClient();
+  const { data } = await load(db.from('gyms').select(JOIN_GYM_COLUMNS).eq('slug', slug)
+    .not('status', 'in', OFFLINE_GYM_FILTER).maybeSingle());
+  return data as unknown as JoinGym | null;
 }
+
+const BAD_LINK = 'This invite link isn’t valid — ask your gym for a fresh one.';
+const CANT_OPEN = 'We couldn’t open this gym just now. Your link is fine: please try again in a moment.';
 
 /**
  * The welcome both join paths send.
@@ -101,11 +71,13 @@ async function sendJoinWelcome(gym: JoinGym, to: { email: string; fullName: stri
         memberCode: gym.member_code,
       }),
     });
-  } catch { /* bonus channel */ }
+  } catch (e) {
+    console.error('[join] welcome email not sent:', redactOperationalText((e as Error).message, 300));
+  }
 }
 
-// New member: create the auth account, confirm + sign in (same no-email-
-// dependency flow as gym signup), link to the gym, land on /dashboard.
+// New member: create the account and have Supabase email a link to confirm it.
+// Opening that signs them in, and /launch links them to the gym (healJoin).
 export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<JoinState> {
   const slug = String(formData.get('slug') ?? '').trim();
   const fullName = String(formData.get('full_name') ?? '').trim();
@@ -138,8 +110,20 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
     return { error: 'Too many join attempts. Please wait an hour and try again.' };
   }
 
-  const gym = await gymBySlug(slug);
-  if (!gym) return { error: 'This invite link isn’t valid — ask your gym for a fresh one.' };
+  let gym: JoinGym | null;
+  try {
+    gym = await gymBySlug(slug);
+  } catch (e) {
+    return { error: actionError(e, CANT_OPEN) };
+  }
+  if (!gym) return { error: BAD_LINK };
+
+  let details: SignupDetails;
+  try {
+    details = await replaceEarlierSignup(email, password, { full_name: fullName, phone, join_gym_slug: slug });
+  } catch (e) {
+    return { error: signUpUnavailable('join', e) };
+  }
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
@@ -147,10 +131,13 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
     password,
     options: {
       emailRedirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=${encodeURIComponent(launchWithClass(classId))}`,
-      data: { full_name: fullName, phone, join_gym_slug: slug },
+      data: details,
     },
   });
-  if (error) return { error: error.message };
+  if (error) {
+    if (await alreadyAnswered(error, 'join')) redirect('/login?check-email=1');
+    return { error: friendlyAuthError(error, CANT_CREATE_ACCOUNT) };
+  }
   // An existing address comes back as a user with no identities. Answer it
   // exactly like a new signup so the form can't be used to test which emails
   // have accounts; the join page already says "Already have an account? Sign
@@ -167,7 +154,7 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
   // Confirmations can be disabled in local/preview environments. If Auth
   // legitimately returned a session, preserve that supported path and link the
   // member immediately.
-  const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone });
+  const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone: details.phone, onboardingMethod: 'join_link' });
   if (!prov.ok) {
     console.error(`[join] provisioning failed for ${data.user.id}: ${prov.error}`);
     redirect(launchWithClass(classId)); // self-heals via join_gym_slug
@@ -186,22 +173,28 @@ export async function joinAsCurrent(_prev: JoinState, formData: FormData): Promi
   if (!slug) return { error: 'Missing gym link — ask your gym for a fresh invite.' };
 
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (!user && authUnreachable(error)) return { error: accountUnavailable('join', error).message };
   if (!user) redirect(`/join/${encodeURIComponent(slug)}`);
 
-  const gym = await gymBySlug(slug);
-  if (!gym) return { error: 'This invite link isn’t valid — ask your gym for a fresh one.' };
+  let gym: JoinGym | null;
+  try {
+    gym = await gymBySlug(slug);
+  } catch (e) {
+    return { error: actionError(e, CANT_OPEN) };
+  }
+  if (!gym) return { error: BAD_LINK };
 
-  const prov = await provisionMember({ userId: user.id, email: user.email ?? '', gymId: gym.id });
-  if (!prov.ok) return { error: prov.error ?? 'Could not join. Please try again.' };
+  const prov = await provisionMember({ userId: user.id, email: user.email ?? '', gymId: gym.id, onboardingMethod: 'join_link' });
+  if (!prov.ok) return { error: prov.error };
 
   // Reading the profile just to greet them by name isn't worth a round-trip when
   // email is switched off — or when they were already a member here.
   if (prov.created && process.env.RESEND_API_KEY) {
-    const { data: profile } = await supabase.from('profiles').select('email, full_name').eq('id', user.id).maybeSingle();
+    const profile = await loadExtra('a joining member’s name', supabase.from('profiles').select('email, full_name').eq('id', user.id).maybeSingle());
     await sendJoinWelcome(gym, {
-      email: (profile?.email ?? user.email ?? '').trim(),
-      fullName: profile?.full_name ?? null,
+      email: (profile?.data?.email ?? user.email ?? '').trim(),
+      fullName: profile?.data?.full_name ?? null,
     });
   }
   redirect(launchWithClass(classId));
@@ -215,23 +208,31 @@ export async function joinAsCurrent(_prev: JoinState, formData: FormData): Promi
 // service-role writes with them, which let an unauthenticated request enrol an
 // arbitrary user id into any (public) gym slug. All identity now comes from
 // getUser(); slug/phone come from that user's own metadata.
+//
+// Throws when it can't find out who this is or what they belong to, which shows
+// the "Try again" page. False means there is nothing to join.
 export async function healJoin(): Promise<boolean> {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (!user && authUnreachable(error)) throw accountUnavailable('joining a gym', error);
   if (!user) return false;
 
   // user_metadata is writable by the user themselves (auth.updateUser can set
   // arbitrary keys). A long-lived account could stamp `join_gym_slug` on their
   // own metadata and call this to self-enrol into any gym slug. Guard by only
-  // treating this as a bootstrap heal for accounts that are BOTH freshly
-  // created (< 24h old, the confirmation-email window) AND have never joined
-  // a gym yet. That keeps the legitimate signup → confirmation → /launch
-  // handoff working while neutralising the metadata-poisoning attack.
-  const createdAt = user.created_at ? Date.parse(user.created_at) : NaN;
+  // treating this as a bootstrap heal for accounts that are BOTH in the middle
+  // of signing up AND have never joined a gym yet. That keeps the legitimate
+  // signup → confirmation → /launch handoff working while neutralising the
+  // metadata-poisoning attack.
+  //
+  // "In the middle" is a day from the last confirmation email, which only an
+  // unconfirmed account is ever sent, and not from when the account was made:
+  // someone who signed up again the next day was told we couldn't add them.
+  const startedAt = Date.parse(user.confirmation_sent_at ?? user.created_at ?? '');
   const HEAL_WINDOW_MS = 24 * 60 * 60 * 1000;
-  if (!Number.isFinite(createdAt) || Date.now() - createdAt > HEAL_WINDOW_MS) return false;
-  const { data: existing } = await supabase
-    .from('gym_member_links').select('id').eq('user_id', user.id).limit(1).maybeSingle();
+  if (!Number.isFinite(startedAt) || Date.now() - startedAt > HEAL_WINDOW_MS) return false;
+  const { data: existing } = await load(supabase
+    .from('gym_member_links').select('id').eq('user_id', user.id).limit(1).maybeSingle());
   if (existing) return false;
 
   const meta = (user.user_metadata as Record<string, unknown> | null) ?? {};
@@ -242,8 +243,13 @@ export async function healJoin(): Promise<boolean> {
   if (!gym) return false;
 
   const phone = meta.phone != null ? String(meta.phone) : null;
+  const fullName = String(meta.full_name ?? '').trim().slice(0, 120) || null;
   const prov = await provisionMember({
-    userId: user.id, email: user.email ?? '', gymId: gym.id, phone: normalizeNgPhone(phone),
+    userId: user.id, email: user.email ?? '', gymId: gym.id, fullName, phone: normalizeNgPhone(phone), onboardingMethod: 'join_link',
   });
+  // Email confirmation is on in production, so this is where nearly every web
+  // join is completed. Only the path that skips confirmation used to send the
+  // welcome, so people who joined through a gym's link never got one.
+  if (prov.ok && prov.created) await sendJoinWelcome(gym, { email: user.email ?? '', fullName });
   return prov.ok;
 }

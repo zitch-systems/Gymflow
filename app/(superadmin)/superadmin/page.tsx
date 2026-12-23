@@ -3,6 +3,7 @@ import { Building2, Repeat, Users, UserPlus, ArrowRight, Banknote } from 'lucide
 import { GymTable } from '@/components/superadmin/gym-table';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { fmtNaira, fmtDate } from '@/lib/format';
 import { sa } from '@/lib/superadmin-path';
 import { monthLabel, parseRevenueSummary } from '@/lib/platform-revenue';
@@ -23,18 +24,16 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
   const supabase = await createClient();
 
   const rpc = supabase as unknown as ReportingRpcClient;
-  const [gymSummaryRes, revenueRes, { data: recent }] = await Promise.all([
+  const [gymSummaryRes, revenueRes, { data: recent }] = await loadAll([
     rpc.rpc('platform_gym_summary'),
     rpc.rpc('platform_revenue_summary', { p_months: 12 }),
     supabase.from('payments').select('amount, payment_date, gym_id, status, gyms(name)').in('status', PAID).order('payment_date', { ascending: false }).limit(5),
   ]);
-  if (gymSummaryRes.error) throw new Error(`platform_gym_summary failed: ${gymSummaryRes.error.message}`);
   const gymSummary = parsePlatformGymSummary(gymSummaryRes.data);
   const { gyms, activeGyms, trialGyms: trial, pastDueGyms: pastDue, members, activeSubscriptions: activeSubs } = gymSummary;
 
   // Trailing-12-month revenue series, summed in Postgres (a fetched row list is
   // capped at PostgREST's max-rows).
-  if (revenueRes.error) throw new Error(`platform_revenue_summary failed: ${revenueRes.error.message}`);
   const months = parseRevenueSummary(revenueRes.data).memberMonthly.map((m) => ({ label: monthLabel(m.month), total: m.total }));
   const trailingTotal = months.reduce((s, m) => s + m.total, 0);
   const maxT = Math.max(1, ...months.map((m) => m.total));

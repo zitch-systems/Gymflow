@@ -1,7 +1,7 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireInstructor } from '@/lib/auth/dal';
 import { verifyPassword } from '@/lib/auth/actions';
@@ -9,6 +9,7 @@ import { createClient } from '@/lib/supabase/server';
 import { resolveAccount, type ResolveResult } from '@/lib/paystack';
 import { alertInstructorBankChanged } from '@/lib/payout-alerts';
 import { rateLimit } from '@/lib/rate-limit';
+import { loadExtra, saveExtra } from '@/lib/load';
 import { storagePathFromPublicUrl } from '@/lib/format';
 import { checkImage } from '@/lib/upload-image';
 
@@ -19,22 +20,26 @@ export type MarkResult = { ok: boolean; error: string | null };
 export async function markSession(sessionId: string, status: 'completed' | 'no_show'): Promise<MarkResult> {
   if (status !== 'completed' && status !== 'no_show') return { ok: false, error: 'Choose attended or no-show.' };
   if (!sessionId) return { ok: false, error: 'Session not found.' };
-  const { user, gym } = await requireInstructor();
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from('instructor_sessions')
-    .update({ status, marked_at: new Date().toISOString() })
-    .eq('id', sessionId)
-    .eq('instructor_id', user.id)
-    .eq('gym_id', gym.id)
-    .neq('status', 'cancelled')
-    .select('id')
-    .maybeSingle();
-  if (error) return { ok: false, error: friendlyDbError(error) };
-  if (!data) return { ok: false, error: 'Session unavailable. It may have been cancelled or assigned to another coach.' };
-  revalidatePath('/coach/attendance');
-  revalidatePath('/coach');
-  return { ok: true, error: null };
+  try {
+    const { user, gym } = await requireInstructor();
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('instructor_sessions')
+      .update({ status, marked_at: new Date().toISOString() })
+      .eq('id', sessionId)
+      .eq('instructor_id', user.id)
+      .eq('gym_id', gym.id)
+      .neq('status', 'cancelled')
+      .select('id')
+      .maybeSingle();
+    if (error) return { ok: false, error: friendlyDbError(error) };
+    if (!data) return { ok: false, error: 'Session unavailable. It may have been cancelled or assigned to another coach.' };
+    revalidatePath('/coach/attendance');
+    revalidatePath('/coach');
+    return { ok: true, error: null };
+  } catch (e) {
+    return { ok: false, error: actionError(e) };
+  }
 }
 
 // Resolve the instructor's own account name at Paystack before they can save
@@ -42,16 +47,19 @@ export async function markSession(sessionId: string, status: 'completed' | 'no_s
 // from the "Verify" button before the account name field is editable/final.
 export async function verifyInstructorBankAccount(accountNumber: string, bankCode: string): Promise<ResolveResult> {
   if (!/^\d{10}$/.test(accountNumber) || !/^\d{3,6}$/.test(bankCode)) {
-    return { ok: false, error: 'Enter a 10-digit account number and bank code.' };
+    return { ok: false, error: 'Enter a 10-digit account number and pick a bank.' };
   }
-  if (!process.env.PAYSTACK_SECRET_KEY) return { ok: false, error: 'Payments are not configured yet.' };
-  const { user } = await requireInstructor();
-  // Each call resolves a real account name at Paystack — throttle per user so
-  // the endpoint can't be scripted into an account-name enumeration oracle.
-  if (!(await rateLimit(`verify-bank:user:${user.id}`, 10, 600))) {
-    return { ok: false, error: 'Too many lookups — wait a few minutes and try again.' };
+  try {
+    const { user } = await requireInstructor();
+    // Each call resolves a real account name at Paystack — throttle per user so
+    // the endpoint can't be scripted into an account-name enumeration oracle.
+    if (!(await rateLimit(`verify-bank:user:${user.id}`, 10, 600))) {
+      return { ok: false, error: 'Too many lookups — wait a few minutes and try again.' };
+    }
+    return await resolveAccount(accountNumber, bankCode);
+  } catch (e) {
+    return { ok: false, error: actionError(e) };
   }
-  return resolveAccount(accountNumber, bankCode);
 }
 
 // Save the instructor's payout account (upsert own row). Needs the
@@ -91,15 +99,12 @@ export async function saveBankDetails(_prev: MarkResult, formData: FormData): Pr
     revalidatePath('/coach/payouts');
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
 // Save coach preferences: notification channels (real profiles columns) and
-// teaching-availability days (profiles.availability jsonb — added by the
-// 20260610_profiles_availability migration; degrades with a clear error until
-// it's applied).
+// teaching-availability days (profiles.availability jsonb).
 export async function savePrefs(_prev: MarkResult, formData: FormData): Promise<MarkResult> {
   const days = formData.getAll('day').map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
   const notifEmail = formData.get('notification_email') === 'on';
@@ -111,23 +116,11 @@ export async function savePrefs(_prev: MarkResult, formData: FormData): Promise<
       .from('profiles')
       .update({ notification_email: notifEmail, notification_whatsapp: notifWa, availability: days, updated_at: new Date().toISOString() } as never)
       .eq('id', user.id);
-    if (error) {
-      // availability column not migrated yet → save what we can.
-      if (/availability/i.test(error.message)) {
-        const { error: e2 } = await supabase
-          .from('profiles')
-          .update({ notification_email: notifEmail, notification_whatsapp: notifWa, updated_at: new Date().toISOString() })
-          .eq('id', user.id);
-        if (e2) return { ok: false, error: friendlyDbError(e2) };
-        return { ok: false, error: 'Notifications saved; availability needs the pending database migration.' };
-      }
-      return { ok: false, error: friendlyDbError(error) };
-    }
+    if (error) return { ok: false, error: friendlyDbError(error) };
     revalidatePath('/coach/settings');
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -146,21 +139,20 @@ export async function uploadAvatar(_prev: MarkResult, formData: FormData): Promi
     const path = `${gym.id}/avatars/${user.id}-${Date.now()}.${checked.ext}`;
     // Snapshot the current avatar BEFORE overwriting the pointer, so the old
     // object can be deleted (timestamped paths never overwrite → orphans).
-    const { data: prevProfile } = await supabase.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle();
+    const prevProfile = await loadExtra('the photo being replaced', supabase.from('profiles').select('avatar_url').eq('id', user.id).maybeSingle());
     const { error: upErr } = await supabase.storage.from('gym-assets').upload(path, file, { contentType: checked.contentType, upsert: true });
     if (upErr) return { ok: false, error: friendlyDbError(upErr, 'The upload failed. Check the file and try again.') };
     const { data: pub } = supabase.storage.from('gym-assets').getPublicUrl(path);
     const { error } = await supabase.from('profiles').update({ avatar_url: pub.publicUrl }).eq('id', user.id);
     if (error) return { ok: false, error: friendlyDbError(error) };
-    const oldPath = storagePathFromPublicUrl(prevProfile?.avatar_url);
+    const oldPath = storagePathFromPublicUrl(prevProfile?.data?.avatar_url);
     if (oldPath && oldPath !== path) {
-      try { await supabase.storage.from('gym-assets').remove([oldPath]); } catch { /* orphan tolerable */ }
+      await saveExtra('the removal of a replaced profile photo', supabase.storage.from('gym-assets').remove([oldPath]));
     }
     revalidatePath('/coach/settings');
     revalidatePath('/coach');
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

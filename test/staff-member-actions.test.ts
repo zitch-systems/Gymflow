@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserError } from '@/lib/action-error';
 import { hashInviteToken } from '@/lib/staff-invites';
 
 // Server-action wiring for the two 2026-12-11 follow-ups:
@@ -56,7 +57,7 @@ function client(name: string) {
 }
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }));
-vi.mock('next/navigation', () => ({ redirect: m.redirect, unstable_rethrow: () => undefined }));
+vi.mock('next/navigation', () => ({ redirect: m.redirect, unstable_rethrow: (e: object) => { if ('url' in e) throw e; } }));
 vi.mock('@/lib/auth/dal', () => ({
   requireStaff: m.requireStaff,
   ADMIN_ROLES: ['gym_owner', 'owner', 'manager', 'front_desk', 'accountant'],
@@ -237,7 +238,7 @@ describe('addMember', () => {
   const add = (values: Record<string, string>) => addMember(INIT, form({ full_name: 'Ada Obi', phone: '0803 123 4567', ...values }));
 
   it('checks the caller is staff before creating the service-role client', async () => {
-    m.requireStaff.mockRejectedValue(new Error('Not staff at this gym.'));
+    m.requireStaff.mockRejectedValue(new UserError('Not staff at this gym.'));
     const r = await add({});
     expect(r).toEqual({ ok: false, error: 'Not staff at this gym.' });
     expect(m.adminCreated).not.toHaveBeenCalled();
@@ -265,6 +266,12 @@ describe('addMember', () => {
     expect(arg).toMatchObject({ email: 'ada@example.com', email_confirm: false });
     expect(arg).not.toHaveProperty('password');
     expect(callsTo('admin:profiles', 'upsert')[0].payload).toMatchObject({ email: 'ada@example.com' });
+  });
+
+  it('sends someone whose sign-in ran out to the sign-in page, not an error', async () => {
+    m.requireStaff.mockImplementation(async () => m.redirect('/login'));
+    await expect(add({})).rejects.toMatchObject({ url: '/login' });
+    await expect(inviteStaff(INIT, form({ full_name: 'Ada Obi', email: 'a@example.com', role: 'front_desk' }))).rejects.toMatchObject({ url: '/login' });
   });
 
   it('refuses an email that already has an account — it is not linked', async () => {

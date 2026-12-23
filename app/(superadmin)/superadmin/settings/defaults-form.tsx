@@ -1,9 +1,9 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Percent, CalendarClock } from 'lucide-react';
 import { setPlatformDefaults, type SettingsState } from '@/lib/actions/platform-settings';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: SettingsState = { ok: false, error: null };
 
@@ -16,7 +16,7 @@ const INIT: SettingsState = { ok: false, error: null };
  * paths read (lib/actions/onboard.ts and lib/provision.ts).
  */
 export function PlatformDefaultsForm({ commissionPct, trialDays }: { commissionPct: number; trialDays: number }) {
-  const [state, action, pending] = useActionState(setPlatformDefaults, INIT);
+  const [state, action, pending] = useServerAction(setPlatformDefaults, INIT);
   const keep = useKeepFormValues(state);
 
   return (

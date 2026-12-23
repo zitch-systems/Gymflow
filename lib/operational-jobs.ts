@@ -1,5 +1,6 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { loadExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -34,15 +35,16 @@ export async function markJobSucceeded(admin: Admin, job: string): Promise<void>
 
 export async function markJobFailed(admin: Admin, job: string, error: unknown): Promise<void> {
   const message = redactOperationalText(error instanceof Error ? error.message : error);
-  const { data } = await admin.from('operational_job_state')
-    .select('consecutive_failures').eq('job_name', job).maybeSingle();
-  const failures = Number((data as { consecutive_failures?: number } | null)?.consecutive_failures ?? 0) + 1;
+  const state = await loadExtra('how often a job has failed', admin.from('operational_job_state')
+    .select('consecutive_failures').eq('job_name', job).maybeSingle());
+  const failures = Number((state?.data as { consecutive_failures?: number } | null | undefined)?.consecutive_failures ?? 0) + 1;
   const now = new Date().toISOString();
   const { error: writeError } = await admin.from('operational_job_state').upsert({
     job_name: job,
     last_heartbeat_at: now,
     last_error: message,
-    consecutive_failures: failures,
+    // Left as it is when it couldn't be read, instead of starting again at one.
+    ...(state ? { consecutive_failures: failures } : {}),
     updated_at: now,
   } as never, { onConflict: 'job_name' });
   if (writeError) throw new Error(`could not record ${job} failure: ${writeError.message}`);

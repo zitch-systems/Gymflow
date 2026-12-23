@@ -27,8 +27,9 @@ import type { Plan, Plans } from '@/api/types';
 const RETURN_URL = 'gymflow://pay/callback';
 
 function planPeriod(p: Plan): string {
-  if (p.duration_months) return plural(p.duration_months, 'month');
+  // Days first: a plan sold by the day can still carry a number of months.
   if (p.duration_days) return plural(p.duration_days, 'day');
+  if (p.duration_months) return plural(p.duration_months, 'month');
   return 'per period';
 }
 
@@ -202,7 +203,9 @@ export default function RenewScreen() {
             expects their new month to start this morning. */}
         {current?.display_state === 'scheduled'
           ? `Your ${current.plan_name ?? 'membership'} starts ${shortDate(current.start_date)}${current.end_date ? ` and is already set up through ${shortDate(current.end_date)}` : ''}. Paying now adds another period after that.`
-          : current?.display_state === 'active'
+          : current?.display_state === 'frozen'
+            ? `Your ${current.plan_name ?? 'membership'} is frozen and your remaining days are safe. Paying now adds another period after them.`
+          : current?.display_state === 'active' || current?.display_state === 'freeze_pending'
             ? `You’re covered for another ${plural(current.days_left, 'day')}${current.end_date ? `, through ${shortDate(current.end_date)}` : ''}. Paying now is a renewal — the days are added on top of that date, so nothing you’ve already paid for is lost.`
           : 'Pick a plan to start training.'}
       </Body>

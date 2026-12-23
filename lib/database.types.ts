@@ -1577,6 +1577,7 @@ export type Database = {
           notes: string | null
           paystack_recipient_code: string | null
           paystack_transfer_code: string | null
+          paystack_transfer_reference: string | null
           processed_at: string | null
           processed_by: string | null
           requested_at: string
@@ -1596,6 +1597,7 @@ export type Database = {
           notes?: string | null
           paystack_recipient_code?: string | null
           paystack_transfer_code?: string | null
+          paystack_transfer_reference?: string | null
           processed_at?: string | null
           processed_by?: string | null
           requested_at?: string
@@ -1614,6 +1616,7 @@ export type Database = {
           notes?: string | null
           paystack_recipient_code?: string | null
           paystack_transfer_code?: string | null
+          paystack_transfer_reference?: string | null
           processed_at?: string | null
           processed_by?: string | null
           requested_at?: string
@@ -4489,6 +4492,11 @@ export type Database = {
           p_subscription_code?: string
         }
         Returns: Json
+      }
+      start_due_member_freezes: { Args: never; Returns: number }
+      use_payout_account: {
+        Args: { p_account_id?: string; p_gym_id: string; p_remove_id?: string }
+        Returns: undefined
       }
       verify_staff_email_challenge: {
         Args: { p_challenge_id: string; p_expected_hash: string }

@@ -4,6 +4,7 @@ import { consolePage } from '@/lib/console-query';
 import { ScrollText, Search } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadPage } from '@/lib/load';
 import { fmtDateTime } from '@/lib/format';
 import { Pagination } from '@/components/pagination';
 import { sa } from '@/lib/superadmin-path';
@@ -31,23 +32,20 @@ export default async function SuperAudit({ searchParams }: { searchParams: Promi
     if (safe) query = query.or(`action.ilike.%${safe}%,table_name.ilike.%${safe}%`);
   }
   const from = (page - 1) * PAGE_SIZE;
-  const { data: logs, count, error: loadError } = await query
-    .order('created_at', { ascending: false })
-    .range(from, from + PAGE_SIZE - 1);
-  if (loadError) throw new Error('Could not load logs. Please retry.');
-
-  const total = count ?? 0;
+  const { rows: logs, total } = await loadPage(query
+    .order('created_at', { ascending: false }).order('id')
+    .range(from, from + PAGE_SIZE - 1));
 
   // Actor names: profiles is readable cross-tenant for a platform admin
   // (same lookup as the gym detail page). Unknown ids fall back to a short id.
-  const actorIds = [...new Set((logs ?? []).map((l) => l.actor_id).filter((v): v is string => !!v))];
+  const actorIds = [...new Set(logs.map((l) => l.actor_id).filter((v): v is string => !!v))];
   const { data: actors } = actorIds.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', actorIds)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', actorIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const actorById = new Map((actors ?? []).map((a) => [a.id, a.full_name || a.email || null]));
   const actorName = (id: string) => actorById.get(id) ?? `user ${id.slice(0, 8)}`;
 
-  const lastPage = Math.max(1, Math.ceil((total) / PAGE_SIZE));
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (page > lastPage) {
     const params = new URLSearchParams({ ...(q && { q }) });
     if (lastPage > 1) params.set('page', String(lastPage));
@@ -59,7 +57,7 @@ export default async function SuperAudit({ searchParams }: { searchParams: Promi
       <div className="hdr"><div><span className="pill-plat">Operations</span><h1>Audit log</h1><p>Every privileged action across the platform</p></div></div>
       <div className="panel">
         <div className="toolbar"><form className="search" action={sa('/audit')} style={{ display: 'flex' }}><Search strokeWidth={1.75} /><input name="q" defaultValue={q} placeholder="Filter by table or action…" aria-label="Search audit log" /></form><div style={{ flex: 1 }} /></div>
-        {(logs ?? []).length === 0 ? (
+        {logs.length === 0 ? (
           q
             ? <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h2>No matching entries</h2><p>Try a different table or action.</p></div>
             : <div className="empty"><div className="eic"><ScrollText strokeWidth={1.6} /></div><h2>No audit entries yet</h2><p>Privileged actions across all gyms are recorded here.</p></div>

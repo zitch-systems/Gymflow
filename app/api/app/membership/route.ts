@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.res;
   const { supabase, user, gym } = auth.ctx;
   try { return json(await memberMembershipState(supabase, user.id, gym)); }
-  catch { return dataUnavailable(); }
+  catch (e) { return dataUnavailable(e); }
 }
 
 export async function POST(req: Request) {
@@ -33,5 +33,5 @@ export async function POST(req: Request) {
     }
     const result = await requestMemberFreeze(supabase, user.id, gym, { start: body.start, end: body.end, reason: body.reason });
     return json(result, result.ok ? 200 : 422);
-  } catch { return dataUnavailable(); }
+  } catch (e) { return dataUnavailable(e); }
 }

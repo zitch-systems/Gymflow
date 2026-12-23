@@ -1,9 +1,10 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { Check, AlertCircle, TriangleAlert } from 'lucide-react';
 import { setGymCommission, type CommissionState } from '@/lib/actions/platform-gym';
 import { editorMode, type CommissionMode } from '@/lib/commission-settings';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: CommissionState = { ok: false, error: null };
 
@@ -34,7 +35,7 @@ export function CommissionEditor({ gymId, pct, mode = 'percentage', fixed = 0, s
   /** False when the gym has no Paystack subaccount, so the rate splits nothing. */
   splitting?: boolean;
 }) {
-  const [state, action, pending] = useActionState(setGymCommission, INIT);
+  const [state, action, pending] = useServerAction(setGymCommission, INIT);
 
   // What the last save STORED is adopted once, then the operator's own
   // selection wins again — see lib/commission-settings.ts editorMode. Preferring

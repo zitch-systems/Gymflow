@@ -1,17 +1,19 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
-import { unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { gymCanUse, upgradeMessage } from '@/lib/entitlements';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { load } from '@/lib/load';
 import { logAudit } from '@/lib/audit';
 import { encryptSecret, secretsConfigured } from '@/lib/crypto/secret-box';
 import { providerUsable } from '@/lib/ai/dialects';
 import { sendStaffReply } from '@/lib/whatsapp/notify';
 import type { Database } from '@/lib/database.types';
+import { reportProviderProblem } from '@/lib/provider-problem';
 
 export type WhatsAppSaveState = { ok: boolean; error: string | null };
 
@@ -60,8 +62,7 @@ export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: F
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -78,12 +79,12 @@ async function contactBelongsToGym(
   contactId: string,
   gymId: string,
 ): Promise<boolean> {
-  const { data } = await supabase
+  const { data } = await load(supabase
     .from('whatsapp_contact_gyms')
     .select('contact_id')
     .eq('contact_id', contactId)
     .eq('gym_id', gymId)
-    .maybeSingle();
+    .maybeSingle());
   return Boolean(data);
 }
 const REPLY_MAX = 4096;
@@ -115,8 +116,7 @@ export async function replyToContact(_prev: WhatsAppSaveState, formData: FormDat
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -159,8 +159,7 @@ export async function loadContactMessages(contactId: string): Promise<{ ok: bool
     if (error) return { ok: false, error: friendlyDbError(error, 'We couldn’t load this conversation. Please try again.'), messages: [] };
     return { ok: true, error: null, messages: (data ?? []).slice().reverse() };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message, messages: [] };
+    return { ok: false, error: actionError(e), messages: [] };
   }
 }
 
@@ -198,14 +197,14 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
     return { ok: false, error: 'Monthly token cap must be zero or more.' };
   }
 
-  if (apiKey && !secretsConfigured()) {
-    return { ok: false, error: 'Set SECRETS_ENCRYPTION_KEY on the server before storing provider keys.' };
-  }
-
   try {
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     const locked = aiLocked(gym);
     if (locked) return { ok: false, error: locked };
+    if (apiKey && !secretsConfigured()) {
+      await reportProviderProblem('a gym could not save its AI provider key', 'SECRETS_ENCRYPTION_KEY is not set', { gymId: gym.id, source: 'ai-settings' });
+      return { ok: false, error: 'AI provider keys can’t be saved right now. Please contact GymFlow support.' };
+    }
     const admin = createAdminClient();
     const patch: Database['public']['Tables']['gym_ai_settings']['Insert'] = {
       gym_id: gym.id,
@@ -231,8 +230,7 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -254,8 +252,7 @@ export async function clearAiKey(_prev: WhatsAppSaveState, _formData: FormData):
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }
 
@@ -266,15 +263,11 @@ export async function clearAiKey(_prev: WhatsAppSaveState, _formData: FormData):
  * "a key is installed" without the admin client living inside the page itself.
  * Same shape as cacCertificateUrl in lib/actions/gym.ts: a read-only helper
  * exported from a 'use server' file and called directly from a Server
- * Component, not through useActionState.
+ * Component, not through useActionState. Throws when it can't find out: "no key"
+ * would tell a gym paying for its own key that it isn't being used.
  */
 export async function hasGymAiKey(): Promise<boolean> {
-  try {
-    const { gym } = await requireStaff(MANAGER_ROLES);
-    const admin = createAdminClient();
-    const { data } = await admin.from('gym_ai_settings').select('api_key_encrypted').eq('gym_id', gym.id).maybeSingle();
-    return Boolean((data as { api_key_encrypted: string | null } | null)?.api_key_encrypted);
-  } catch {
-    return false;
-  }
+  const { gym } = await requireStaff(MANAGER_ROLES);
+  const { data } = await load(createAdminClient().from('gym_ai_settings').select('api_key_encrypted').eq('gym_id', gym.id).maybeSingle());
+  return Boolean((data as { api_key_encrypted: string | null } | null)?.api_key_encrypted);
 }

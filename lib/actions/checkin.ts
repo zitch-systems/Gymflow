@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { actionError } from '@/lib/action-error';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
@@ -23,69 +24,68 @@ import {
 
 // Self check-in — inserts a check_in row for the signed-in member at their gym.
 export async function selfCheckIn(): Promise<CheckinResult> {
-  let user, gym;
   try {
-    ({ user, gym } = await requireMember());
-  } catch {
-    return { ok: false, error: 'Please sign in to check in.' };
+    const { user, gym } = await requireMember();
+
+    // The member app is a Growth surface. app/(member)/layout.tsx walls the page
+    // this button lives on, but a layout does not run for an action POST — and a
+    // Server Action id stays callable by anyone who ever loaded the page, so the
+    // wall is chrome and this is the gate. gymCanUse keeps gyms that predate the
+    // repositioning (legacy_full_access) working; /api/app/checkin refuses the
+    // phone the same way, in requireApiMember.
+    if (!gymCanUse(gym, 'member_app')) return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };
+
+    const supabase = await createClient();
+    const res = await checkInCore(supabase, user.id, gym);
+    if (res.ok) revalidatePath('/dashboard');
+    return res;
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'You could not be checked in. Please try again.') };
   }
-
-  // The member app is a Growth surface. app/(member)/layout.tsx walls the page
-  // this button lives on, but a layout does not run for an action POST — and a
-  // Server Action id stays callable by anyone who ever loaded the page, so the
-  // wall is chrome and this is the gate. gymCanUse keeps gyms that predate the
-  // repositioning (legacy_full_access) working; /api/app/checkin refuses the
-  // phone the same way, in requireApiMember.
-  if (!gymCanUse(gym, 'member_app')) return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };
-
-  const supabase = await createClient();
-  const res = await checkInCore(supabase, user.id, gym);
-  if (res.ok) revalidatePath('/dashboard');
-  return res;
 }
 
 // Self check-out — closes the member's open visit for today.
 export async function selfCheckOut(): Promise<CheckoutResult> {
-  let user, gym;
   try {
-    ({ user, gym } = await requireMember());
-  } catch {
-    return { ok: false, error: 'Please sign in to check out.' };
+    const { user, gym } = await requireMember();
+    const supabase = await createClient();
+    const res = await checkOutCore(supabase, user.id, gym.id);
+    if (res.ok) revalidatePath('/dashboard');
+    return res;
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'You could not be checked out. Please try again.') };
   }
-
-  const supabase = await createClient();
-  const res = await checkOutCore(supabase, user.id, gym.id);
-  if (res.ok) revalidatePath('/dashboard');
-  return res;
 }
 
 // Is the member currently inside? The check-in page polls this while a
 // front-desk code is on screen so the phone flips to "you're in / see you next
 // time" the moment reception redeems the code.
-export async function checkinState(): Promise<{ checkedIn: boolean }> {
+//
+// Null when we can't tell, so the page keeps what it shows and asks again.
+// "Not inside" would tell a member waiting to check out that they already had.
+export async function checkinState(): Promise<{ checkedIn: boolean } | null> {
   try {
     const { user, gym } = await requireMember();
     const supabase = await createClient();
     const open = await openVisit(supabase, gym.id, user.id);
     return { checkedIn: Boolean(open) };
   } catch {
-    return { checkedIn: false };
+    return null;
   }
 }
 
 // Front-desk code — a short-lived, single-use 6-digit code the member reads out
 // to reception instead of scanning.
 export async function generateCheckinCode(): Promise<CodeResult> {
-  let user, gym;
   try {
-    ({ user, gym } = await requireMember());
-  } catch {
-    return { ok: false, error: 'Please sign in first.' };
+    const { user, gym } = await requireMember();
+
+    // Same gate as selfCheckIn — a front-desk code is the door by another name.
+    if (!gymCanUse(gym, 'member_app')) return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };
+
+    const supabase = await createClient();
+    return await generateCodeCore(supabase, user.id, gym);
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'Couldn’t generate a code. Please try again.') };
   }
-
-  // Same gate as selfCheckIn — a front-desk code is the door by another name.
-  if (!gymCanUse(gym, 'member_app')) return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };
-
-  const supabase = await createClient();
-  return generateCodeCore(supabase, user.id, gym);
 }

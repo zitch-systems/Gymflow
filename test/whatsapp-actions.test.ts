@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asSuperuser } from './db';
 import { IDS, seed } from './seed';
+import { fmtDate, watDateISO } from '@/lib/format';
 import { handleInboundMessage } from '@/lib/whatsapp/router';
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { QR_WINDOW_SECONDS, signGymQrToken, signRotatingGymQrToken, verifyGymQrToken } from '@/lib/whatsapp/checkin';
@@ -266,8 +267,11 @@ describe('paying from WhatsApp for a gym you are not a member of', () => {
     for (const file of readdirSync(dir)) {
       const src = readFileSync(resolve(dir, file), 'utf8');
       if (file === 'payments.ts') {
-        expect(src.indexOf("from('gym_member_links')")).toBeLessThan(src.indexOf('initTransaction('));
-        continue;
+        const door = src.indexOf('openGymCheckout({');
+        expect(door).toBeGreaterThan(0);
+        expect(src.indexOf("from('gym_member_links')")).toBeLessThan(door);
+      } else {
+        expect(src, `${file} must go through startWhatsAppCheckout`).not.toContain('openGymCheckout');
       }
       expect(src, `${file} must go through startWhatsAppCheckout`).not.toContain('initTransaction');
     }
@@ -732,6 +736,46 @@ describe('conversation upgrades', () => {
     const body = (await lastOutboundBody()) ?? '';
     expect(body).toMatch(/on hold/i);
     expect(body).not.toMatch(/expired/i);
+  });
+
+  describe('and a freeze', () => {
+    const day = (offset: number) => watDateISO(new Date(Date.now() + offset * 86_400_000));
+    const given = (columns: string) => asSuperuser((c) => c.query(
+      `update public.member_subscriptions set ${columns} where member_id = $1 and gym_id = $2`, [IDS.memberA, IDS.gymA],
+    ));
+    const answer = async (message: Partial<IncomingWhatsAppMessage>) => {
+      await send({ ...message, messageId: `wamid.UP-FREEZE-${++sent}` });
+      return (await lastOutboundBody()) ?? '';
+    };
+    const checkIn = { kind: 'list' as const, text: 'Check in', actionId: 'menu:checkin' };
+    let sent = 0;
+
+    beforeEach(() => seedContact(IDS.gymA));
+    afterEach(() => given('pause_start = null, pause_end = null, paused_at = null'));
+
+    // Once its last day went by during the freeze, it was called expired.
+    it('is on hold until the day they are back, even past the membership’s last day', async () => {
+      await given(`status = 'paused', start_date = '${day(-40)}', end_date = '${day(-1)}', pause_start = '${day(-10)}', pause_end = '${day(5)}'`);
+      for (const body of [await answer({ text: 'status' }), await answer(checkIn), await answer({ text: qrText('gym-a', IDS.gymA) })]) {
+        expect(body).toContain(`membership is on hold until ${fmtDate(day(5))}`);
+        expect(body).toMatch(/come back sooner/);
+        expect(body).not.toMatch(/expired|renew/i);
+      }
+      expect(await visits()).toEqual([]);
+    });
+
+    it.each([
+      ['asked for', `status = 'pause_requested', pause_start = '${day(-1)}', pause_end = '${day(9)}'`, 'You can train as usual while the gym decides.'],
+      ['booked', `pause_start = '${day(3)}', pause_end = '${day(9)}'`, `Your freeze runs from ${fmtDate(day(3))} until ${fmtDate(day(9))}. You can train as usual until it starts.`],
+    ])('that is only %s stops nobody', async (_how, columns, line) => {
+      await given(columns);
+      const status = await answer({ text: 'status' });
+      expect(status).toMatch(/Active/);
+      expect(status).toContain(line);
+      expect(await answer(checkIn)).toMatch(/scanning the QR/i);
+      await answer({ text: qrText('gym-a', IDS.gymA) });
+      expect(await visits()).toHaveLength(1);
+    });
   });
 
   it('still offers the door to a member in good standing', async () => {

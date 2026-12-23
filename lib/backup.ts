@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { toCsv } from '@/lib/csv';
 import { chunk } from '@/lib/reconcile-core';
+import { load } from '@/lib/load';
 import { readBoundedPages, type PageResult } from '@/lib/paged-query';
 import { backupFilename, EXCLUDED_TABLES } from '@/lib/backup-plan';
 
@@ -103,7 +104,7 @@ const PEOPLE_CHUNK = 150;
 // recorded in the manifest AND raised as a warning, so it is never silent.
 const MAX_ROWS = 50_000;
 
-export type BackupTableResult = { label: string; rows: number; truncated: boolean; error?: string };
+export type BackupTableResult = { label: string; rows: number; truncated: boolean; unreadable?: true };
 
 /**
  * Minimal shape of a PostgREST query builder, so the table name can be a
@@ -130,9 +131,14 @@ export type BackupArchive = {
   filename: string;
   rowCounts: Record<string, number>;
   tables: BackupTableResult[];
-  /** Tables that failed to read. The archive is still produced — a backup
-   *  missing one table beats no backup — but the manifest and the log say so. */
+  /** Tables that failed to read, in words for the gym. The archive is still
+   *  produced — a backup missing one table beats no backup — but the manifest,
+   *  Settings and the email say so. */
   failures: string[];
+  /** The same failures with the database's own text, for GymFlow's operators.
+   *  Never shown to a gym: "permission denied for table x" tells an owner
+   *  nothing, and it is about our system, not theirs. */
+  reasons: string[];
   /** Tables that were read but are incomplete (row cap hit). Not failures —
    *  the file is there and usable — but they travel the same channel, because
    *  "your payments file stops in March" is not something to find out later. */
@@ -166,7 +172,12 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
   const rowCounts: Record<string, number> = {};
   const tables: BackupTableResult[] = [];
   const failures: string[] = [];
+  const reasons: string[] = [];
   const warnings: string[] = [];
+  const failed = (what: string, e: unknown) => {
+    failures.push(`${what} could not be read`);
+    reasons.push(`${what}: ${(e as Error).message.replace(/^Export query failed: /, '')}`);
+  };
   // The link tables, held back until profiles has been read so their CSVs can
   // be written with the people in them rather than the ids alone.
   const people: { spec: (typeof TABLES)[number]; rows: Record<string, unknown>[] }[] = [];
@@ -187,9 +198,8 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
           return q.order('id', { ascending: false }).range(from, to) as PromiseLike<PageResult<Record<string, unknown>>>;
         }, MAX_ROWS));
       } catch (e) {
-        const message = (e as Error).message.replace(/^Export query failed: /, '');
-        tables.push({ label: spec.label, rows: 0, truncated: false, error: message });
-        failures.push(`${spec.label}: ${message}`);
+        tables.push({ label: spec.label, rows: 0, truncated: false, unreadable: true });
+        failed(spec.label, e);
         continue;
       }
       // Back to chronological for the reader: the file is opened in a
@@ -206,9 +216,8 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
       // thing to believe than "there was nothing here".
       files[`${spec.label}.csv`] = strToU8(rowsToCsv(rows) || '(no rows)');
     } catch (e) {
-      const msg = (e as Error).message;
-      tables.push({ label: spec.label, rows: 0, truncated: false, error: msg });
-      failures.push(`${spec.label}: ${msg}`);
+      tables.push({ label: spec.label, rows: 0, truncated: false, unreadable: true });
+      failed(spec.label, e);
     }
   }
 
@@ -235,7 +244,7 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
       // The link rows still get written below, ids only — a members file
       // without names beats no members file — but this is a failure, not a
       // footnote: the archive is missing the thing it exists to carry.
-      failures.push(`member and staff details: ${(e as Error).message}`);
+      failed('member and staff details', e);
     }
     for (const p of people) {
       const merged = p.rows.map((row) => {
@@ -250,17 +259,19 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
     }
   }
 
-  // The gym's own record — settings, branding, opening details. One row, so a
-  // restore knows what it is restoring into.
+  // The gym's own record — settings, branding, opening details. One row, and the
+  // third thing docs/RESTORE.md reloads: everything after it needs its id.
   try {
     // Through `loose` for the same reason as above: joining_fee and
     // day_pass_price are live columns the checked-in generated types predate.
-    const { data: gymRow } = await loose.from('gyms')
+    const { data: gymRow } = await load(loose.from('gyms')
       .select('id, name, slug, email, phone, address, city, state, description, tagline, joining_fee, day_pass_price, created_at')
-      .eq('id', gymId);
+      .eq('id', gymId));
     const row = (gymRow as Record<string, unknown>[] | null)?.[0];
     if (row) files['gym.csv'] = strToU8(rowsToCsv([row]));
-  } catch { /* the gym row is context, not the payload */ }
+  } catch (e) {
+    failed('gym details', e);
+  }
 
   const manifest = {
     gym: { id: gymId, name: gymName },
@@ -270,7 +281,7 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
       file: `${t.label}.csv`,
       rows: t.rows,
       ...(t.truncated ? { truncated_at: MAX_ROWS, kept: 'most recent' } : {}),
-      ...(t.error ? { error: t.error } : {}),
+      ...(t.unreadable ? { error: 'could not be read' } : {}),
     })),
     excluded: EXCLUDED_TABLES,
     note: 'Card details and bank account numbers are deliberately excluded — see "excluded" above.',
@@ -285,6 +296,7 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
     rowCounts,
     tables,
     failures,
+    reasons,
     warnings,
   };
 }

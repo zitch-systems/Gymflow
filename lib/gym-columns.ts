@@ -1,3 +1,5 @@
+import { UserError } from '@/lib/action-error';
+import { redactOperationalText } from '@/lib/operational-core';
 import type { Database } from '@/lib/database.types';
 
 // Since 20261211140100_gym_private_columns (and 20261211170300 for the billing
@@ -85,28 +87,38 @@ export const GYM_SETTLEMENT_COLUMNS =
 
 type RpcCapable = { rpc: (fn: never, args: never) => PromiseLike<{ data: unknown; error: unknown }> };
 
+/** The message is for whoever is looking at the screen; the cause goes to the log. */
+function unreadable(what: string, error: unknown): UserError {
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  console.error(`[gym] ${what} could not be read:`, redactOperationalText([code, message].filter(Boolean).join(' ') || error, 500));
+  return new UserError(`Could not load the gym’s ${what}. Please try again.`);
+}
+
 /** gym_private_settings for several gyms, keyed by gym id. Gyms the caller is
  *  not owner/manager of (and every gym, for a non-platform-admin) are simply
- *  absent from the map. An RPC error reads as an empty map. */
+ *  absent from the map. An RPC error THROWS. It used to read as an empty map,
+ *  which the screens took for real answers: the operator's gym list showed 0%
+ *  commission in a box they could save, and Settings told a connected gym it
+ *  had no payout account. */
 export async function readGymPrivateSettings(
   supabase: RpcCapable, gymIds: string[],
 ): Promise<Map<string, GymPrivateSettings>> {
   if (gymIds.length === 0) return new Map();
   const { data, error } = await supabase.rpc('gym_private_settings' as never, { p_gym_ids: gymIds } as never);
-  if (error) return new Map();
+  if (error) throw unreadable('payment settings', error);
   return new Map(((data as GymPrivateSettings[] | null) ?? []).map((r) => [r.id, r]));
 }
 
 /** gym_billing_status for several gyms, keyed by gym id. Gyms the caller does
  *  not work at in an admin-console role (and every gym, for a member) are
- *  absent from the map. Unlike readGymPrivateSettings this THROWS on an RPC
- *  error: the admin console gates on the result, and an empty answer must not
- *  be mistaken for "no billing state, let them in". */
+ *  absent from the map. An RPC error THROWS: the admin console gates on the
+ *  result, and an empty answer must not be mistaken for "no billing state, let
+ *  them in". */
 export async function readGymBillingStatus(
   supabase: RpcCapable, gymIds: string[],
 ): Promise<Map<string, GymBillingStatus>> {
   if (gymIds.length === 0) return new Map();
   const { data, error } = await supabase.rpc('gym_billing_status' as never, { p_gym_ids: gymIds } as never);
-  if (error) throw new Error('Could not load the gym’s billing status. Please retry.');
+  if (error) throw unreadable('billing status', error);
   return new Map(((data as GymBillingStatus[] | null) ?? []).map((r) => [r.id, r]));
 }

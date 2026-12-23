@@ -2,7 +2,11 @@
 
 import { revalidatePath } from 'next/cache';
 import { createHash } from 'node:crypto';
+import { actionError } from '@/lib/action-error';
+import { authErrorCode } from '@/lib/auth/auth-error';
+import { authUnreachable } from '@/lib/auth/unreachable';
 import { getUser, requirePlatformAdmin } from '@/lib/auth/dal';
+import { friendlyDbError } from '@/lib/db-error';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { createApiAuthClient } from '@/lib/gym-signup';
@@ -49,6 +53,7 @@ export async function submitAccountDeletion(_previous: DeletionState, formData: 
       if (allowed.some((value) => !value)) return { ok: false, error: 'Too many attempts. Please wait a few minutes and retry.' };
       ephemeral = createApiAuthClient();
       const { data, error } = await ephemeral.auth.signInWithPassword({ email, password });
+      if (authUnreachable(error) && authErrorCode(error) !== 'invalid_credentials') throw error;
       if (error || !data.user || !data.session) return { ok: false, error: 'We could not verify that email and password.' };
       // This is only a deletion request/status receipt. Never return tokens,
       // set browser cookies, create a staff proof, or grant any app access.
@@ -61,8 +66,8 @@ export async function submitAccountDeletion(_previous: DeletionState, formData: 
     return { ok: true, error: null, request, message: request
       ? request.status === 'completed' ? 'Account deletion was marked complete.' : 'Your account deletion request is saved.'
       : 'There is no account deletion request for this account.' };
-  } catch {
-    return { ok: false, error: 'Account deletion requests are temporarily unavailable. Please retry.' };
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'Account deletion requests are temporarily unavailable. Please retry.') };
   } finally {
     // Local scope revokes only the short-lived session created above. A staff
     // member's separate, fully verified browser session is never touched.
@@ -95,11 +100,11 @@ export async function reviewAccountDeletion(_previous: DeletionState, formData: 
       p_erasure_completed: erased, p_confirmation_sent: confirmed,
       p_completion_reference: reference || null, p_retention_summary: retention || null,
     } as never);
-    if (error) return { ok: false, error: 'The request could not be updated. No completion has been recorded.' };
+    if (error) return { ok: false, error: friendlyDbError(error, 'The request could not be updated. No completion has been recorded.') };
     if (data !== true) return { ok: false, error: 'This request changed while you were reviewing it. Reload the queue.' };
     revalidatePath('/superadmin/account-deletions');
     return { ok: true, error: null, message: 'Request status updated.' };
-  } catch {
-    return { ok: false, error: 'The request could not be updated. Please retry.' };
+  } catch (e) {
+    return { ok: false, error: actionError(e, 'The request could not be updated. Please retry.') };
   }
 }

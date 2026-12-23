@@ -189,7 +189,7 @@ export async function POST(req: NextRequest) {
       // mailing a dead address, which is the exact failure this route exists to
       // prevent. Page on it rather than letting it scroll past in the logs.
       console.error(`[resend/webhook] suppression write failed: ${error.message}`);
-      void captureServerEvent('resend webhook suppression write failed', { type, error: error.message });
+      void captureServerEvent('resend webhook suppression write failed', { event: type, source: 'resend', error: error.message });
     }
   }
 

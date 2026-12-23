@@ -38,7 +38,7 @@ export default function MembershipScreen() {
         subscription: current.subscription ? { ...current.subscription,
           ...(action === 'cancel_auto_renew' ? { auto_renew: false } : { status: 'pause_requested', pause_start: start || data.today, pause_end: end, pause_reason: reason }),
         } : null,
-        freeze: action === 'request_freeze' ? { ...current.freeze, can_request: false, unavailable_reason: 'Freeze requested — waiting for staff approval.' } : current.freeze,
+        freeze: action === 'request_freeze' ? { ...current.freeze, can_request: false, unavailable_reason: 'Freeze requested. You can train as usual while staff decide.' } : current.freeze,
       }));
       setNotice({ message: result.message || 'Your membership settings have been updated.', tone: 'success' });
       refresh();

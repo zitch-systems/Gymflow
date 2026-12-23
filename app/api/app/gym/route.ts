@@ -46,7 +46,6 @@ export async function GET(req: Request) {
       gym: { id: gym.id, name: gym.name, slug: gym.slug, brand_color: gym.brand_color, logo_url: gym.logo_url, member_code: gym.member_code },
     });
   } catch (e) {
-    console.error(`[app/gym] ${(e as Error).message}`);
-    return dataUnavailable();
+    return dataUnavailable(e);
   }
 }

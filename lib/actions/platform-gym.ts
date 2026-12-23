@@ -5,9 +5,11 @@ import { revalidatePath } from 'next/cache';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { saveExtra } from '@/lib/load';
 import { updateSubaccountCommission } from '@/lib/paystack';
 import { isPlanTier } from '@/lib/platform-plans';
 import { parseCommission, type CommissionMode } from '@/lib/commission-settings';
+import { fmtDate } from '@/lib/format';
 
 export type CommissionState = {
   ok: boolean;
@@ -115,7 +117,7 @@ export async function setGymCommission(_prev: CommissionState, formData: FormDat
     // Persisted, not just returned to this render — the reconciliation sweep
     // (lib/reconcile.ts reconcileGymSplits) finds this gym on its own from
     // here, without anyone re-opening the editor to reproduce the failure.
-    await db.from('gyms').update({ paystack_sync_error: r.error, paystack_sync_checked_at: new Date().toISOString() } as never).eq('id', gymId);
+    await saveExtra('that a gym’s Paystack split is out of step', db.from('gyms').update({ paystack_sync_error: r.error, paystack_sync_checked_at: new Date().toISOString() } as never).eq('id', gymId));
     return {
       ok: false, error: `Saved ${label} in GymFlow, but Paystack rejected the split change: ${r.error}`,
       ...echo, notSplitting: true,
@@ -124,7 +126,7 @@ export async function setGymCommission(_prev: CommissionState, formData: FormDat
 
   // The push landed — clear any out-of-sync flag a previous attempt left, so
   // the sweep (and anything else that reads it later) doesn't act on stale news.
-  await db.from('gyms').update({ paystack_sync_error: null, paystack_sync_checked_at: new Date().toISOString() } as never).eq('id', gymId);
+  await saveExtra('that a gym’s Paystack split is back in step', db.from('gyms').update({ paystack_sync_error: null, paystack_sync_checked_at: new Date().toISOString() } as never).eq('id', gymId));
   return {
     ok: true, error: null, ...echo,
     message: storedMode === 'fixed'
@@ -154,9 +156,12 @@ async function openGym(gymId: string) {
   if (!UUID_RE.test(gymId)) return { error: 'Missing gym.' as string, admin: null, db: null, gym: null };
   const admin = await requirePlatformAdmin();
   const db = createAdminClient();
-  const { data: gym } = await db.from('gyms')
+  const { data: gym, error } = await db.from('gyms')
     .select('id, name, status, subscription_status, subscription_plan, trial_ends_at')
     .eq('id', gymId).maybeSingle();
+  if (error) {
+    return { error: friendlyDbError(error, 'We couldn’t load this gym just now, so nothing was changed. Please try again.'), admin: null, db: null, gym: null };
+  }
   if (!gym) return { error: 'That gym no longer exists.' as string, admin: null, db: null, gym: null };
   return { error: null, admin, db, gym };
 }
@@ -233,7 +238,7 @@ export async function extendGymTrial(_prev: CommissionState, formData: FormData)
     values: { name: gym!.name, days, from: gym!.trial_ends_at ?? null, to: until },
   });
   revalidateGym(gymId);
-  return { ok: true, error: null, message: `Trial runs to ${until.slice(0, 10)}.` };
+  return { ok: true, error: null, message: `Trial runs to ${fmtDate(until)}.` };
 }
 
 // ── Subscription override ───────────────────────────────────────────────────

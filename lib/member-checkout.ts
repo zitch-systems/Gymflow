@@ -1,5 +1,7 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
+import { ourDbMessage } from '@/lib/db-error';
+import { redactOperationalText } from '@/lib/operational-core';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 // Paystack metadata is echoed from the checkout, not proof that our server
@@ -47,7 +49,11 @@ export async function reserveAutoRenewalCheckout(input: {
     p_days: input.durationDays, p_months: input.durationMonths,
     p_trainer: input.trainerAddon, p_plan_code: input.providerPlanCode,
   } as never);
-  if (error) return { ok: false, error: error.code === '22023' ? error.message : 'We couldn’t confirm your auto-renew settings. Please try again shortly.' };
+  if (error) {
+    const ours = ourDbMessage(error);
+    if (!ours) console.error('[member-checkout] auto-renew reservation failed:', error.code, redactOperationalText(error.message, 500));
+    return { ok: false, error: ours ?? 'We couldn’t confirm your auto-renew settings. Please try again shortly.' };
+  }
   const row = data as unknown as { created?: unknown; reference?: unknown; url?: unknown; state?: unknown } | null;
   if (!row || typeof row.created !== 'boolean' || typeof row.reference !== 'string' || typeof row.state !== 'string')
     return { ok: false, error: 'We couldn’t confirm your checkout. Please contact the gym before starting another.' };
@@ -61,6 +67,6 @@ export async function finishAutoRenewalInitialization(admin: ReturnType<typeof c
     p_reference: input.reference, p_url: input.url ?? null,
     p_definite_failure: input.definiteFailure === true, p_error: input.error ?? null,
   } as never);
-  if (error || data !== true) return false;
-  return true;
+  if (error) console.error('[member-checkout] auto-renew checkout could not be saved:', error.code, redactOperationalText(error.message, 500));
+  return !error && data === true;
 }

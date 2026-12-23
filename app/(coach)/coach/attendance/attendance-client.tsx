@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckCheck, Check, X } from 'lucide-react';
 import { markSession } from '@/lib/actions/instructor';
+import { callAction } from '@/lib/use-server-action';
 import { pendingAttendance, saveAttendance, type AttendanceStatus } from './attendance-requests';
 
 export type Session = { id: string; name: string; initial: string; time: string; status: string };
@@ -22,7 +23,7 @@ export function AttendanceClient({ sessions }: { sessions: Session[] }) {
     setMessage(null);
     start(async () => {
       try {
-        const result = await saveAttendance(selected, status, markSession);
+        const result = await saveAttendance(selected, status, (id, to) => callAction(() => markSession(id, to)));
         if (result.errors.length) setError(result.errors.join(' '));
         if (result.saved) setMessage(`${result.saved} session${result.saved === 1 ? '' : 's'} saved.`);
         router.refresh();

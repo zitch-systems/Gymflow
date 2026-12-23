@@ -4,7 +4,8 @@ import {
 } from 'lucide-react';
 import { requireStaff, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { fmtNaira, fmtDate, daysLeft, firstName, watNow } from '@/lib/format';
+import { load, loadAll } from '@/lib/load';
+import { fmtNaira, fmtDate, daysLeft, daysUntilDate, endsInPhrase, firstName, watNow } from '@/lib/format';
 import { parseGymReportingSummary, parseRosterPage, type ReportingRpcClient } from '@/lib/reporting';
 import { checkInMethodLabel } from '@/lib/method-labels';
 
@@ -23,16 +24,13 @@ export default async function AdminDashboard() {
   const supabase = await createClient();
 
   const rpc = supabase as unknown as ReportingRpcClient;
-  const [summaryRes, recentRes, expiringRes, { data: feed }, { data: schedules }] = await Promise.all([
+  const [summaryRes, recentRes, expiringRes, { data: feed }, { data: schedules }] = await loadAll([
     rpc.rpc('gym_reporting_summary', { p_gym_id: gym.id }),
     rpc.rpc('gym_member_roster', { p_gym_id: gym.id, p_filter: 'all', p_offset: 0, p_limit: 4 }),
     rpc.rpc('gym_member_roster', { p_gym_id: gym.id, p_filter: 'expiring', p_offset: 0, p_limit: 5 }),
     supabase.from('check_ins').select('member_id, check_in_method, checked_in_at').eq('gym_id', gym.id).order('checked_in_at', { ascending: false }).limit(3),
     supabase.from('class_schedules').select('id, start_time, room, classes(name, instructor, max_capacity)').eq('gym_id', gym.id).eq('is_active', true).eq('day_of_week', watNow().getUTCDay()).order('start_time', { ascending: true }), // day_of_week in WAT, not server UTC
   ]);
-  if (summaryRes.error) throw new Error(`gym_reporting_summary failed: ${summaryRes.error.message}`);
-  if (recentRes.error) throw new Error(`gym_member_roster failed: ${recentRes.error.message}`);
-  if (expiringRes.error) throw new Error(`gym_member_roster failed: ${expiringRes.error.message}`);
   const summary = parseGymReportingSummary(summaryRes.data);
   const recent = parseRosterPage(recentRes.data).rows;
   const expiring = parseRosterPage(expiringRes.data).rows;
@@ -51,7 +49,7 @@ export default async function AdminDashboard() {
   // ── Names for the check-in feed ──
   const feedIds = (feed ?? []).map((f) => f.member_id).filter(Boolean) as string[];
   const { data: profiles } = feedIds.length
-    ? await supabase.from('profiles').select('id, full_name, first_name, last_name, email').in('id', [...new Set(feedIds)])
+    ? await load(supabase.from('profiles').select('id, full_name, first_name, last_name, email').in('id', [...new Set(feedIds)]))
     : { data: [] as { id: string; full_name: string | null; first_name: string | null; last_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email || 'Member']));
 
@@ -71,8 +69,8 @@ export default async function AdminDashboard() {
     return {
       id: member.memberId, name, initial: initialOf(name), email: member.email ?? '—',
       plan: member.planName ?? '—', status,
-      renews: member.displayState === 'active' && member.endDate
-        ? (remaining <= 7 ? `in ${remaining} day${remaining === 1 ? '' : 's'}` : fmtDate(member.endDate))
+      ends: (member.displayState === 'active' || member.displayState === 'freeze_pending') && member.endDate
+        ? (remaining <= 7 ? endsInPhrase(daysUntilDate(member.endDate)) : fmtDate(member.endDate))
         : member.displayState === 'scheduled' && member.startDate ? `starts ${fmtDate(member.startDate)}` : '—',
       value: member.planPrice !== null ? fmtNaira(member.planPrice) : '—',
     };
@@ -159,14 +157,14 @@ export default async function AdminDashboard() {
               // 390px phone). Same wrapper the members page uses.
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
                 <table className="mtbl">
-                  <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Renews</th><th style={{ textAlign: 'right' }}>Value</th></tr></thead>
+                  <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Ends</th><th style={{ textAlign: 'right' }}>Value</th></tr></thead>
                   <tbody>
                     {memberRows.map((m) => (
                       <tr key={m.id}>
                         <td><Link href={`/admin/members/${m.id}`} className="who"><span className="gf-avatar gf-avatar-sm">{m.initial}</span><div><strong>{m.name}</strong><small>{m.email}</small></div></Link></td>
                         <td>{m.plan}</td>
                         <td><span className={`gf-badge ${m.status[0]}`}>{m.status[1]}</span></td>
-                        <td>{m.renews}</td>
+                        <td>{m.ends}</td>
                         <td className="naira" style={{ textAlign: 'right' }}>{m.value}</td>
                       </tr>
                     ))}
@@ -210,11 +208,10 @@ export default async function AdminDashboard() {
                 {expiring.map((e) => {
                   const nm = e.fullName || [e.firstName, e.lastName].filter(Boolean).join(' ') || e.email || 'Member';
                   const plan = e.planName ?? 'Membership';
-                  const left = e.endDate ? daysLeft(e.endDate) : 0;
                   return (
                     <div className="att-row" key={e.memberId}>
                       <span className="gf-avatar gf-avatar-sm">{initialOf(nm)}</span>
-                      <span className="att-meta"><strong>{nm}</strong><small>{plan} expires {left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`}</small></span>
+                      <span className="att-meta"><strong>{nm}</strong><small>{plan} ends {endsInPhrase(daysUntilDate(e.endDate))}</small></span>
                     </div>
                   );
                 })}

@@ -5,17 +5,26 @@
 
 export type TransferEventName = 'transfer.success' | 'transfer.failed' | 'transfer.reversed';
 
-type TransferGuard = {
-  event: string;
-  currentStatus: string;
+type TransferIds = {
   currentTransferCode: string | null;
   eventTransferCode: string | null;
+  /** Our own reference, saved before the transfer is sent. */
+  currentReference?: string | null;
+  eventReference?: string | null;
 };
+
+type TransferGuard = TransferIds & { event: string; currentStatus: string };
+
+/** Whether an event is about a different attempt from the one on the row. */
+export function isOtherTransferAttempt(ids: TransferIds): boolean {
+  return Boolean(ids.eventTransferCode && ids.currentTransferCode && ids.eventTransferCode !== ids.currentTransferCode)
+    || Boolean(ids.eventReference && ids.currentReference && ids.eventReference !== ids.currentReference);
+}
 
 /**
  * Whether a transfer event may move the current payout row.
  *
- * Paystack events can arrive late and out of order. A code from an older
+ * Paystack events can arrive late and out of order. An event from an older
  * attempt must never mutate a newer in-flight transfer, a late failure must not
  * demote a confirmed payment, and a reversal may reopen a paid row because the
  * bank returned the money.
@@ -23,16 +32,9 @@ type TransferGuard = {
 export function shouldApplyTransferEvent({
   event,
   currentStatus,
-  currentTransferCode,
-  eventTransferCode,
+  ...ids
 }: TransferGuard): boolean {
-  if (
-    eventTransferCode &&
-    currentTransferCode &&
-    eventTransferCode !== currentTransferCode
-  ) {
-    return false;
-  }
+  if (isOtherTransferAttempt(ids)) return false;
 
   switch (event as TransferEventName) {
     case 'transfer.success':

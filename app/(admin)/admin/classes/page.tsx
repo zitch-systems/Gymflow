@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { CalendarDays, Ticket, Gauge, Hourglass, CalendarX, Plus } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
+import { readBoundedPages } from '@/lib/paged-query';
 import { watNow } from '@/lib/format';
 import { rosterSessionDate } from '@/lib/class-dates';
 
@@ -37,22 +39,22 @@ export default async function AdminClasses({ searchParams }: { searchParams: Pro
   }
 
   const supabase = await createClient();
-  const { data: schedules, error: loadError } = await supabase
+  const { data: schedules } = await load(supabase
     .from('class_schedules')
     .select('id, day_of_week, start_time, room, class_id, classes(name, instructor, max_capacity)')
     .eq('gym_id', gym.id).eq('is_active', true)
-    .order('start_time', { ascending: true });
-
-  if (loadError) throw new Error('Could not load schedules. Please retry.');
+    .order('start_time', { ascending: true }));
 
   const scheduleIds = (schedules ?? []).map((s) => s.id);
-  const { data: bookings } = scheduleIds.length
-    ? await supabase.from('class_bookings').select('class_schedule_id, status, booking_date').eq('gym_id', gym.id).neq('status', 'cancelled').in('class_schedule_id', scheduleIds).gte('booking_date', today.toISOString().slice(0, 10))
-    : { data: [] as { class_schedule_id: string | null; status: string | null; booking_date: string | null }[] };
+  // Every upcoming booking, page by page: one read stops at 1,000 rows, which
+  // would leave a busy gym's later classes looking emptier than they are.
+  const { rows: bookings } = scheduleIds.length
+    ? await readBoundedPages((from, to) => supabase.from('class_bookings').select('id, class_schedule_id, status, booking_date').eq('gym_id', gym.id).neq('status', 'cancelled').in('class_schedule_id', scheduleIds).gte('booking_date', today.toISOString().slice(0, 10)).order('id').range(from, to), 20_000)
+    : { rows: [] };
   // Only each slot's current session counts. A booking row is reused week to
   // week, so a stale 'booked' row from a past week would otherwise fill today.
   const sessionBySchedule = new Map((schedules ?? []).map((s) => [s.id, rosterSessionDate(s.day_of_week, null, today)]));
-  const current = (bookings ?? []).filter((b) => b.class_schedule_id && b.booking_date === sessionBySchedule.get(b.class_schedule_id));
+  const current = bookings.filter((b) => b.class_schedule_id && b.booking_date === sessionBySchedule.get(b.class_schedule_id));
   // Confirmed seats fill the bar / fill-rate; waitlisted rows are tracked apart.
   const booked = current.filter((b) => b.status !== 'waitlisted');
   const waitlistCount = current.filter((b) => b.status === 'waitlisted').length;

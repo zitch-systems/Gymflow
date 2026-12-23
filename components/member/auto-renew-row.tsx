@@ -1,9 +1,9 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Repeat, Check, AlertCircle } from 'lucide-react';
 import { cancelAutoRenewSelf } from '@/lib/actions/member-billing';
 import type { ActionState } from '@/lib/actions/member-billing';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -11,7 +11,7 @@ const INIT: ActionState = { ok: false, error: null };
 // member has an active Paystack Subscription (auto_debit_enabled + a
 // subscription code). Nothing shown for one-off members.
 export function AutoRenewRow({ subId }: { subId: string | null }) {
-  const [state, action, pending] = useActionState(cancelAutoRenewSelf, INIT);
+  const [state, action, pending] = useServerAction(cancelAutoRenewSelf, INIT);
 
   if (!subId) return null;
   if (state.ok) {

@@ -15,6 +15,8 @@
 //      accounting export. Prefixing a tab makes it inert text while still
 //      reading correctly in the sheet.
 
+import { watDateISO } from '@/lib/format';
+
 /** Escape one value for a CSV cell: neutralise formulas, then quote if needed. */
 export function csvCell(v: unknown): string {
   const s = v == null ? '' : String(v);
@@ -44,5 +46,5 @@ export function csvFilename(prefix: string, gymName: string | null | undefined, 
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'gym';
-  return `${prefix}-${slug}-${onDate.toISOString().slice(0, 10)}.csv`;
+  return `${prefix}-${slug}-${watDateISO(onDate)}.csv`;
 }

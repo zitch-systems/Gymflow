@@ -20,13 +20,11 @@ export default function WalletScreen() {
   const maxMonth = Math.max(1, ...months.map((m) => m.amount));
   const membershipSummary = sub?.display_state === 'scheduled' && sub.start_date
     ? `Starts ${shortDate(sub.start_date)}`
-    : sub?.display_state === 'active' && sub.end_date
+    : (sub?.display_state === 'active' || sub?.display_state === 'freeze_pending') && sub.end_date
       ? `Covered through ${shortDate(sub.end_date)}`
       : sub?.display_state === 'frozen'
         ? 'Membership frozen'
-        : sub?.display_state === 'freeze_pending'
-          ? 'Freeze pending'
-          : 'No active membership';
+        : 'No active membership';
 
   return (
     <Screen refreshing={refreshing} onRefresh={refresh}>
@@ -78,7 +76,7 @@ export default function WalletScreen() {
           icon={<Ionicons name="card-outline" size={18} color={c.brand} />}
           title="Renew or change plan"
           subtitle={sub?.plan_name
-            ? `${sub.plan_name} · ${membershipSummary.toLowerCase()}`
+            ? `${sub.plan_name} · ${membershipSummary.charAt(0).toLowerCase()}${membershipSummary.slice(1)}`
             : 'Pick a plan to start training'}
           right={<Ionicons name="chevron-forward" size={18} color={c.textMuted} />}
           onPress={() => router.push('/renew')}

@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { load, save, saveExtra } from '@/lib/load';
 import { canonicalWaId, inboundWaId, waIdToLocal, phoneVariants } from '@/lib/whatsapp/phone';
 import type { Database } from '@/lib/database.types';
 
@@ -39,6 +40,9 @@ const CONTACT_COLS =
  *
  * It grants read access to membership state only. Anything that spends money or
  * changes credentials still goes through the Flow with a password.
+ *
+ * Throws when it can't find out who this is. A failed look-up used to read as "a
+ * number we don't know", and a member was asked for their gym's code.
  */
 export async function upsertContact(
   admin: Admin,
@@ -47,8 +51,8 @@ export async function upsertContact(
   const waId = inboundWaId(params.waId);
   if (!waId) return null;
 
-  const { data: existing } = await admin
-    .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', waId).maybeSingle();
+  const { data: existing } = await load(admin
+    .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', waId).maybeSingle());
 
   const now = new Date().toISOString();
 
@@ -72,8 +76,10 @@ export async function upsertContact(
         if (!contact.active_gym_id && found.gymId) patch.active_gym_id = found.gymId;
       }
     }
-    const { data: updated } = await admin
+    const { data: updated, error } = await admin
       .from('whatsapp_contacts').update(patch as never).eq('id', contact.id).select(CONTACT_COLS).maybeSingle();
+    // The message can still be answered from the row we have.
+    if (error) console.error('[whatsapp/contacts] contact not updated:', error.message);
     return (updated as WhatsAppContact | null) ?? contact;
   }
 
@@ -94,10 +100,11 @@ export async function upsertContact(
   // SELECT and INSERT; the unique index turns that into 23505 and we simply
   // read the winner's row.
   if (error?.code === '23505') {
-    const { data: raced } = await admin
-      .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', waId).maybeSingle();
+    const { data: raced } = await load(admin
+      .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', waId).maybeSingle());
     return (raced as WhatsAppContact | null) ?? null;
   }
+  if (error) throw new Error(`could not save the contact: ${error.message}`);
   return (created as WhatsAppContact | null) ?? null;
 }
 
@@ -116,8 +123,8 @@ export async function findProfileByWaId(
   const local = waIdToLocal(waId);
   const variants = local ? phoneVariants(local) : [`+${waId}`, waId];
 
-  const { data: profiles } = await admin
-    .from('profiles').select('id').in('phone', variants).limit(2);
+  const { data: profiles } = await load(admin
+    .from('profiles').select('id').in('phone', variants).limit(2));
   const rows = (profiles as { id: string }[] | null) ?? [];
   // Two profiles sharing a phone number is a data problem, not something to
   // resolve by coin flip — linking the wrong one would expose one member's
@@ -131,10 +138,10 @@ export async function findProfileByWaId(
 
 /** The gyms this member is actively linked to. */
 export async function activeGymIds(admin: Admin, profileId: string): Promise<string[]> {
-  const { data } = await admin
+  const { data } = await load(admin
     .from('gym_member_links').select('gym_id')
     .or(`member_id.eq.${profileId},user_id.eq.${profileId}`)
-    .eq('is_active', true);
+    .eq('is_active', true));
   const ids = ((data as { gym_id: string | null }[] | null) ?? [])
     .map((r) => r.gym_id)
     .filter((id): id is string => Boolean(id));
@@ -156,7 +163,7 @@ export async function linkContact(
   params: { profileId: string; gymId: string | null },
 ): Promise<void> {
   const now = new Date().toISOString();
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update({
       profile_id: params.profileId,
@@ -165,7 +172,7 @@ export async function linkContact(
       autolink_blocked_profile_id: null,
       updated_at: now,
     })
-    .eq('id', contactId);
+    .eq('id', contactId));
   if (params.gymId) await touchContactGym(admin, contactId, params.gymId);
 }
 
@@ -192,17 +199,17 @@ export async function unlinkContact(
     profile_id: null, verified_at: null, updated_at: new Date().toISOString(),
   };
   if (contact.profile_id) patch.autolink_blocked_profile_id = contact.profile_id;
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update(patch as never)
-    .eq('id', contact.id);
+    .eq('id', contact.id));
 }
 
 export async function setActiveGym(admin: Admin, contactId: string, gymId: string): Promise<void> {
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update({ active_gym_id: gymId, updated_at: new Date().toISOString() })
-    .eq('id', contactId);
+    .eq('id', contactId));
 }
 
 /**
@@ -215,19 +222,24 @@ export async function setActiveGym(admin: Admin, contactId: string, gymId: strin
  */
 export async function touchContactGym(admin: Admin, contactId: string, gymId: string): Promise<boolean> {
   const now = new Date().toISOString();
-  const { data: inserted } = await admin
+  const { data: inserted, error } = await admin
     .from('whatsapp_contact_gyms')
     .upsert(
       { contact_id: contactId, gym_id: gymId, first_seen_at: now, last_seen_at: now },
       { onConflict: 'contact_id,gym_id', ignoreDuplicates: true },
     )
     .select('contact_id');
+  if (error) {
+    // Only the staff inbox reads this. The member still gets their answer.
+    console.error('[whatsapp/contacts] contact not added to the gym’s inbox:', error.message);
+    return false;
+  }
   if ((inserted as unknown[] | null)?.length) return true;
-  await admin
+  await saveExtra('when a contact last wrote to a gym', admin
     .from('whatsapp_contact_gyms')
     .update({ last_seen_at: now })
     .eq('contact_id', contactId)
-    .eq('gym_id', gymId);
+    .eq('gym_id', gymId));
   return false;
 }
 
@@ -243,36 +255,36 @@ export async function patchState(
 ): Promise<Record<string, unknown>> {
   const next = { ...(contact.state ?? {}), ...patch };
   for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k];
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update({ state: next as never, updated_at: new Date().toISOString() })
-    .eq('id', contact.id);
+    .eq('id', contact.id));
   return next;
 }
 
 export async function clearState(admin: Admin, contactId: string): Promise<void> {
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update({ state: {}, updated_at: new Date().toISOString() })
-    .eq('id', contactId);
+    .eq('id', contactId));
 }
 
 export async function setOptIn(admin: Admin, contactId: string, optedIn: boolean): Promise<void> {
-  await admin
+  await save(admin
     .from('whatsapp_contacts')
     .update({
       opted_in: optedIn,
       opted_out_at: optedIn ? null : new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .eq('id', contactId);
+    .eq('id', contactId));
 }
 
 export async function contactByWaId(admin: Admin, waId: string): Promise<WhatsAppContact | null> {
   const canonical = inboundWaId(waId);
   if (!canonical) return null;
-  const { data } = await admin
-    .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', canonical).maybeSingle();
+  const { data } = await load(admin
+    .from('whatsapp_contacts').select(CONTACT_COLS).eq('wa_id', canonical).maybeSingle());
   return (data as WhatsAppContact | null) ?? null;
 }
 
@@ -291,10 +303,10 @@ export async function contactForProfile(
   // profile_id is not unique (a member can sign in from two numbers), so take
   // the most recently active one rather than letting maybeSingle() error out
   // and silently fall through to the phone match.
-  const { data } = await admin
+  const { data } = await load(admin
     .from('whatsapp_contacts').select(CONTACT_COLS).eq('profile_id', profileId)
     .order('last_inbound_at', { ascending: false, nullsFirst: false })
-    .limit(1).maybeSingle();
+    .limit(1).maybeSingle());
   if (data) return data as WhatsAppContact;
   const waId = canonicalWaId(phone ?? '');
   if (!waId) return null;

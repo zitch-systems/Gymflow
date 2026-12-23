@@ -1,6 +1,7 @@
 import { Wallet, ScanLine, Users, CreditCard } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { fmtNaira } from '@/lib/format';
 import { parseGymReportingSummary, type ReportingRpcClient } from '@/lib/reporting';
 
@@ -18,9 +19,8 @@ export default async function AdminAnalytics() {
   const { gym } = await requireStaff(FINANCE_ROLES);
   const supabase = await createClient();
 
-  const result = await (supabase as unknown as ReportingRpcClient)
-    .rpc('gym_reporting_summary', { p_gym_id: gym.id });
-  if (result.error) throw new Error(`gym_reporting_summary failed: ${result.error.message}`);
+  const result = await load((supabase as unknown as ReportingRpcClient)
+    .rpc('gym_reporting_summary', { p_gym_id: gym.id }));
   const summary = parseGymReportingSummary(result.data);
 
   // The SQL summary selects one deterministic current row per active roster

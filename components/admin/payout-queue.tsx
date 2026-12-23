@@ -1,8 +1,8 @@
 'use client';
 
-import { useActionState } from 'react';
 import { AlertCircle, Check, Send, X } from 'lucide-react';
 import { payPayout, rejectPayout, type ActionState } from '@/lib/actions/payouts';
+import { useNewest, useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -17,9 +17,9 @@ export type QueuedPayout = {
 };
 
 function Row({ p }: { p: QueuedPayout }) {
-  const [pay, payAction, payPending] = useActionState(payPayout, INIT);
-  const [rej, rejAction, rejPending] = useActionState(rejectPayout, INIT);
-  const fb = [pay, rej].find((s) => s.error) ?? [pay, rej].find((s) => s.message);
+  const [pay, payAction, payPending] = useServerAction(payPayout, INIT);
+  const [rej, rejAction, rejPending] = useServerAction(rejectPayout, INIT);
+  const fb = useNewest(pay, rej);
   const inTransit = p.status === 'approved';
 
   return (
@@ -52,7 +52,7 @@ function Row({ p }: { p: QueuedPayout }) {
           )}
         </td>
       </tr>
-      {fb && (fb.error || fb.message) && (
+      {(fb.error || fb.message) && (
         <tr><td colSpan={3}>
           <p className={`act-fb ${fb.error ? 'err' : 'ok'}`} style={{ margin: '4px 0' }} aria-live="polite">
             {fb.error ? <AlertCircle size={14} strokeWidth={2} /> : <Check size={14} strokeWidth={2.5} />} {fb.error ?? fb.message}

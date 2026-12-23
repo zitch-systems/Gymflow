@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Bell, Wallet, Repeat, CreditCard, ChevronRight, ArrowDownLeft, Receipt } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll, loadExtra } from '@/lib/load';
 import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
 import { memberSpend } from '@/lib/member-spend';
 import { membershipDisplayState } from '@/lib/membership-display';
@@ -14,25 +15,22 @@ export default async function WalletPage() {
   const { user, gym } = await requireMember();
   const supabase = await createClient();
 
-  const [{ data: payments, error: paymentError }, { data: sub, error: subscriptionError }, { data: cards, error: cardError }, { count: unread }] = await Promise.all([
+  const [{ data: payments }, { data: sub }, { total: totalSpent, months, thisMonth }, savedCards, unread] = await loadAll([
     supabase.from('payments')
       .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id')
       .eq('member_id', user.id).eq('gym_id', gym.id)
       .order('payment_date', { ascending: false }).limit(40),
     supabase.from('member_subscriptions')
-      .select('start_date, end_date, plan_id, status, membership_plans(name)')
+      .select('start_date, end_date, plan_id, status, auto_debit_enabled, membership_plans(name)')
       .eq('member_id', user.id).eq('gym_id', gym.id).in('status', ['active', 'past_due', 'paused', 'pause_requested'])
       .order('end_date', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('saved_cards')
+    memberSpend(supabase, user.id, gym.id),
+    loadExtra('the saved cards', supabase.from('saved_cards')
       .select('id, brand, last4, exp_month, exp_year, bank, is_default')
       .eq('member_id', user.id).eq('gym_id', gym.id).eq('is_active', true)
-      .order('is_default', { ascending: false }),
-    supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
+      .order('is_default', { ascending: false })),
+    loadExtra('the unread count', supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)),
   ]);
-  if (paymentError || subscriptionError) throw new Error('Your membership and payments could not be loaded. Please try again.');
-  const { total: totalSpent, months, thisMonth } = await memberSpend(supabase, user.id, gym.id).catch(() => {
-    throw new Error('Your membership and payments could not be loaded. Please try again.');
-  });
 
   const eff = (p: { payment_date: string | null; created_at: string | null }) => p.payment_date ?? p.created_at;
   const txns = payments ?? [];
@@ -41,16 +39,15 @@ export default async function WalletPage() {
     status: sub.status, startDate: sub.start_date, daysRemaining: remaining, today: watDateISO(),
   }) : null;
   const planName = (sub as unknown as { membership_plans: { name: string } | null })?.membership_plans?.name ?? null;
-  const unreadCount = unread ?? 0;
+  const unreadCount = unread?.count ?? 0;
+  const cards = savedCards?.data ?? [];
   const membershipSummary = displayState === 'scheduled'
     ? `Starts ${fmtDate(sub!.start_date)}`
-    : displayState === 'active'
-      ? `Renews ${fmtDate(sub!.end_date)}`
+    : displayState === 'active' || displayState === 'freeze_pending'
+      ? `${sub!.auto_debit_enabled ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}`
       : displayState === 'frozen'
         ? 'Membership frozen'
-        : displayState === 'freeze_pending'
-          ? 'Freeze pending'
-          : 'No active membership';
+        : 'No active membership';
 
   const max = Math.max(1, ...months.map((m) => m.amount));
 
@@ -64,7 +61,7 @@ export default async function WalletPage() {
       </div>
 
       <div className="wcard">
-        <div className="wlabel"><Wallet strokeWidth={1.9} /> Net spent · recent payments</div>
+        <div className="wlabel"><Wallet strokeWidth={1.9} /> Net spent</div>
         <div className="wbal">{fmtNaira(totalSpent)}</div>
         <div className="wnext"><Repeat strokeWidth={1.9} /> {membershipSummary}</div>
         <div className="wbtns">
@@ -96,7 +93,7 @@ export default async function WalletPage() {
 
       <div className="sect-t">Payment methods</div>
       <div className="group">
-        {(cards ?? []).length > 0 ? (cards ?? []).map((c) => (
+        {cards.length > 0 ? cards.map((c) => (
           <div className="method" key={c.id}>
             <span className={`brandmark ${(c.brand ?? '').toLowerCase().includes('master') ? 'mc' : 'visa'}`}>{(c.brand ?? 'CARD').slice(0, 4).toUpperCase()}</span>
             <div className="m"><strong>•••• •••• •••• {c.last4 ?? '????'}</strong><small>Expires {c.exp_month ?? '--'}/{c.exp_year ?? '--'}{c.is_default ? ' · default' : ''}</small></div>
@@ -105,7 +102,7 @@ export default async function WalletPage() {
         )) : (
           <div className="row" style={{ padding: '14px 0' }}>
             <span className="ic" style={{ background: 'var(--gf-elevated)', color: 'var(--gf-text-secondary)' }}><CreditCard strokeWidth={1.9} /></span>
-            <div className="m"><strong>{cardError ? 'Saved cards unavailable' : 'No saved cards'}</strong><small>Choose your payment method securely at Paystack checkout.</small></div>
+            <div className="m"><strong>{savedCards ? 'No saved cards' : 'Saved cards unavailable'}</strong><small>Choose your payment method securely at Paystack checkout.</small></div>
           </div>
         )}
       </div>

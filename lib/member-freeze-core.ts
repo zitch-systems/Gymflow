@@ -1,8 +1,11 @@
 import 'server-only';
+import { UserError } from '@/lib/action-error';
 import type { AppSupabase } from '@/lib/api-app';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { redactOperationalText } from '@/lib/operational-core';
 import { fmtDate, watDateISO } from '@/lib/format';
+import { bookedFreeze } from '@/lib/membership-display';
 import { getContact, getGymStaffEmails } from '@/lib/email/recipients';
 import { platformAppUrl, sendPlatformEmail } from '@/lib/email/send';
 import { freezeRequested } from '@/lib/email/templates/platform';
@@ -29,6 +32,23 @@ export function memberFreezeWindow(startValue: unknown, endValue: unknown, today
   return { start, end } as const;
 }
 
+type FreezeableSub = { status: string | null; start_date: string | null; end_date: string | null; pause_start: string | null; pause_end: string | null };
+
+/** Why this member can't ask for a freeze right now, in words for them, or null
+ *  when they can. The profile page, the app and the request itself all go by it. */
+export function freezeUnavailable(sub: FreezeableSub | null, gym: Pick<Gym, 'member_freeze_enabled'>, today = watDateISO()): string | null {
+  if (!sub) return 'No active membership to freeze.';
+  if (sub.status === 'paused') return 'Your membership is frozen. Contact the gym to resume.';
+  if (!sub.end_date || sub.end_date < today) return 'Your membership has ended. Renew it first.';
+  if (sub.status === 'pause_requested') return 'Freeze requested. You can train as usual while staff decide.';
+  if (bookedFreeze(sub)) return 'Your freeze is booked. You can train as usual until it starts. Contact the gym to change it.';
+  if (gym.member_freeze_enabled === false) return 'Your gym doesn’t offer self-service freezes. Ask staff for help.';
+  if (sub.status !== 'active') return 'Resolve your membership payment before requesting a freeze.';
+  if (sub.start_date && sub.start_date > today) return 'You can request a freeze once your membership starts.';
+  if (daysBetween(today, sub.end_date) < 7) return 'Your membership has too little time left to freeze. Renew first.';
+  return null;
+}
+
 /** Read with the authenticated caller's client; never return provider credentials. */
 export async function memberMembershipState(supabase: AppSupabase, userId: string, gym: Gym) {
   const { data: sub, error } = await supabase.from('member_subscriptions')
@@ -36,17 +56,9 @@ export async function memberMembershipState(supabase: AppSupabase, userId: strin
     .eq('member_id', userId).eq('gym_id', gym.id)
     .in('status', ['active', 'pause_requested', 'paused', 'past_due'])
     .order('end_date', { ascending: false }).limit(1).maybeSingle();
-  if (error) throw new Error('Membership could not be loaded. Please try again.');
+  if (error) throw new UserError('Membership could not be loaded. Please try again.');
   const today = watDateISO();
-  const enabled = gym.member_freeze_enabled !== false;
-  let unavailable: string | null = null;
-  if (!sub) unavailable = 'No active membership to freeze.';
-  else if (sub.status === 'pause_requested') unavailable = 'Freeze requested — waiting for staff approval.';
-  else if (sub.status === 'paused') unavailable = 'Your membership is frozen. Contact the gym to resume.';
-  else if (!enabled) unavailable = 'Your gym doesn’t offer self-service freezes. Ask staff for help.';
-  else if (sub.status !== 'active') unavailable = 'Resolve your membership payment before requesting a freeze.';
-  else if (sub.start_date && sub.start_date > today) unavailable = 'You can request a freeze once your membership starts.';
-  else if (!sub.end_date || daysBetween(today, sub.end_date) < 7) unavailable = 'Your membership has too little time left to freeze. Renew first.';
+  const unavailable = freezeUnavailable(sub, gym, today);
   return {
     today,
     gym: { id: gym.id, name: gym.name },
@@ -55,7 +67,7 @@ export async function memberMembershipState(supabase: AppSupabase, userId: strin
       pause_start: sub.pause_start, pause_end: sub.pause_end, pause_reason: sub.pause_reason,
       auto_renew: sub.auto_debit_enabled === true,
     } : null,
-    freeze: { enabled, can_request: unavailable === null, unavailable_reason: unavailable },
+    freeze: { enabled: gym.member_freeze_enabled !== false, can_request: unavailable === null, unavailable_reason: unavailable },
   };
 }
 
@@ -76,7 +88,7 @@ export async function requestMemberFreeze(
   // renewal must not be overwritten, and repeated requests must send one notice.
   let update = admin.from('member_subscriptions')
     .update({ status: 'pause_requested', pause_start: win.start, pause_end: win.end, pause_reason: reason || null })
-    .eq('id', sub.id).eq('gym_id', gym.id).eq('member_id', userId).eq('status', 'active').eq('end_date', sub.end_date);
+    .eq('id', sub.id).eq('gym_id', gym.id).eq('member_id', userId).eq('status', 'active').is('pause_start', null).eq('end_date', sub.end_date);
   update = sub.start_date ? update.eq('start_date', sub.start_date) : update.is('start_date', null);
   const { data: saved, error } = await update.select('id').maybeSingle();
   if (error) return { ok: false, error: 'Your freeze request could not be saved. Please try again.' };
@@ -91,7 +103,10 @@ export async function requestMemberFreeze(
         ...freezeRequested({ gymName: gym.name, memberName: me?.fullName?.trim() || me?.email || 'A member',
           startDate: fmtDate(win.start), endDate: fmtDate(win.end), reason: reason || null,
           reviewUrl: platformAppUrl(`/admin/members/${userId}`) }) });
-    } catch { /* A notice failure must not undo a saved request. */ }
+    } catch (e) {
+      // A notice failure must not undo a saved request.
+      console.error('[freeze] staff could not be told by email:', redactOperationalText((e as Error).message, 300));
+    }
   }
-  return { ok: true, error: null, message: 'Freeze requested. Staff will review shortly.' };
+  return { ok: true, error: null, message: 'Freeze requested. Staff will review it shortly, and you can train as usual until then.' };
 }

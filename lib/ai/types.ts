@@ -70,7 +70,6 @@ export type GymAiSettings = {
   temperature: number;
   max_tokens: number;
   enabled: boolean;
-  handoff_keywords: string[];
   monthly_token_cap: number;
   tokens_used_this_month: number;
   usage_period_start: string;

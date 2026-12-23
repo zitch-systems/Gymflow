@@ -1,11 +1,12 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { MessageCircle, Bot, QrCode, Power, Users, AlertTriangle } from 'lucide-react';
 import { setGymChannelFlag, type ChannelState } from '@/lib/actions/platform-whatsapp';
 import { formatWaId } from '@/lib/whatsapp/phone';
 import { ROOT_DOMAIN } from '@/lib/tenant';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ChannelState = { ok: false, error: null };
 
@@ -40,19 +41,19 @@ export type GymChannelRow = {
   pendingIntents: number;
 };
 
-export function WhatsAppConsole({ gyms, env, businessNumber, totals }: {
+export function WhatsAppConsole({ gyms, env, businessNumber, totals, tooManyToCount }: {
   gyms: GymChannelRow[];
   env: EnvStatus;
   businessNumber: string | null;
-  totals: { messagesAllTime: number; inbound7d: number };
+  totals: { contacts: number; linkedContacts: number; messagesAllTime: number; inbound7d: number };
+  /** The per-gym counts stop short: there are more rows than the page reads. */
+  tooManyToCount: boolean;
 }) {
   const [onlyLive, setOnlyLive] = useState(false);
 
   const missing = ENV_ITEMS.filter((i) => !env[i.key]);
   const liveGyms = gyms.filter((g) => g.enabled).length;
   const aiGyms = gyms.filter((g) => g.aiEnabled).length;
-  const contacts = gyms.reduce((n, g) => n + g.contacts, 0);
-  const linked = gyms.reduce((n, g) => n + g.linkedContacts, 0);
   const shown = onlyLive ? gyms.filter((g) => g.enabled) : gyms;
 
   return (
@@ -82,8 +83,8 @@ export function WhatsAppConsole({ gyms, env, businessNumber, totals }: {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
         <Kpi label="Gyms live" value={`${liveGyms}/${gyms.length}`} sub="Members can reach them here" />
         <Kpi label="Assistant on" value={String(aiGyms)} sub="Answering free text, not just the menu" />
-        <Kpi label="Contacts" value={String(contacts)} sub={`${linked} linked to an account`} />
-        <Kpi label="Messages" value={String(totals.messagesAllTime)} sub={`${totals.inbound7d} inbound in 7 days`} />
+        <Kpi label="Contacts" value={totals.contacts.toLocaleString('en-NG')} sub={`${totals.linkedContacts.toLocaleString('en-NG')} linked to an account`} />
+        <Kpi label="Messages" value={totals.messagesAllTime.toLocaleString('en-NG')} sub={`${totals.inbound7d.toLocaleString('en-NG')} inbound in 7 days`} />
       </div>
 
       <div className="grid2 g-side">
@@ -92,6 +93,7 @@ export function WhatsAppConsole({ gyms, env, businessNumber, totals }: {
           <div className="panel-desc">
             Per-gym switches on the shared number. A gym with no settings of its own runs on the defaults shown here —
             channel on, assistant off — and its owner can change the rest from their own WhatsApp tab.
+            {tooManyToCount && ' There are too many contacts or messages to count per gym here, so some of the numbers below are too low.'}
           </div>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, fontSize: '0.82rem', cursor: 'pointer' }}>
@@ -133,7 +135,7 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub: string 
 }
 
 function GymRow({ g }: { g: GymChannelRow }) {
-  const [state, action, pending] = useActionState(setGymChannelFlag, INIT);
+  const [state, action, pending] = useServerAction(setGymChannelFlag, INIT);
 
   const flag = (name: 'enabled' | 'ai_enabled' | 'qr_checkin_enabled', on: boolean, label: string, Icon: typeof Power) => (
     <form action={action} style={{ display: 'inline' }}>

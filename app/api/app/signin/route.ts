@@ -2,6 +2,8 @@ import { createApiAuthClient, resolveGymByCode } from '@/lib/gym-signup';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { readJson, dataUnavailable, json, corsPreflight, sessionPayload, planLocked } from '@/lib/api-app';
 import { gymCanUse } from '@/lib/entitlements';
+import { authErrorCode, friendlyAuthError } from '@/lib/auth/auth-error';
+import { authUnreachable } from '@/lib/auth/unreachable';
 import { twoFactorRequiredForUser } from '@/lib/auth/two-factor';
 
 export const dynamic = 'force-dynamic';
@@ -50,7 +52,20 @@ export async function POST(req: Request) {
 
     const auth = createApiAuthClient();
     const { data, error } = await auth.auth.signInWithPassword({ email, password });
-    if (error || !data.session || !data.user) return json({ error: 'Wrong email or password.' }, 401);
+    if (error) {
+      const refusal = authErrorCode(error);
+      if (refusal === 'invalid_credentials') return json({ error: 'Wrong email or password.' }, 401);
+      // Right password, so this tells a stranger nothing. "Wrong email or
+      // password" sent new members off to reset a password that was correct.
+      if (refusal === 'email_not_confirmed') {
+        return json({ error: 'Your email isn’t confirmed yet. Open the link we emailed you (check spam too), then sign in.', code: 'unconfirmed' }, 403);
+      }
+      return json(
+        { error: friendlyAuthError(error, 'We couldn’t sign you in. Please try again.'), code: 'retryable' },
+        authUnreachable(error) ? 503 : 401,
+      );
+    }
+    if (!data.session || !data.user) return dataUnavailable('sign-in returned no session');
 
     // An account that owes a second factor does not get a session here.
     //
@@ -91,7 +106,7 @@ export async function POST(req: Request) {
       .maybeSingle();
     if (linkError) {
       await auth.auth.signOut({ scope: 'local' });
-      return dataUnavailable();
+      return dataUnavailable(linkError);
     }
     if (!existingLink) {
       await auth.auth.signOut({ scope: 'local' });
@@ -103,7 +118,7 @@ export async function POST(req: Request) {
       user: { id: data.user.id, email: data.user.email ?? email },
       session: sessionPayload(data.session),
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

@@ -1,5 +1,6 @@
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { loadAll } from '@/lib/load';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { AiConsole, type ProviderCard } from './ai-client';
 
@@ -22,7 +23,7 @@ export default async function SuperAi() {
   // column-level grant, and this page needs to know whether a key exists (never
   // what it is — the boolean below is all that leaves the server).
   const db = createAdminClient();
-  const [{ data: providerRows }, { data: gymAi }] = await Promise.all([
+  const [{ data: providerRows }, { data: gymAi }] = await loadAll([
     db.from('ai_providers')
       .select('slug, name, base_url, default_model, models, enabled, docs_url, api_key_encrypted, updated_at')
       .order('sort_order', { ascending: true }),

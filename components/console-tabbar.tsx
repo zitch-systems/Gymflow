@@ -28,10 +28,12 @@ export type ConsoleTab = {
   dot?: boolean;
 };
 
-export function ConsoleTabBar({ tabs, moreOpen, onMore }: {
+export function ConsoleTabBar({ tabs, moreOpen, moreDot = false, onMore }: {
   tabs: ConsoleTab[];
   /** Drawer open state — mirrored on the More button (aria-expanded + active tint). */
   moreOpen: boolean;
+  /** Attention dot: something is waiting behind an item in the drawer. */
+  moreDot?: boolean;
   onMore: () => void;
 }) {
   const pathname = usePathname() ?? '';
@@ -67,6 +69,7 @@ export function ConsoleTabBar({ tabs, moreOpen, onMore }: {
       >
         <Menu strokeWidth={1.9} />
         More
+        {moreDot && <span className="nav-dot" aria-hidden="true" />}
       </button>
     </nav>
   );

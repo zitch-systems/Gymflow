@@ -4,7 +4,6 @@ import type { Route } from 'next';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
-import { signOut } from '@/lib/auth/actions';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { GymSwitcher } from '@/components/gym-switcher';
 import { useMobileNav, NavBurger, NavBackdrop } from '@/components/mobile-nav';
@@ -13,6 +12,7 @@ import {
   CalendarCheck, CalendarDays, Users, ClipboardCheck, Wallet, Banknote, Settings, LogOut,
 } from 'lucide-react';
 import { LogoMark } from '@/components/ui/logo';
+import { SignOutForm } from '@/components/ui/sign-out-form';
 
 const NAV: { href: Route; label: string; icon: LucideIcon }[] = [
   { href: '/coach', label: 'Today', icon: CalendarCheck },
@@ -76,11 +76,11 @@ export function CoachShell({ children, gymName, userName, userInitial, sharePct,
               <div style={{ fontFamily: 'var(--gf-font-display)', fontSize: '0.8125rem', fontWeight: 600 }}>{userName}</div>
               <div style={{ fontSize: '0.68rem', color: 'var(--gf-text-muted)' }}>{sharePct != null ? `${sharePct}% revenue share` : 'Instructor'}</div>
             </div>
-            <form action={signOut}>
+            <SignOutForm>
               <button type="submit" className="icon-btn" style={{ width: 32, height: 32 }} title="Sign out" aria-label="Sign out">
                 <LogOut size={16} strokeWidth={1.75} />
               </button>
-            </form>
+            </SignOutForm>
           </div>
         </div>
       </aside>

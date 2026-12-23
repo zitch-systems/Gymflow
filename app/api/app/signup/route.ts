@@ -1,5 +1,9 @@
 import { createApiAuthClient, resolveGymByCode, provisionMember } from '@/lib/gym-signup';
+import { randomUUID } from 'node:crypto';
 import { validatePassword } from '@/lib/auth/password';
+import { alreadyAnswered, CANT_CREATE_ACCOUNT, friendlyAuthError, signUpUnavailable } from '@/lib/auth/auth-error';
+import { replaceEarlierSignup, type SignupDetails } from '@/lib/auth/repeat-signup';
+import { authUnreachable } from '@/lib/auth/unreachable';
 import { normalizeNgPhone } from '@/lib/format';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { readJson, dataUnavailable, json, corsPreflight, sessionPayload, planLocked } from '@/lib/api-app';
@@ -16,9 +20,8 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 // POST /api/app/signup — native app member sign-up, scoped to a gym code.
 // Body: { code, email, password, full_name, phone? }. Creates the auth account,
-// confirms + signs in (no dependence on email delivery, mirroring the web join
-// flow), links the member to the gym, and returns the Supabase session so the
-// app is immediately logged in.
+// links the member to the gym and has Supabase email a link to confirm it. The
+// app can sign in once that has been opened.
 export async function POST(req: Request) {
   const body = await readJson(req);
 
@@ -42,8 +45,8 @@ export async function POST(req: Request) {
   const pwErr = validatePassword(password);
   if (pwErr) return json({ error: pwErr }, 400);
 
-  // Throttle: this endpoint auto-confirms accounts via the service role, so it's
-  // abuse-prone — cap per IP and per target email, like the web signup.
+  // Throttle: anyone can create accounts and send email with this, so cap it per
+  // IP and per target email, like the web signup.
   const ip = await clientIp();
   const [ipOk, emailOk] = await Promise.all([
     rateLimit(`app-signup:ip:${ip}`, 8, 3600),
@@ -57,31 +60,41 @@ export async function POST(req: Request) {
 
     // Same gate as sign-in, and for the same reason it sits above the account
     // creation rather than below it: a gym whose plan doesn't include the member
-    // app shouldn't gain an auto-confirmed auth account and a membership row out
-    // of a door its members can't walk through.
+    // app shouldn't gain an auth account and a membership row out of a door its
+    // members can't walk through.
     if (!gymCanUse(gym, 'member_app')) return planLocked(gym.name, 'the member app');
 
-    const auth = createApiAuthClient();
-    const { data, error } = await auth.auth.signUp({
-      email, password, options: { data: { full_name: fullName, phone } },
-    });
-    if (error) return json({ error: error.message }, 400);
-    if (!data.user) return json({ error: 'Could not create the account. Please try again.' }, 400);
+    let details: SignupDetails;
+    try {
+      details = await replaceEarlierSignup(email, password, { full_name: fullName, phone });
+    } catch (e) {
+      return json({ error: signUpUnavailable('app-sign-up', e), code: 'retryable' }, 503);
+    }
 
+    const auth = createApiAuthClient();
+    const { data, error } = await auth.auth.signUp({ email, password, options: { data: details } });
     const gymPayload = { id: gym.id, name: gym.name, slug: gym.slug, brand_color: gym.brand_color, logo_url: gym.logo_url };
 
     // An existing address comes back as an obfuscated user with no identities
-    // (and no session). Answer with the same 200 "confirm your email" body a
-    // new signup gets, so this endpoint can't be used to test which emails
-    // have accounts. Nothing is provisioned: that user id isn't real.
-    if ((data.user.identities?.length ?? 0) === 0) {
+    // (and no session), or as one of the refusals alreadyAnswered knows. Answer
+    // with the same 200 "confirm your email" body a new signup gets, so this
+    // endpoint can't be used to test which emails have accounts. Nothing is
+    // provisioned: that user id isn't real.
+    const registered = error
+      ? await alreadyAnswered(error, 'app-sign-up')
+      : Boolean(data.user) && (data.user?.identities?.length ?? 0) === 0;
+    if (registered) {
       return json({
         gym: gymPayload,
-        user: { id: data.user.id, email, full_name: fullName },
+        user: { id: data.user?.id ?? randomUUID(), email, full_name: fullName },
         session: null,
         needs_email_confirmation: true,
       });
     }
+    if (error) {
+      return json({ error: friendlyAuthError(error, CANT_CREATE_ACCOUNT) }, authUnreachable(error) ? 503 : 400);
+    }
+    if (!data.user) return json({ error: 'Could not create the account. Please try again.' }, 400);
 
     // Never service-role-confirm a public signup. The web /join flow observes
     // this boundary (lib/actions/join.ts:150) — without it, anyone could mint
@@ -95,7 +108,7 @@ export async function POST(req: Request) {
     // (which now exists) to the gym so the confirmation → /launch handoff
     // finds the member row already in place. The account still can't reach
     // the app until the email is confirmed.
-    const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone, onboardingMethod: 'mobile_app' });
+    const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone: details.phone, onboardingMethod: 'mobile_app' });
     if (!prov.ok) return json({ error: prov.error ?? 'Could not join the gym. Please try again.' }, 500);
 
     return json({
@@ -104,7 +117,7 @@ export async function POST(req: Request) {
       session: sessionPayload(session),
       needs_email_confirmation: !session,
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

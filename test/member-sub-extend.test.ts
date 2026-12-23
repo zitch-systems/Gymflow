@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { asSuperuser, pool, withSession } from './db';
 import { IDS, seed } from './seed';
-import { LIVE_SUB_STATUSES, extendMemberSub, grantMemberPeriod } from '@/lib/member-sub-core';
+import { LIVE_SUB_STATUSES } from '@/lib/member-sub-core';
 import { coverageEnd, projectRenewalEnd } from '@/lib/plan-duration';
 import { watDateISO } from '@/lib/format';
 
@@ -184,8 +185,7 @@ describe('extend_member_sub', () => {
     });
     expect(status).toBe('active');
 
-    // No row updated → no date back. extendMemberSub() turns that into a
-    // failure rather than reporting an extension that never happened.
+    // No row updated, no date back: the caller can tell nothing was extended.
     const missing = await asSuperuser((c) => extend(c, '00000000-0000-0000-0000-000000000000', { duration_days: null, duration_months: 1 }));
     expect(missing.rows[0].e).toBeNull();
   });
@@ -392,12 +392,10 @@ describe('every payment writer uses atomic database settlement', () => {
   });
 
   it('keeps renewal arithmetic out of payment writers', () => {
-    // coverageEnd/renewalBase still exist for previews and the no-subscription
-    // insert path, but payment writers must not compute a replacement end date.
+    // coverageEnd/renewalBase exist for previews; the paid dates come from SQL.
     for (const [file] of WRITERS) {
       expect(read(file).includes('coverageEnd('), `${file} must not re-implement the period`).toBe(false);
     }
-    expect(read('lib/member-sub-core.ts')).toContain("rpc('extend_member_sub'");
   });
 });
 
@@ -432,187 +430,81 @@ describe('extend_member_sub is reserved for service fulfilment', () => {
   });
 });
 
-// A PostgREST-shaped façade over the REAL test database, just wide enough for
-// grantMemberPeriod's four calls. Nothing here fakes Postgres — every call runs
-// against gymflow_test, including the unique index — it stands in for
-// supabase-js, which this suite has no HTTP server for. It exists so the 23505
-// branch (what a writer does when a concurrent one wins the INSERT) is
-// exercised rather than merely read.
-function pgrest(client: PoolClient) {
-  return {
-    from(table: string) {
-      const where: string[] = [];
-      const params: unknown[] = [];
-      let tail = '';
-      const b = {
-        select: () => b,
-        eq(col: string, v: unknown) { params.push(v); where.push(`${col} = $${params.length}`); return b; },
-        in(col: string, vs: readonly unknown[]) { params.push([...vs]); where.push(`${col} = any($${params.length})`); return b; },
-        order(col: string, o: { ascending: boolean }) { tail += ` order by ${col} ${o.ascending ? 'asc' : 'desc'}`; return b; },
-        limit(n: number) { tail += ` limit ${n}`; return b; },
-        async maybeSingle() {
-          const { rows } = await client.query(`select * from public.${table} where ${where.join(' and ')}${tail}`, params);
-          return { data: rows[0] ?? null, error: null };
-        },
-        async insert(row: Record<string, unknown>) {
-          const cols = Object.keys(row);
-          try {
-            await client.query(
-              `insert into public.${table} (${cols.join(', ')}) values (${cols.map((_, i) => `$${i + 1}`).join(', ')})`,
-              Object.values(row),
-            );
-            return { error: null };
-          } catch (e) { return { error: e as { code?: string; message: string } }; }
-        },
-      };
-      return b;
-    },
-    async rpc(fn: string, args: Record<string, unknown>) {
-      const names = Object.keys(args);
-      try {
-        const { rows } = await client.query(
-          `select public.${fn}(${names.map((n, i) => `${n} => $${i + 1}`).join(', ')}) as v`,
-          Object.values(args),
-        );
-        const v = rows[0].v as Date | null;
-        return { data: v ? v.toISOString().slice(0, 10) : null, error: null };
-      } catch (e) { return { data: null, error: e as { message: string } }; }
-    },
-  };
-}
-
-describe('grantMemberPeriod', () => {
-  beforeAll(async () => { await seed(); });
+describe('a payment', () => {
   beforeEach(async () => {
+    await seed();
     await asSuperuser((c) => c.query(`delete from public.member_subscriptions where member_id = $1`, [IDS.memberA]));
   });
 
   const MONTH = { duration_days: null, duration_months: 1 };
-  const grant = (c: PoolClient) =>
-    grantMemberPeriod(pgrest(c) as never, { gymId: IDS.gymA, memberId: IDS.memberA }, MONTH, { planId: IDS.planA });
+  /** Record a payment for one month, the way the webhook does. An automatic one
+   *  names the subscription its card belongs to. */
+  const pay = (subscriptionId: string | null = null) => withSession({ role: 'service_role', commit: true }, async (c) => {
+    const { rows } = await c.query<{ result: { end_date: string } }>(
+      `select public.settle_member_charge($1,$2,$3,$4,1000000,'NGN',null,1,null,'card','{}'::jsonb,$5) as result`,
+      [`extend-${randomUUID()}`, IDS.gymA, IDS.memberA, IDS.planA, subscriptionId],
+    );
+    return rows[0].result.end_date;
+  });
+  const statuses = () => asSuperuser(async (c) => {
+    const { rows } = await c.query<{ status: string }>(`select status from public.member_subscriptions where member_id = $1`, [IDS.memberA]);
+    return rows.map((r) => r.status).sort();
+  });
 
   it('starts a subscription for a member who has none', async () => {
-    const got = await asSuperuser((c) => grant(c));
-    expect(got).toEqual({ ok: true, endDate: inJs(watDateISO(), MONTH) });
+    expect(await pay()).toBe(inJs(watDateISO(), MONTH));
+    expect(await statuses()).toEqual(['active']);
   });
 
-  it('extends the live one on the next payment instead of adding a second', async () => {
-    await asSuperuser((c) => grant(c));
-    const second = await asSuperuser((c) => grant(c));
-    const rows = await asSuperuser(async (c) => {
-      const { rows } = await c.query(`select id from public.member_subscriptions where member_id = $1`, [IDS.memberA]);
-      return rows.length;
-    });
-    expect(rows).toBe(1);
-    const firstEnd = inJs(watDateISO(), MONTH);
-    expect(second.ok && second.endDate).toBe(projectRenewalEnd(firstEnd, MONTH).toISOString().slice(0, 10));
+  it('extends the live one the next time instead of adding a second', async () => {
+    await pay();
+    expect(await pay()).toBe(projectRenewalEnd(inJs(watDateISO(), MONTH), MONTH).toISOString().slice(0, 10));
+    expect(await statuses()).toEqual(['active']);
   });
 
-  it('starts fresh today when only an expired historical row exists', async () => {
+  it('starts today when the only subscription is an expired one', async () => {
     const expired = await newSub('2020-01-01', { status: 'expired' });
-    const got = await asSuperuser((c) => grant(c));
-    expect(got).toEqual({ ok: true, endDate: inJs(watDateISO(), MONTH) });
+    expect(await pay()).toBe(inJs(watDateISO(), MONTH));
     expect(await endDateOf(expired)).toBe('2020-01-01');
   });
 
-  it('recovers from losing the INSERT race by extending the row that won', async () => {
-    // The member's live row is not 'active', so the first read finds nothing
-    // and this writer tries to INSERT — which is exactly the state a writer is
-    // in when a concurrent fulfiller has just created the row. The index says
-    // no, and the fallback re-read finds it. Before the index, this second row
-    // was simply created: two live rows, two mirrored memberships, and access
-    // equal to whichever one happened to be read next.
-    //
-    // past_due rather than paused: recovering a lapsing member to 'active' on
-    // payment is the intended flip. A frozen row is the case that must NOT be
-    // flipped, and it has its own describe below.
-    const subId = await newSub('2027-06-01', { status: 'past_due' });
-    const got = await asSuperuser((c) => grant(c));
-    expect(got).toEqual({ ok: true, endDate: '2027-07-01' });
-    const rows = await asSuperuser(async (c) => {
-      const { rows } = await c.query(`select id, status from public.member_subscriptions where member_id = $1`, [IDS.memberA]);
-      return rows;
-    });
-    expect(rows).toEqual([{ id: subId, status: 'active' }]);
-  });
-});
-
-describe('a renewal that lands on a frozen membership', () => {
-  // A frozen member who renews reaches grantMemberPeriod, which treats paused
-  // and pause_requested as live and extends that same row. That is correct as
-  // long as it stays frozen afterwards: resumeFreeze() requires status='paused'
-  // and approveFreeze() requires 'pause_requested' (lib/actions/freeze.ts), so a
-  // row that came back 'active' with its pause window still set can never be
-  // resumed or approved, and nothing else credits the frozen days.
-  beforeAll(async () => { await seed(); });
-  beforeEach(async () => {
-    await asSuperuser((c) => c.query(`delete from public.member_subscriptions where member_id = $1`, [IDS.memberA]));
+  it('makes a past_due subscription active again', async () => {
+    await newSub('2027-06-01', { status: 'past_due' });
+    expect(await pay()).toBe('2027-07-01');
+    expect(await statuses()).toEqual(['active']);
   });
 
-  const MONTH = { duration_days: null, duration_months: 1 };
-  const grant = (c: PoolClient) =>
-    grantMemberPeriod(pgrest(c) as never, { gymId: IDS.gymA, memberId: IDS.memberA }, MONTH, { planId: IDS.planA });
-
-  it('buys the member a period without ending the freeze', async () => {
+  // resumeFreeze() needs status 'paused' and approveFreeze() 'pause_requested'
+  // (lib/actions/freeze.ts), so a row that came back 'active' with its freeze
+  // still set could never be resumed or approved, and nothing else credits the
+  // frozen days.
+  it('buys a frozen member a period without ending the freeze', async () => {
     const subId = await newSub('2027-06-01', { status: 'paused' });
     await freeze(subId, '2026-08-10', '2026-09-09');
-
-    expect(await asSuperuser((c) => grant(c))).toEqual({ ok: true, endDate: '2027-07-01' });
-
-    // Still one row, still frozen, window untouched — so Resume still runs and
-    // still credits the days, on top of the period just paid for.
+    expect(await pay()).toBe('2027-07-01');
     expect(await frozenState(subId)).toEqual({
       status: 'paused', pause_start: '2026-08-10', pause_end: '2026-09-09', paused: true, end_date: '2027-07-01',
     });
   });
 
-  it('leaves a pending freeze request pending', async () => {
-    // Same shape, one step earlier: voiding the request would leave staff with
-    // an approve button that answers 'No pending freeze request'.
+  it('leaves a freeze request waiting for an answer', async () => {
     const subId = await newSub('2027-06-01', { status: 'pause_requested' });
-    expect(await asSuperuser((c) => grant(c))).toEqual({ ok: true, endDate: '2027-07-01' });
+    expect(await pay()).toBe('2027-07-01');
     expect((await frozenState(subId)).status).toBe('pause_requested');
   });
-});
 
-describe('a recurring charge for a mandate whose row is no longer live', () => {
-  // findSub() resolves by paystack_subscription_code and does not filter on
-  // status, and onSubscriptionEnd leaves that code on the row it expires. So a
-  // retried or out-of-order charge.success can hand extendMemberSub a row that
-  // is NOT in the live set while the member already has one that is — and the
-  // RPC's flip to 'active' then collides with the one-live index. Without the
-  // recovery, onRecurringCharge deletes the payment it just wrote and fails the
-  // webhook, so Paystack retries the same charge forever: the member is debited
-  // and never credited.
-  beforeAll(async () => { await seed(); });
-  beforeEach(async () => {
-    await asSuperuser((c) => c.query(`delete from public.member_subscriptions where member_id = $1`, [IDS.memberA]));
-  });
-
-  const MONTH = { duration_days: null, duration_months: 1 };
-
-  it('surfaces the index refusal as 23505 instead of a bare message', async () => {
+  // An automatic payment finds its subscription by Paystack's code, which stays on
+  // a row after it expires. By then the member may have another one.
+  it('goes to the live subscription when an automatic charge names an expired one', async () => {
     const expired = await newSub('2027-01-01', { status: 'expired', code: 'SUB_x' });
-    await newSub('2027-06-01'); // the live row the member picked up meanwhile
-    const got = await asSuperuser((c) => extendMemberSub(pgrest(c) as never, expired, MONTH));
-    expect(got.ok).toBe(false);
-    expect(!got.ok && got.code).toBe('23505');
-  });
-
-  it('and the fallback credits the period to the row that IS live', async () => {
-    await newSub('2027-01-01', { status: 'expired', code: 'SUB_x' });
     const live = await newSub('2027-06-01');
-    // What lib/member-sub-fulfill.ts does on 23505: re-resolve by member/gym.
-    const got = await asSuperuser((c) =>
-      grantMemberPeriod(pgrest(c) as never, { gymId: IDS.gymA, memberId: IDS.memberA }, MONTH));
-    expect(got).toEqual({ ok: true, endDate: '2027-07-01' });
+    expect(await pay(expired)).toBe('2027-07-01');
     expect(await endDateOf(live)).toBe('2027-07-01');
+    expect(await endDateOf(expired)).toBe('2027-01-01');
   });
 
-  it('is wired through atomic settlement in the auto-debit fulfiller', () => {
+  it('is recorded that way by the automatic renewals too', () => {
     expect(read('lib/member-sub-fulfill.ts')).toContain('await settleMemberCharge(');
-    // The RPC's live-row recovery and payment rollback are exercised by the
-    // atomic-member-charge database suite, including concurrent requests.
     expect(read('lib/member-sub-fulfill.ts')).not.toContain("from('payments').delete()");
   });
 });

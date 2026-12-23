@@ -1,10 +1,11 @@
 'use client';
 
-import { useActionState, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, ArrowRight, KeyRound, MailCheck, ShieldCheck } from 'lucide-react';
 import { resendTwoFactor, verifyTwoFactor, type TwoFactorState } from '@/lib/auth/actions';
 import { LogoMark } from '@/components/ui/logo';
+import { useServerAction } from '@/lib/use-server-action';
 
 const initial: TwoFactorState = { error: null };
 
@@ -12,10 +13,13 @@ const initial: TwoFactorState = { error: null };
 // /forgot-password, because this is the same sign-in one step further along,
 // not a separate product surface.
 export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
-  const [state, action, pending] = useActionState(verifyTwoFactor, initial);
-  const [resendState, resendAction, resendPending] = useActionState(resendTwoFactor, initial);
+  const [state, action, pending] = useServerAction(verifyTwoFactor, initial);
+  const [resendState, resendAction, resendPending] = useServerAction(resendTwoFactor, initial);
   const errorId = useId();
   const [lastAction, setLastAction] = useState<'verify' | 'resend'>('verify');
+  // Held here because React empties the form after a wrong code. The code is
+  // better retyped; the tick was being dropped without anyone noticing.
+  const [trust, setTrust] = useState(false);
 
   // Either action can raise an error; the newest message wins so nobody is
   // reading advice about a code they already replaced.
@@ -73,7 +77,7 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
             </div>
 
             <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', margin: '-2px 0 16px' }}>
-              <input type="checkbox" name="trust" style={{ accentColor: 'var(--gf-brand)' }} />
+              <input type="checkbox" name="trust" checked={trust} onChange={(e) => setTrust(e.target.checked)} style={{ accentColor: 'var(--gf-brand)' }} />
               Trust this device for 30 days
             </label>
 

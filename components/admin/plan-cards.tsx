@@ -9,6 +9,7 @@ import {
   type PlanTier, type BillingCycle,
 } from '@/lib/platform-plans';
 import { fmtNaira } from '@/lib/format';
+import { callAction } from '@/lib/use-server-action';
 
 const FEATURES: Record<PlanTier, string[]> = {
   starter: ['Gym admin portal', 'Unlimited members', 'Paystack subscriptions', 'Email reminders'],
@@ -39,15 +40,10 @@ export function PlanCards({
     setError(null);
     setBusyTier(tier);
     startTransition(async () => {
-      try {
-        const res = await startPlatformSubscription(tier, cycle);
-        if (res.ok) window.location.href = res.url;
-        else setError(res.error);
-      } catch {
-        setError('Could not open checkout. Please try again.');
-      } finally {
-        setBusyTier(null);
-      }
+      const res = await callAction(() => startPlatformSubscription(tier, cycle));
+      if (res.ok) window.location.href = res.url;
+      else setError(res.error);
+      setBusyTier(null);
     });
   }
 

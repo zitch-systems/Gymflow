@@ -6,12 +6,16 @@ import { getGymBillingStatus, getGymPrivateSettings, requireStaff } from '@/lib/
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requestOrigin } from '@/lib/request-origin';
 import { initSubscription, getSubscription, disableSubscription } from '@/lib/paystack';
-import { PLATFORM_PLANS, isPlanTier, isBillingCycle, planPrice, CYCLE_LABEL } from '@/lib/platform-plans';
+import { PLATFORM_PLANS, isPlanTier, isBillingCycle, planPrice, CYCLE_LABEL, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
 import { fmtDate } from '@/lib/format';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { adminOrNull, getGymOwnerEmails } from '@/lib/email/recipients';
 import { subscriptionCancelled } from '@/lib/email/templates/platform';
 import { logAudit } from '@/lib/audit';
+import { saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
+import { BILLING_UNAVAILABLE, CHECKOUT_NOT_OPENED, reportProviderProblem } from '@/lib/provider-problem';
+import { actionError } from '@/lib/action-error';
 
 // Platform (gym → GymFlow) subscription management. OWNER-only: the dal treats
 // 'manager' as "all but billing", so paying for GymFlow is the owner's call.
@@ -25,17 +29,29 @@ export type StartResult = { ok: true; url: string } | { ok: false; error: string
 export async function startPlatformSubscription(tier: string, cycle: string): Promise<StartResult> {
   if (!isPlanTier(tier)) return { ok: false, error: 'Unknown plan.' };
   if (!isBillingCycle(cycle)) return { ok: false, error: 'Unknown billing cycle.' };
-  if (!process.env.PAYSTACK_SECRET_KEY) {
-    return { ok: false, error: 'Billing is not configured yet (missing PAYSTACK_SECRET_KEY).' };
+  try {
+    return await openCheckout(tier, cycle);
+  } catch (e) {
+    return { ok: false, error: actionError(e, CHECKOUT_NOT_OPENED) };
   }
+}
+
+async function openCheckout(tier: PlanTier, cycle: BillingCycle): Promise<StartResult> {
+  const { user, gym } = await requireStaff(OWNER_ROLES);
   const plan = PLATFORM_PLANS[tier];
   const price = planPrice(tier, cycle);
   const planCode = process.env[price.planCodeEnv];
+  const report = (reason: string) =>
+    reportProviderProblem('a gym could not subscribe to GymFlow', reason, { gymId: gym.id, source: 'platform-billing' });
+  if (!process.env.PAYSTACK_SECRET_KEY) {
+    await report('PAYSTACK_SECRET_KEY is not set');
+    return { ok: false, error: BILLING_UNAVAILABLE };
+  }
   if (!planCode) {
-    return { ok: false, error: `The ${CYCLE_LABEL[cycle].toLowerCase()} "${plan.name}" plan isn’t set up in Paystack yet (${price.planCodeEnv}).` };
+    await report(`${price.planCodeEnv} is not set`);
+    return { ok: false, error: `The ${CYCLE_LABEL[cycle].toLowerCase()} ${plan.name} plan can’t be bought online yet. Please contact GymFlow support.` };
   }
 
-  const { user, gym } = await requireStaff(OWNER_ROLES);
   // A checkout for the plan the gym is already subscribed to buys nothing and
   // mints a duplicate Paystack mandate that would bill alongside the first, so
   // refuse it: the card for the current tier+cycle renders disabled
@@ -68,7 +84,9 @@ export async function startPlatformSubscription(tier: string, cycle: string): Pr
     metadata: { kind: 'platform_subscription', gym_id: gym.id, plan: tier, cycle },
     callbackUrl: site ? `${site}/billing/callback` : undefined,
   });
-  return res.ok ? { ok: true, url: res.authorization_url } : { ok: false, error: res.error };
+  if (res.ok) return { ok: true, url: res.authorization_url };
+  await report(res.error);
+  return { ok: false, error: CHECKOUT_NOT_OPENED };
 }
 
 // Cancel the gym's GymFlow subscription. Disables it at Paystack (stops future
@@ -76,22 +94,42 @@ export async function startPlatformSubscription(tier: string, cycle: string): Pr
 // is the authoritative confirmation. Zero-arg form action — outcome is surfaced
 // back on /admin/billing via the query string. The gym keeps access until the
 // current period ends.
-function backWithError(msg: string): never {
-  redirect(`/admin/billing?billing_error=${encodeURIComponent(msg)}`);
+//
+// The query string carries a code, not a sentence. The page used to print
+// whatever text was in the link, so anyone could send an owner a link to their
+// own billing page that said anything at all. The sentences live on the page
+// (app/(admin)/admin/billing/page.tsx).
+function backWithError(problem: 'unavailable' | 'none' | 'unconfirmed'): never {
+  redirect(`/admin/billing?billing_error=${problem}`);
 }
 
 export async function cancelPlatformSubscription(): Promise<void> {
-  if (!process.env.PAYSTACK_SECRET_KEY) backWithError('Billing is not configured.');
   const { user, gym } = await requireStaff(OWNER_ROLES);
-  const code = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code ?? null;
-  if (!code) backWithError('No active subscription to cancel.');
+  const report = (reason: string) =>
+    reportProviderProblem('a gym could not cancel its GymFlow subscription', reason, { gymId: gym.id, source: 'platform-billing' });
+  if (!process.env.PAYSTACK_SECRET_KEY) {
+    await report('PAYSTACK_SECRET_KEY is not set');
+    backWithError('unavailable');
+  }
+  const settings = await getGymPrivateSettings(gym.id).catch(() => null);
+  // No row is a failed read, not "no subscription": saying there is nothing to
+  // cancel would leave an owner being billed and believing they are not.
+  if (!settings) backWithError('unconfirmed');
+  const code = settings.paystack_subscription_code ?? null;
+  if (!code) backWithError('none');
   // Read before the cancel flips the status; only the paid-through date is used.
   const periodEnd = (await getGymBillingStatus(gym.id).catch(() => null))?.subscription_current_period_end ?? null;
 
   const sub = await getSubscription(code);
-  if (!sub.ok) backWithError(sub.error);
+  if (!sub.ok) {
+    await report(sub.error);
+    backWithError('unconfirmed');
+  }
   const disabled = await disableSubscription(code, sub.data.emailToken);
-  if (!disabled.ok) backWithError(disabled.error ?? 'Could not cancel.');
+  if (!disabled.ok) {
+    await report(disabled.error ?? 'no reason given');
+    backWithError('unconfirmed');
+  }
   // Ends the gym's paid access at period end — which owner did it, and when,
   // has to be answerable from the audit log.
   logAudit({ action: 'platform_subscription_cancelled', table: 'gyms', actorId: user.id, gymId: gym.id, recordId: gym.id, values: { current_period_end: periodEnd } });
@@ -100,7 +138,7 @@ export async function cancelPlatformSubscription(): Promise<void> {
   // since gyms billing columns are not client-writable).
   try {
     const admin = createAdminClient();
-    await admin.from('gyms').update({ subscription_status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', gym.id);
+    await saveExtra('that a gym cancelled its GymFlow subscription', admin.from('gyms').update({ subscription_status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', gym.id));
   } catch { /* webhook will still flip it */ }
 
   // Confirmation to every owner, not just whoever clicked: cancelling reads as
@@ -127,7 +165,10 @@ export async function cancelPlatformSubscription(): Promise<void> {
           idempotencyKey: `platform-cancelled-${code}`,
         });
       }
-    } catch { /* the cancel itself stands */ }
+    } catch (e) {
+      // The cancel itself stands.
+      console.error('[platform-billing] cancellation email not sent:', redactOperationalText((e as Error).message, 300));
+    }
   }
 
   revalidatePath('/admin/billing');

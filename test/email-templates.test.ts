@@ -102,6 +102,14 @@ describe('member templates render safely through the branded pipeline', () => {
       ],
       classesUrl: 'https://iron-republic.gymflow.ng/classes',
     })],
+    ...([false, true] as const).map((later): [string, EmailContent] => [`freezeStarted (${later ? 'later' : 'today'})`, member.freezeStarted({
+      ...base, freezeStart: '20 Aug 2026', freezeEnd: '1 Sep 2026', reason: XSS, later,
+      dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
+    })]),
+    ['freezeCancelled (updates)', member.freezeCancelled({
+      ...base, freezeStart: '20 Aug 2026', freezeEnd: '1 Sep 2026', endDate: '20 Sep 2026',
+      dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
+    })],
     ['freezeResumed (updates)', member.freezeResumed({
       ...base, daysCredited: 12, newEndDate: '20 Sep 2026',
       classesUrl: 'https://iron-republic.gymflow.ng/classes',

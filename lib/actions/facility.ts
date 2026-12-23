@@ -1,13 +1,15 @@
 'use server';
 
+import { actionError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
-import { redirect, unstable_rethrow } from 'next/navigation';
+import { redirect } from 'next/navigation';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
+import { loadExtra, saveExtra } from '@/lib/load';
 import { storagePathFromPublicUrl, watDateISO } from '@/lib/format';
 import { EXPENSE_CATEGORIES } from '@/lib/facility';
 import { checkImage } from '@/lib/upload-image';
@@ -87,8 +89,8 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
     // object path first so it can be deleted (timestamped paths → orphans).
     let oldPhotoPath: string | null = null;
     if (id && 'photo_url' in patch) {
-      const { data: prev } = await supabase.from('equipment').select('photo_url').eq('id', id).eq('gym_id', gym.id).maybeSingle();
-      oldPhotoPath = storagePathFromPublicUrl(prev?.photo_url);
+      const prev = await loadExtra('the photo being replaced', supabase.from('equipment').select('photo_url').eq('id', id).eq('gym_id', gym.id).maybeSingle());
+      oldPhotoPath = storagePathFromPublicUrl(prev?.data?.photo_url);
     }
 
     const payload = { ...row, ...patch };
@@ -97,12 +99,11 @@ export async function saveEquipment(_prev: FState, fd: FormData): Promise<FState
       : await supabase.from('equipment').insert({ gym_id: gym.id, ...payload });
     if (error) return { ok: false, error: friendlyDbError(error) };
     if (oldPhotoPath && oldPhotoPath !== storagePathFromPublicUrl(patch.photo_url)) {
-      try { await storage.storage.from('gym-assets').remove([oldPhotoPath]); } catch { /* orphan tolerable */ }
+      await saveExtra('the removal of a replaced equipment photo', storage.storage.from('gym-assets').remove([oldPhotoPath]));
     }
     logAudit({ action: id ? 'equipment_updated' : 'equipment_created', table: 'equipment', actorId: user.id, gymId: gym.id, recordId: id, values: { name, status } });
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/operations');
 }
@@ -118,8 +119,7 @@ export async function deleteEquipment(_prev: FState, fd: FormData): Promise<FSta
     if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'equipment_deleted', table: 'equipment', actorId: user.id, gymId: gym.id, recordId: id });
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   redirect('/admin/operations');
 }
@@ -146,8 +146,7 @@ export async function logExpense(_prev: FState, fd: FormData): Promise<FState> {
     if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({ action: 'expense_logged', table: 'expenses', actorId: user.id, gymId: gym.id, values: { category, amount } });
   } catch (e) {
-    unstable_rethrow(e);
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
   revalidatePath('/admin/operations');
   return { ok: true, error: null };

@@ -30,7 +30,7 @@ export async function GET(req: Request) {
         .in('status', ['active', 'pause_requested', 'paused', 'past_due'])
         .order('end_date', { ascending: false }).limit(1).maybeSingle(),
     ]);
-    if (results.some((result) => result.error)) return dataUnavailable();
+    if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: profile }, { count: visits }, { count: classes }, { data: sub }] = results;
 
     return json({
@@ -68,8 +68,8 @@ export async function GET(req: Request) {
       // the app hides the row rather than offering a button that always fails.
       freeze_enabled: (gym as { member_freeze_enabled?: boolean }).member_freeze_enabled !== false,
     });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }
 
@@ -123,10 +123,10 @@ export async function PATCH(req: Request) {
       emergency_contact_phone: emergencyPhone,
       updated_at: new Date().toISOString(),
     }).eq('id', user.id).select('id').maybeSingle();
-    if (error) return dataUnavailable();
+    if (error) return dataUnavailable(error);
     if (!saved) return json({ error: 'Your profile could not be updated. Refresh and try again.', code: 'profile_changed' }, 409);
     return json({ ok: true });
-  } catch {
-    return dataUnavailable();
+  } catch (e) {
+    return dataUnavailable(e);
   }
 }

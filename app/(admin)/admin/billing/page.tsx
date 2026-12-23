@@ -1,6 +1,7 @@
 import { Check, Lock } from 'lucide-react';
 import { getGymBillingStatus, requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { fmtNaira } from '@/lib/format';
 import {
   gymBillingState, PLATFORM_PLANS, isPlanTier, isBillingCycle, planPrice,
@@ -10,6 +11,7 @@ import { tierOf, tierHasFeature, requiredTier, type Feature } from '@/lib/entitl
 import { PlanCards } from '@/components/admin/plan-cards';
 import { CancelSubscription } from './cancel-subscription';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { BILLING_UNAVAILABLE } from '@/lib/provider-problem';
 
 // Human labels for the entitlements panel — mirror the pricing page wording.
 const FEATURE_LABELS: Record<Feature, string> = {
@@ -55,6 +57,13 @@ const STATUS_LABEL: Record<string, { text: string; color: string }> = {
   suspended: { text: 'Suspended', color: 'var(--gf-danger)' },
 };
 
+// What cancelPlatformSubscription can report back, by the code in the address.
+const CANCEL_PROBLEM: Record<string, string> = {
+  unavailable: BILLING_UNAVAILABLE,
+  none: 'This gym has no active GymFlow subscription.',
+  unconfirmed: 'Paystack didn’t confirm the cancellation, so your subscription may still be active. Check its status below, then try again in a few minutes.',
+};
+
 export default async function AdminBilling({ searchParams }: { searchParams: Promise<{ billing_error?: string; billing_cancelled?: string }> }) {
   const sp = await searchParams;
   const { gym, role } = await requireStaff(FINANCE_ROLES);
@@ -72,12 +81,12 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
   const plan = currentTier ? PLATFORM_PLANS[currentTier] : null;
   const price = currentTier && currentCycle ? planPrice(currentTier, currentCycle) : null;
 
-  const { data: history } = await supabase
+  const { data: history } = await load(supabase
     .from('platform_payments')
     .select('id, amount, refunded_amount, plan, payment_status, paystack_reference, billing_period_start, billing_period_end, created_at')
     .eq('gym_id', gym.id)
     .order('created_at', { ascending: false })
-    .limit(24);
+    .limit(24));
 
   const badge = STATUS_LABEL[state] ?? STATUS_LABEL.trial;
   const renewLabel = state === 'trial' ? 'Trial ends' : state === 'cancelling' ? 'Access until' : state === 'active' ? 'Renews' : 'Period ends';
@@ -94,8 +103,8 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
       </div>
 
       {sp.billing_error && (
-        <div style={{ padding: '12px 16px', borderRadius: 12, background: '#ff456016', border: '1px solid #ff456040', color: 'var(--gf-text)', marginBottom: 18 }}>
-          <strong style={{ color: 'var(--gf-danger)' }}>Couldn’t cancel:</strong> {sp.billing_error}
+        <div role="alert" style={{ padding: '12px 16px', borderRadius: 12, background: '#ff456016', border: '1px solid #ff456040', color: 'var(--gf-text)', marginBottom: 18 }}>
+          <strong style={{ color: 'var(--gf-danger)' }}>Not cancelled.</strong> {CANCEL_PROBLEM[sp.billing_error] ?? CANCEL_PROBLEM.unconfirmed}
         </div>
       )}
       {sp.billing_cancelled && (

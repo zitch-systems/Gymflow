@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { MailCheck, X } from 'lucide-react';
 import { revokeStaffInvite, type StaffState } from '@/lib/actions/admin-staff';
+import { callAction } from '@/lib/use-server-action';
 
 export type PendingInviteRow = {
   id: string;
@@ -35,7 +36,7 @@ export function PendingInvites({ rows, roleLabels }: { rows: PendingInviteRow[];
     setError(null); setBusyId(id);
     const fd = new FormData(); fd.set('invite_id', id);
     start(async () => {
-      const r = await revokeStaffInvite(INIT, fd);
+      const r = await callAction(() => revokeStaffInvite(INIT, fd));
       if (!r.ok) setError(r.error); else router.refresh();
       setBusyId(null);
     });
@@ -45,7 +46,7 @@ export function PendingInvites({ rows, roleLabels }: { rows: PendingInviteRow[];
   return (
     <div className="panel">
       <div className="panel-h"><div><h2>Pending invites</h2><div className="sub">Waiting for the person to accept · add them again to send a new link</div></div></div>
-      {error && <p className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
+      {error && <p role="alert" className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
       <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Pending invites table">
         <table className="tbl staff-tbl">
           <thead><tr><th>Invited</th><th>Role</th><th>Status</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>

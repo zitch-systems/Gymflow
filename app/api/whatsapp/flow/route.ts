@@ -16,6 +16,7 @@ import {
   atLeast,
   beginSignup,
   issueEmailOtp,
+  mayResendCode,
   readDecoy,
   resendDecoy,
   signinWithPassword,
@@ -25,7 +26,6 @@ import {
 import { contactByWaId, linkContact } from '@/lib/whatsapp/contacts';
 import { gymById } from '@/lib/whatsapp/settings';
 import { captureServerEvent } from '@/lib/server-error';
-import { rateLimit } from '@/lib/rate-limit';
 
 // Meta Flows data-exchange endpoint.
 //
@@ -105,22 +105,16 @@ export async function POST(req: NextRequest) {
     return reply({ version: FLOW_DATA_API_VERSION, data: { acknowledged: true } });
   }
 
-  let admin: ReturnType<typeof createAdminClient>;
+  let session: FlowSession | null = null;
   try {
-    admin = createAdminClient();
-  } catch {
-    return reply(errorScreen(request.screen, 'We’re having trouble right now. Please try again shortly.'));
-  }
+    const admin = createAdminClient();
+    session = await loadFlowSession(admin, request.flow_token ?? '');
+    if (!session) {
+      // Expired or forged. Say it plainly on whichever screen they are on rather
+      // than silently doing nothing.
+      return reply(errorScreen(request.screen, 'This form has expired. Close it and send “hi” to start again.', null));
+    }
 
-  const token = request.flow_token ?? '';
-  const session = await loadFlowSession(admin, token);
-  if (!session) {
-    // Expired or forged. Say it plainly on whichever screen they are on rather
-    // than silently doing nothing.
-    return reply(errorScreen(request.screen, 'This form has expired. Close it and send “hi” to start again.'));
-  }
-
-  try {
     const payload = (request.data ?? {}) as Payload;
     const intent = str(payload.intent) ?? inferIntent(request.screen);
 
@@ -141,8 +135,10 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     const error = (e as Error).message;
     console.error('[whatsapp/flow] handler failed:', error);
-    void captureServerEvent('whatsapp flow handler failed', { error, screen: request.screen ?? 'unknown' });
-    return reply(errorScreen(request.screen, 'Something went wrong on our side. Please try again.'));
+    void captureServerEvent('whatsapp flow handler failed', {
+      error, source: request.screen ?? 'unknown', gymId: session?.gym_id ?? undefined,
+    });
+    return reply(errorScreen(request.screen, 'Something went wrong on our side. Please try again.', session));
   }
 }
 
@@ -206,10 +202,28 @@ async function handleVerify(
       screen(SCREEN.verifyEmail, { email, error: res.error, notice: '' }));
   }
 
-  await attachContact(admin, session, res.userId, res.gym.id);
+  // The code can't be used again, so from here on the answer is always that the
+  // account is ready, and what is left to do if this chat isn't linked to it.
+  let linked = true;
+  try {
+    await attachContact(admin, session, res.userId, res.gym.id);
+  } catch (e) {
+    linked = false;
+    const error = (e as Error).message;
+    console.error('[whatsapp/flow] new account not linked to its chat:', error);
+    void captureServerEvent('a new WhatsApp account could not be linked to its chat', { error, source: 'whatsapp', gymId: res.gym.id });
+  }
   await consumeFlowSession(admin, session.flow_token);
 
   const first = (res.fullName ?? '').trim().split(/\s+/)[0];
+  if (!linked) {
+    return screen(SCREEN.done, {
+      headline: 'Your account is ready',
+      detail:
+        `You’re a member of ${res.gym.name}, but we couldn’t sign you in to this chat. Close this, send “sign in” and use the email and password you just chose. ` +
+        'They also work in the GymFlow app and on the web.',
+    });
+  }
   return screen(SCREEN.done, {
     headline: first ? `You're in, ${first}` : "You're in",
     detail:
@@ -229,18 +243,12 @@ async function handleResend(admin: ReturnType<typeof createAdminClient>, session
 
   const fullName = str(session.data?.full_name);
   const decoy = readDecoy(session.data?.decoy);
-  // Every resend mints a fresh code with a fresh attempt allowance, so an
-  // unlimited resend is an unlimited number of guesses at the code (and an
-  // email cannon aimed at whoever owns the address). Same ceiling as sign-up
-  // itself, and applied identically to the decoy path so the limit says
-  // nothing about whether the address is registered.
-  const [waOk, emailOk] = await Promise.all([
-    rateLimit(`wa-resend:wa:${session.wa_id}`, 5, 3600),
-    rateLimit(`wa-resend:email:${email.toLowerCase()}`, 5, 3600),
-  ]);
-  if (!waOk || !emailOk) {
+  // Applied identically to the decoy path, so the limit says nothing about
+  // whether the address is registered.
+  const allowed = await mayResendCode({ waId: session.wa_id, email });
+  if (!allowed.ok) {
     return atLeast(FLOW_RESPONSE_FLOOR_MS.resend, async () => screen(SCREEN.verifyEmail, {
-      email, error: 'Too many codes requested. Please wait an hour and try again.', notice: '',
+      email, error: allowed.error, notice: '',
     }));
   }
   const res = await atLeast(FLOW_RESPONSE_FLOOR_MS.resend, async () => {
@@ -278,6 +286,18 @@ async function handleSignin(
   });
 
   if (!res.ok) {
+    if (res.unfinished) {
+      // Their sign-up stopped before the code. It carries on from there.
+      const email = (str(payload.email) ?? '').toLowerCase();
+      const { userId, gym, fullName } = res.unfinished;
+      await patchFlowSession(admin, session, {
+        gymId: gym.id,
+        data: { email, pending_user_id: userId, full_name: fullName, decoy: null },
+      });
+      return screen(SCREEN.verifyEmail, {
+        email, error: '', notice: 'Your account still needs its email confirmed. We’ve just sent you a new code.',
+      });
+    }
     const gymName = str(session.data?.gym_name) ?? 'your gym';
     return screen(SCREEN.signIn, { gym_name: gymName, error: res.error });
   }
@@ -295,7 +315,8 @@ async function handleSignin(
   });
 }
 
-/** Bind the WhatsApp identity to the account that just proved itself. */
+/** Bind the WhatsApp identity to the account that just proved itself. Throws when
+ *  it didn't happen, so nobody is told they are signed in when they aren't. */
 async function attachContact(
   admin: ReturnType<typeof createAdminClient>,
   session: FlowSession,
@@ -303,7 +324,8 @@ async function attachContact(
   gymId: string | null,
 ) {
   const contact = await contactByWaId(admin, session.wa_id);
-  if (contact) await linkContact(admin, contact.id, { profileId, gymId });
+  if (!contact) throw new Error('no contact exists for the number this form was sent to');
+  await linkContact(admin, contact.id, { profileId, gymId });
 }
 
 // ── Screen helpers ─────────────────────────────────────────────────────────
@@ -317,9 +339,9 @@ function initialScreen(name: string | undefined, session: FlowSession) {
   return screen(target, blankData(target, session));
 }
 
-function errorScreen(name: string | undefined, message: string) {
+function errorScreen(name: string | undefined, message: string, session: FlowSession | null) {
   const target = name ?? SCREEN.signIn;
-  return screen(target, { ...blankData(target, null), error: message });
+  return screen(target, { ...blankData(target, session), error: message });
 }
 
 /** Each screen declares its own data contract; a missing key renders as the
@@ -329,7 +351,8 @@ function blankData(name: string, session: FlowSession | null): Record<string, un
     case SCREEN.signUp:
       return { gym_code: str(session?.data?.gym_code) ?? '', error: '' };
     case SCREEN.verifyEmail:
-      return { email: str(session?.data?.email) ?? '', error: '', notice: '' };
+      // Reads "We’ve emailed you." when the address isn't known.
+      return { email: str(session?.data?.email) ?? 'you', error: '', notice: '' };
     case SCREEN.done:
       return { headline: 'All set', detail: '' };
     case SCREEN.signIn:

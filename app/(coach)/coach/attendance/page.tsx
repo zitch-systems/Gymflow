@@ -1,5 +1,6 @@
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
 import { watDateISO, watDayStartUtc } from '@/lib/format';
 import { AttendanceClient, type Session } from './attendance-client';
 
@@ -11,18 +12,16 @@ export default async function CoachAttendance() {
 
   const dayStart = new Date(watDayStartUtc(watDateISO()));
   const dayEnd = new Date(dayStart.getTime() + 86_400_000);
-  const { data: sessions, error: loadError } = await supabase
+  const { data: sessions } = await load(supabase
     .from('instructor_sessions')
     .select('id, scheduled_at, status, member_id')
     .eq('instructor_id', user.id).eq('gym_id', gym.id)
     .gte('scheduled_at', dayStart.toISOString()).lt('scheduled_at', dayEnd.toISOString())
-    .order('scheduled_at', { ascending: true });
-
-  if (loadError) throw new Error('Could not load sessions. Please retry.');
+    .order('scheduled_at', { ascending: true }));
 
   const ids = [...new Set((sessions ?? []).map((s) => s.member_id).filter(Boolean) as string[])];
   const { data: profiles } = ids.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', ids)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', ids))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 

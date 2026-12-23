@@ -22,6 +22,8 @@
 
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { confirmationHandoff } from '@/lib/auth/confirmation';
+import { load } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
 import { gymBrand, platformBrand, siteUrl, type EmailBrand } from './brand';
 import { GYM_EMAIL_COLUMNS, type EmailGym } from './columns';
 import {
@@ -150,34 +152,35 @@ export async function resolveAuthBrand(
   try {
     // Staff/owner? Then this is GymFlow's own account mail — platform brand,
     // even though they belong to a gym.
-    const { data: staff } = await admin
+    const { data: staff } = await load(admin
       .from('gym_staff_links')
       .select('id')
       .eq('user_id', user.id)
       .eq('is_active', true)
-      .limit(1);
+      .limit(1));
     if (staff && staff.length > 0) return platform;
 
     // A member of a gym → that gym's brand. Prefer the active membership link.
-    const { data: link } = await admin
+    const { data: link } = await load(admin
       .from('gym_member_links')
       .select('gym_id')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .limit(1)
-      .maybeSingle();
+      .maybeSingle());
     const gymId = (link as { gym_id: string | null } | null)?.gym_id
       ?? (await gymIdFromMetadata(admin, user.user_metadata));
     if (gymId) {
-      const { data: gym } = await admin.from('gyms').select(GYM_EMAIL_COLUMNS).eq('id', gymId).maybeSingle();
+      const { data: gym } = await load(admin.from('gyms').select(GYM_EMAIL_COLUMNS).eq('id', gymId).maybeSingle());
       if (gym) {
         const g = gym as unknown as EmailGym;
         return { brand: gymBrand(g), senderName: g.name ?? 'your gym', isGymMember: true, gym: g };
       }
     }
-  } catch {
+  } catch (e) {
     // Any lookup failure degrades to platform branding — a correctly delivered
     // but un-gym-branded email beats a failed send.
+    console.error('[email-hook] whose branding to use could not be read:', redactOperationalText((e as Error).message, 300));
   }
   return platform;
 }
@@ -185,7 +188,7 @@ export async function resolveAuthBrand(
 async function gymIdFromMetadata(admin: Admin, meta: Record<string, unknown> | null | undefined): Promise<string | null> {
   const slug = metaString(meta, 'join_gym_slug');
   if (!slug) return null;
-  const { data } = await admin.from('gyms').select('id').eq('slug', slug).maybeSingle();
+  const { data } = await load(admin.from('gyms').select('id').eq('slug', slug).maybeSingle());
   return (data as { id: string } | null)?.id ?? null;
 }
 

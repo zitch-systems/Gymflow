@@ -29,7 +29,7 @@ export type ReceiptImageData = {
   memberName?: string | null;
   amountNaira: number;
   planName?: string | null;
-  /** `date` columns, YYYY-MM-DD. */
+  /** The first and last day this payment covers, YYYY-MM-DD. */
   startDate?: string | null;
   endDate?: string | null;
   paidAt: Date;
@@ -82,7 +82,9 @@ export function receiptRows(d: ReceiptImageData): [string, string][] {
   const rows: [string, string][] = [];
   if (d.memberName?.trim()) rows.push(['Member', d.memberName.trim()]);
   if (d.planName?.trim()) rows.push(['Plan', d.planName.trim()]);
-  if (d.startDate && d.endDate) rows.push(['Covers', `${day(d.startDate)} – ${day(d.endDate)}`]);
+  if (d.startDate && d.endDate) {
+    rows.push(['Covers', d.startDate === d.endDate ? day(d.startDate) : `${day(d.startDate)} – ${day(d.endDate)}`]);
+  }
   rows.push(['Paid on', paidAtText(d.paidAt)]);
   rows.push(['Method', channelLabel(d.channel)]);
   return rows;

@@ -31,8 +31,9 @@ describe('platform payment lookup failures', () => {
     { metadata: { gym_id: 'gym_fixture' } },
   ])('retries a failed mapping read without falling back to metadata: %j', async (data) => {
     calls.read.mockResolvedValue({ data: null, error: { message: 'private database details' } });
-    await expect(handlePlatformEvent({ event: 'charge.success', data: { reference: 'ref_fixture', ...data } }))
-      .rejects.toThrow('Platform gym mapping lookup failed');
+    // Not `permanent`, so Paystack's event comes back.
+    expect(await handlePlatformEvent({ event: 'charge.success', data: { reference: 'ref_fixture', ...data } }))
+      .toEqual({ ok: false, handled: true, error: 'Platform gym mapping lookup failed' });
     expect(calls.read).toHaveBeenCalledTimes(1);
     expect(calls.update).not.toHaveBeenCalled();
     expect(calls.rpc).not.toHaveBeenCalled();
@@ -41,9 +42,9 @@ describe('platform payment lookup failures', () => {
   it('does not ignore a failed customer cross-check after finding a subscription', async () => {
     calls.read.mockResolvedValueOnce({ data: [{ id: 'gym_fixture' }], error: null })
       .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } });
-    await expect(handlePlatformEvent({ event: 'charge.success', data: {
+    expect(await handlePlatformEvent({ event: 'charge.success', data: {
       reference: 'ref_fixture', subscription_code: 'SUB_fixture', customer: { customer_code: 'CUS_fixture' },
-    } })).rejects.toThrow('Platform gym mapping lookup failed');
+    } })).toEqual({ ok: false, handled: true, error: 'Platform gym mapping lookup failed' });
     expect(calls.rpc).not.toHaveBeenCalled();
   });
 

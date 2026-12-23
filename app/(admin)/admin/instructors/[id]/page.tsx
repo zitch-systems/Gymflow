@@ -3,8 +3,11 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft, Mail, Phone, ShieldCheck, CalendarDays, Users, CalendarCheck, Dumbbell, BadgeCheck } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load, loadAll } from '@/lib/load';
+import { isUuid } from '@/lib/uuid';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { notOverYet, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Staff member' };
 export const dynamic = 'force-dynamic';
@@ -24,6 +27,7 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
   // pay/PT-client detail); match that here instead of the bare requireStaff()
   // that used to let front desk reach any staff member's page by direct URL.
   const { gym } = await requireStaff(MANAGER_ROLES);
+  if (!isUuid(id)) notFound();
   const supabase = await createClient();
 
   // Read the staff member's profile + link with the service-role client when
@@ -34,7 +38,7 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
   // THIS gym, so the read stays gym-scoped. Falls back to the user client where
   // no service-role key is configured.
   const reader = (() => { try { return createAdminClient(); } catch { return supabase; } })();
-  const [{ data: profile }, { data: link }] = await Promise.all([
+  const [{ data: profile }, { data: link }] = await loadAll([
     reader.from('profiles').select('id, full_name, first_name, last_name, email, phone').eq('id', id).maybeSingle(),
     reader.from('gym_staff_links').select('role, joined_at, is_active').eq('gym_id', gym.id).eq('user_id', id).maybeSingle(),
   ]);
@@ -44,15 +48,18 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
   const isInstructor = role === 'instructor';
   const monthStart = new Date(watDayStartUtc(watMonthStartISO()));
 
-  const [{ data: clients }, { count: sessions30 }, { count: classesCount }] = await Promise.all([
-    supabase.from('instructor_subscriptions').select('member_id, status, end_date, amount_paid').eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'active'),
+  const [{ data: clients }, { count: sessions30 }, { count: classesCount }] = await loadAll([
+    supabase.from('instructor_subscriptions').select('member_id, status, start_date, end_date, amount_paid').eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'active')
+      .or(notOverYet()).order('end_date', { ascending: true }),
     supabase.from('instructor_sessions').select('id', { count: 'exact', head: true }).eq('instructor_id', id).eq('gym_id', gym.id).eq('status', 'completed').gte('scheduled_at', monthStart.toISOString()),
     supabase.from('class_schedules').select('id', { count: 'exact', head: true }).eq('instructor_id', id).eq('gym_id', gym.id),
   ]);
-  const clientList = clients ?? [];
+  // The status stays 'active' after a package's last day, so past clients were
+  // counted here for good. The dates decide.
+  const clientList = (clients ?? []).filter((c) => packageState(c) === 'running');
   const clientIds = [...new Set(clientList.map((c) => c.member_id).filter(Boolean) as string[])];
   const { data: cProfiles } = clientIds.length
-    ? await supabase.from('profiles').select('id, full_name, email').in('id', clientIds)
+    ? await load(supabase.from('profiles').select('id, full_name, email').in('id', clientIds))
     : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
   const nameById = new Map((cProfiles ?? []).map((p) => [p.id, p.full_name ?? p.email ?? 'Member']));
 
@@ -126,14 +133,14 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
             {!isInstructor ? (
               <div className="empty sm"><div className="eic"><ShieldCheck strokeWidth={1.6} /></div><h2>{ROLE_LABEL[role] ?? role}</h2><p>This role doesn’t coach PT clients.</p></div>
             ) : clientList.length === 0 ? (
-              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active clients</h2><p>PT clients appear here when this instructor sells a pack.</p></div>
+              <div className="empty sm"><div className="eic"><Dumbbell strokeWidth={1.6} /></div><h2>No active clients</h2><p>When a member pays for a private trainer, match them with this instructor on the member&rsquo;s page.</p></div>
             ) : (
               <div className="ci-list">
                 {clientList.map((c, i) => (
                   <div className="ci-item" key={i}>
                     <span className="ci-ic"><Dumbbell strokeWidth={1.8} size={16} /></span>
-                    <div className="ci-m"><strong>{c.member_id ? (nameById.get(c.member_id) ?? 'Member') : 'Member'}</strong><small>{c.end_date ? `Renews ${fmtDate(c.end_date)}` : 'Active pack'}</small></div>
-                    <span className="naira">{fmtNaira(Number(c.amount_paid ?? 0))}</span>
+                    <div className="ci-m"><strong>{c.member_id ? <Link href={`/admin/members/${c.member_id}`}>{nameById.get(c.member_id) ?? 'Member'}</Link> : 'Member'}</strong><small>{c.end_date ? `Until ${fmtDate(c.end_date)}` : 'Active'}</small></div>
+                    {Number(c.amount_paid) > 0 && <span className="naira">{fmtNaira(Number(c.amount_paid))}</span>}
                   </div>
                 ))}
               </div>

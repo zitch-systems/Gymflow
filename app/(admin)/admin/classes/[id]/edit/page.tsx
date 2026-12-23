@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { load } from '@/lib/load';
+import { isUuid } from '@/lib/uuid';
 import { ClassForm, type ClassFormValues } from '@/components/admin/class-form';
 
 export const metadata = { title: 'Edit class' };
@@ -12,16 +14,17 @@ export const maxDuration = 60;
 export default async function EditClass({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { gym } = await requireStaff(MANAGER_ROLES);
+  if (!isUuid(id)) notFound();
   const supabase = await createClient();
 
-  const { data: sched } = await supabase
+  const { data: sched } = await load(supabase
     .from('class_schedules')
     .select('id, day_of_week, start_time, end_time, room, class_id')
-    .eq('id', id).eq('gym_id', gym.id).maybeSingle();
+    .eq('id', id).eq('gym_id', gym.id).maybeSingle());
   if (!sched) notFound();
 
   const { data: cls } = sched.class_id
-    ? await supabase.from('classes').select('id, name, category, max_capacity, duration_minutes').eq('id', sched.class_id).eq('gym_id', gym.id).maybeSingle()
+    ? await load(supabase.from('classes').select('id, name, category, max_capacity, duration_minutes').eq('id', sched.class_id).eq('gym_id', gym.id).maybeSingle())
     : { data: null };
   if (!cls) notFound();
 

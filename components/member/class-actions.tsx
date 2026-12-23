@@ -1,14 +1,15 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { bookClass, cancelBooking } from '@/lib/actions/booking';
 import type { BookState } from '@/lib/booking-core';
+import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: BookState = { ok: false, error: null };
 
 export function BookButton({ scheduleId }: { scheduleId: string }) {
-  const [state, action, pending] = useActionState(bookClass, INIT);
+  const [state, action, pending] = useServerAction(bookClass, INIT);
   // Matches the schedule card's booked state in revamp/member.html.
   if (state.ok) return state.waitlisted
     ? <span role="status" className="gf-badge gf-badge-warning" style={{ padding: '5px 9px' }}>Waitlisted</span>
@@ -28,7 +29,7 @@ export function BookButton({ scheduleId }: { scheduleId: string }) {
 // classdetail .cd-book). Same action + waitlist handling as BookButton, styled
 // as a large primary CTA instead of the compact schedule-row button.
 export function BookButtonLarge({ scheduleId }: { scheduleId: string }) {
-  const [state, action, pending] = useActionState(bookClass, INIT);
+  const [state, action, pending] = useServerAction(bookClass, INIT);
   if (state.ok) {
     return (
       <div className="gf-btn gf-btn-full gf-btn-lg" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', cursor: 'default', justifyContent: 'center' }} role="status">
@@ -48,7 +49,7 @@ export function BookButtonLarge({ scheduleId }: { scheduleId: string }) {
 }
 
 export function CancelButton({ bookingId }: { bookingId: string }) {
-  const [state, action, pending] = useActionState(cancelBooking, INIT);
+  const [state, action, pending] = useServerAction(cancelBooking, INIT);
   // Two-step: a single mis-tap on a phone used to drop the booking (and the
   // row vanishes on refresh, so there was no visible undo). The first tap asks;
   // "Yes, cancel" submits. Focus follows the swap so keyboard users keep place.

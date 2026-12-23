@@ -1,5 +1,6 @@
 import 'server-only';
 import type { createClient } from '@/lib/supabase/server';
+import { UserError } from '@/lib/action-error';
 import { readBoundedPages } from '@/lib/paged-query';
 
 type Sb = Awaited<ReturnType<typeof createClient>>;
@@ -40,7 +41,7 @@ export async function payoutBalanceParts(
       MAX_ROWS,
     ),
   ]);
-  if (subs.truncated || payouts.truncated) throw new Error('Too many records to work out this payout balance.');
+  if (subs.truncated || payouts.truncated) throw new UserError('Too many records to work out this payout balance.');
   const gross = subs.rows.reduce((s, r) => s + Number(r.amount_paid ?? 0), 0);
   const earned = Math.floor((gross * sharePct) / 100);
   const committed = payouts.rows.filter((p) => p.status !== 'rejected').reduce((s, p) => s + Number(p.amount ?? 0), 0);

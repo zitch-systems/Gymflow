@@ -204,13 +204,14 @@ describe('payment confirmations', () => {
     expect(src).toMatch(/async function confirmForMember/);
   });
 
-  it('are handed the member and gym by the webhook', () => {
-    const hook = read('lib/paystack-webhook.ts');
-    expect(hook).toMatch(/confirmWhatsAppPayment\([\s\S]{0,400}memberId:/);
-    expect(hook).toMatch(/confirmWhatsAppPayment\([\s\S]{0,400}gymId:/);
-    // Still gated on `created`, so the webhook and the callback — which fire
-    // near-simultaneously — cannot both message the member.
-    expect(hook).toMatch(/if \(result\.created\)/);
+  it('come from the one place that records a charge, whoever got there first', () => {
+    // The webhook used to send it, so a payment the return page had recorded a
+    // moment earlier was never confirmed. test/charge-receipt.test.ts proves it
+    // goes out once.
+    expect(read('lib/paystack-fulfill.ts')).toMatch(/confirmWhatsAppPayment\(admin, \{[^}]*memberId[^}]*gymId/);
+    for (const file of ['lib/paystack-webhook.ts', 'lib/member-payment-callback.ts']) {
+      expect(read(file), file).not.toContain('confirmWhatsAppPayment');
+    }
   });
 
   it('read as a subscription confirmation, with the details a member would want', () => {
@@ -326,9 +327,9 @@ describe('a membership on hold is never told to renew', () => {
 
   it('the front-desk code and the door QR answer a paused member with the on-hold reply', () => {
     const code = router.slice(router.indexOf('async function codeReply'), router.indexOf('async function plansReply'));
-    expect(code).toMatch(/if \(res\.paused\) return pausedReply\(ctx, gym\);[\s\S]*Renew/);
+    expect(code).toMatch(/if \(res\.paused\) return pausedReply\(ctx, gym, res\.until\);[\s\S]*Renew/);
     const qr = router.slice(router.indexOf('async function doQrCheckin'));
-    expect(qr.slice(0, qr.indexOf('\n}\n'))).toContain('if (res.paused) return pausedReply(ctx, gym);');
+    expect(qr.slice(0, qr.indexOf('\n}\n'))).toContain('if (res.paused) return pausedReply(ctx, gym, res.until);');
   });
 
   it('there is one definition of “paused”', () => {

@@ -1,9 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { actionError } from '@/lib/action-error';
+import { friendlyDbError } from '@/lib/db-error';
 import { requireWaiverAcceptance } from '@/lib/waiver-core';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Gym } from '@/lib/gym-columns';
+import { loadExtra, saveExtra } from '@/lib/load';
+import { redactOperationalText } from '@/lib/operational-core';
+import { captureServerEvent } from '@/lib/server-error';
 import { watNow, firstName, fmtDate, fmt12Hr } from '@/lib/format';
 import { nextOccurrenceDate } from '@/lib/class-dates';
+import { freezeOn } from '@/lib/membership-display';
+import { LIVE_SUB_STATUSES } from '@/lib/member-sub-core';
 import { GYM_EMAIL_COLUMNS, type EmailGym } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, classBooked, classPromoted, classWaitlisted } from '@/lib/email/templates/member';
@@ -76,6 +83,23 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
     if (existingError) return { ok: false, error: 'Your bookings could not be loaded. Please try again.' };
     if (existing) return alreadyBooked(existing.status);
 
+    // No new seat on a day they are frozen, booked or already running: the door
+    // would turn them away. Seats they already hold are left for them to give up.
+    const { data: membership, error: membershipError } = await supabase.from('member_subscriptions')
+      .select('status, pause_start, pause_end')
+      .eq('gym_id', gym.id).eq('member_id', memberId).in('status', [...LIVE_SUB_STATUSES])
+      .order('end_date', { ascending: false }).limit(1).maybeSingle();
+    if (membershipError) return { ok: false, error: 'Your membership could not be loaded. Please try again.' };
+    const freeze = freezeOn(membership, bookingDate);
+    if (freeze) {
+      return {
+        ok: false,
+        error: freeze.end
+          ? `Your membership is frozen on ${fmtDate(bookingDate)}. You can book classes from ${fmtDate(freeze.end)}.`
+          : 'Your membership is frozen. Ask the gym to resume it, then book your class.',
+      };
+    }
+
     // The database's locked capacity trigger is authoritative. Two members
     // racing for the last seat can both request booked, but one is persisted
     // as waitlisted. Read the returned status before displaying or emailing it.
@@ -88,7 +112,7 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
         const { data: concurrent } = await activeBooking();
         if (concurrent) return alreadyBooked(concurrent.status);
       }
-      return { ok: false, error: error.message };
+      return { ok: false, error: friendlyDbError(error, 'Your booking could not be saved. Please try again.') };
     }
     if (!committed) return { ok: false, error: 'Your booking could not be confirmed. Please try again.' };
     const waitlisted = committed.status === 'waitlisted';
@@ -106,8 +130,8 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
     // mail failure must not tell the member their booking didn't work.
     try {
       if (process.env.RESEND_API_KEY) {
-        const { data: me } = await supabase
-          .from('profiles').select('email, full_name, notification_email').eq('id', memberId).maybeSingle();
+        const me = (await loadExtra('a member’s email address', supabase
+          .from('profiles').select('email, full_name, notification_email').eq('id', memberId).maybeSingle()))?.data;
         const email = (me?.email ?? '').trim();
         if (email) {
           // Their place in the queue, when the service-role client is there to
@@ -117,11 +141,11 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
           if (waitlisted) {
             const counter = adminOrNull();
             if (counter) {
-              const { count } = await counter
+              const ahead = await loadExtra('a place on the waitlist', counter
                 .from('class_bookings').select('id', { count: 'exact', head: true })
                 .eq('gym_id', gym.id).eq('class_schedule_id', scheduleId)
-                .eq('booking_date', bookingDate).eq('status', 'waitlisted');
-              position = count ?? null;
+                .eq('booking_date', bookingDate).eq('status', 'waitlisted'));
+              position = ahead?.count ?? null;
             }
           }
           const facts = {
@@ -144,11 +168,13 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
           });
         }
       }
-    } catch { /* bonus channel */ }
+    } catch (e) {
+      console.error('[booking] member could not be told by email:', redactOperationalText((e as Error).message, 300));
+    }
 
     return { ok: true, error: null, waitlisted, message: waitlisted ? 'Added to the waitlist.' : 'You’re booked in.' };
   } catch (e) {
-    return { ok: false, error: (e as Error).message, ...((e as { code?: string }).code === 'waiver_required' ? { code: 'waiver_required' as const } : {}) };
+    return { ok: false, error: actionError(e), ...((e as { code?: string }).code === 'waiver_required' ? { code: 'waiver_required' as const } : {}) };
   }
 }
 
@@ -172,7 +198,7 @@ export async function cancelBookingCore(supabase: Sb, memberId: string, bookingI
       .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
       .eq('id', bookingId).eq('member_id', memberId).eq('status', row.status)
       .select('id').maybeSingle();
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: friendlyDbError(error, 'Your booking could not be cancelled. Please try again.') };
     if (!cancelled) return { ok: false, error: 'This booking has changed. Refresh your classes and try again.' };
 
     // Freeing a confirmed seat promotes the longest-waiting member off the
@@ -188,25 +214,32 @@ export async function cancelBookingCore(supabase: Sb, memberId: string, bookingI
         // Bounded retries avoid keeping a request open under sustained churn.
         let next: any = null;
         let casRow: any = null;
+        let failure: string | null = null;
         for (let attempt = 0; attempt < 5; attempt++) {
           const { data: candidate, error: candidateError } = await admin.from('class_bookings')
             .select('id, member_id, profiles(email, full_name, notification_email)')
             .eq('gym_id', row.gym_id).eq('class_schedule_id', row.class_schedule_id)
             .eq('booking_date', row.booking_date).eq('status', 'waitlisted')
             .order('booked_at', { ascending: true }).order('id', { ascending: true }).limit(1).maybeSingle();
+          failure = candidateError?.message ?? null;
           if (candidateError || !candidate) break;
           const { data: promoted, error: promotionError } = await admin.from('class_bookings')
             .update({ status: 'booked' }).eq('id', candidate.id).eq('status', 'waitlisted')
             .select('id, status').maybeSingle();
+          failure = promotionError?.message ?? null;
           if (promotionError) break;
           if (promoted) { next = candidate; casRow = promoted; break; }
         }
+        // Nothing tries this again: someone is waiting for a seat that is free.
+        if (failure) {
+          void captureServerEvent('a freed class seat could not be given to the waitlist', { gymId: row.gym_id, source: 'waitlist', error: failure });
+        }
         if (next) {
           if (casRow?.status === 'booked' && next.member_id) {
-            await admin.from('notifications').insert({
+            await saveExtra('the notice “A spot opened up”', admin.from('notifications').insert({
               gym_id: row.gym_id, user_id: next.member_id, type: 'class', channel: 'in_app',
               title: 'A spot opened up', body: `Good news — a spot opened and you’re now booked in for ${row.booking_date}.`,
-            });
+            }));
             // The most time-critical mail on the platform. This member last heard
             // "you're on the waitlist", has planned their day around not going,
             // and the in-app row only reaches them if they happen to open the
@@ -244,13 +277,15 @@ export async function cancelBookingCore(supabase: Sb, memberId: string, bookingI
                   });
                 }
               }
-            } catch { /* bonus channel */ }
+            } catch (e) {
+              console.error('[booking] promoted member could not be told by email:', redactOperationalText((e as Error).message, 300));
+            }
           }
         }
       }
     }
     return { ok: true, error: null };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: actionError(e) };
   }
 }

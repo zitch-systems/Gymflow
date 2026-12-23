@@ -5,6 +5,8 @@ import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { adminOrNull, getGymOwnerEmails } from '@/lib/email/recipients';
 import { instructorBankChanged, payoutAccountChanged, type PayoutAccountAction } from '@/lib/email/templates/platform';
 import { fmtDateTime } from '@/lib/format';
+import { loadExtra } from '@/lib/load';
+import { captureServerEvent } from '@/lib/server-error';
 
 // Second-line-of-defense email alerts for payout-destination changes. On top of
 // the password re-auth the payout actions already require, these tell the money
@@ -13,7 +15,8 @@ import { fmtDateTime } from '@/lib/format';
 //
 // All best-effort: the owner lookup runs via the service-role client (a manager
 // can't read the owner's staff link under RLS) and every step is wrapped so an
-// email failure never breaks the payout action that triggered it.
+// email failure never breaks the payout action that triggered it. An alert that
+// can't go out is reported to the operators, who can then tell the owner.
 
 // Same vocabulary as the template, kept as a local alias so the two exported
 // signatures below — and their callers in lib/actions — are untouched.
@@ -46,8 +49,8 @@ export async function alertGymPayoutChanged(params: {
     // can't read degrades to the vague form rather than printing a bare uuid.
     let actorName = 'GymFlow’s automated reconciliation';
     if (params.actorId) {
-      const { data: actor } = await admin.from('profiles').select('full_name, email').eq('id', params.actorId).maybeSingle();
-      const row = actor as { full_name: string | null; email: string | null } | null;
+      const actor = await loadExtra('who changed a payout bank', admin.from('profiles').select('full_name, email').eq('id', params.actorId).maybeSingle());
+      const row = actor?.data as { full_name: string | null; email: string | null } | null | undefined;
       actorName = row?.full_name?.trim() || row?.email || 'a staff member';
     }
 
@@ -65,8 +68,10 @@ export async function alertGymPayoutChanged(params: {
       }),
       template: 'payout_account_changed',
     });
-  } catch {
-    // best-effort — never break the payout action on an alert failure
+  } catch (e) {
+    void captureServerEvent('an owner was not told that their gym’s payout bank changed', {
+      gymId: params.gymId, source: 'payout-alert', error: (e as Error).message,
+    });
   }
 }
 
@@ -90,7 +95,9 @@ export async function alertInstructorBankChanged(params: {
       }),
       template: 'instructor_bank_changed',
     });
-  } catch {
-    // best-effort
+  } catch (e) {
+    void captureServerEvent('an instructor was not told that their payout bank changed', {
+      source: 'payout-alert', error: (e as Error).message,
+    });
   }
 }

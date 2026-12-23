@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planIntervalFor } from '@/lib/paystack';
+import { planIntervalFor } from '@/lib/plan-duration';
 
 // Unit regressions for the 2026-12-12 platform audit.
 

@@ -1,5 +1,6 @@
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
+import { loadAll } from '@/lib/load';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { hasGymAiKey } from '@/lib/actions/whatsapp';
 import { gymCanUse } from '@/lib/entitlements';
@@ -50,7 +51,8 @@ export default async function AdminWhatsApp() {
     { data: waSettingsRow },
     { data: aiSettingsRow },
     { data: providerRows },
-  ] = await Promise.all([
+    hasGymKey,
+  ] = await loadAll([
     // Scoped by whatsapp_contact_gyms — every contact that has talked to this
     // gym — not by active_gym_id, which follows the member to whichever gym
     // they named last and used to drop them out of this inbox mid-conversation.
@@ -77,9 +79,8 @@ export default async function AdminWhatsApp() {
       .eq('gym_id', gym.id)
       .maybeSingle(),
     supabase.from('ai_providers').select('slug, name, models, default_model, docs_url').order('sort_order', { ascending: true }),
+    hasGymAiKey(),
   ]);
-
-  const hasGymKey = await hasGymAiKey();
 
   type RawContact = {
     id: string; wa_id: string; display_name: string | null; profile_id: string | null;
