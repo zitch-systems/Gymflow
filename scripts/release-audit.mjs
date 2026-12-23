@@ -100,6 +100,14 @@ const SERVICE_ONLY_FUNCTIONS = [
   'public.finish_member_auto_renewal_initialization(text,text,boolean,text)',
 ];
 
+// Functions that read a staff or operator link without asking for a verified
+// session, and why each may. Any other one stops the release. The tests run this
+// same check with this same list, so that a new one is found on its pull request.
+export const UNVERIFIED_STAFF_LOOKUPS = {
+  'public.accept_staff_invite': 'The invitee is not staff yet, so has no staff session. It goes by the email they confirmed, and writes only their own link. Using that link later does need a verified session.',
+  'private.move_trainer_package_with_membership': 'A trigger nobody can call. It looks up whether the member\'s coach still works at the gym, and decides nothing about the caller.',
+};
+
 const LATEST_RELEASE_MIGRATION = '20261002211108_account_deletion_requests.sql';
 
 export function redact(value, secrets = []) {
@@ -193,8 +201,9 @@ export function validateDatabaseSnapshot(snapshot) {
   if (snapshot.privilegedProof.directGrantCount !== 0) errors.push('privileged proof table has a direct Data API grant');
   if (!snapshot.privilegedProof.mutationsServiceOnly) errors.push('service-only mutation RPC grants are unsafe');
   if (!snapshot.privilegedProof.authenticatedStatusOnly) errors.push('privileged proof status RPC grants are unsafe');
-  if (snapshot.rawPrivilegeLeaks.policyCount !== 0) errors.push('raw staff/platform policy predicate remains');
-  if (snapshot.rawPrivilegeLeaks.functionCount !== 0) errors.push('raw staff/platform function predicate remains');
+  const { policyCount, policyIdentities = [], functionCount, functionIdentities = [] } = snapshot.rawPrivilegeLeaks;
+  if (policyCount !== 0) errors.push(`raw staff/platform policy predicate remains: ${policyIdentities.join(', ')}`);
+  if (functionCount !== 0) errors.push(`raw staff/platform function predicate remains: ${functionIdentities.join(', ')}`);
   if (snapshot.storage.gymAssetsPublic !== true) errors.push('gym-assets must remain the public CDN bucket');
   if (snapshot.storage.gymBackupsPublic !== false) errors.push('gym-backups must be private');
   if (!snapshot.storage.canonicalStaffPolicies) errors.push('storage staff policies are not canonical proof-gated helpers');
@@ -222,7 +231,7 @@ export function validateHttpSnapshot(snapshot) {
   return errors;
 }
 
-async function databaseSnapshot(connectionString) {
+export async function databaseSnapshot(connectionString) {
   const client = new pg.Client({ connectionString, application_name: 'gymflow-release-audit' });
   await client.connect();
   try {
@@ -277,17 +286,15 @@ async function databaseSnapshot(connectionString) {
         where (coalesce(qual,'') || coalesce(with_check,'')) ~ '(gym_staff_links|platform_admins)'
           and (coalesce(qual,'') || coalesce(with_check,'')) not like '%privileged_session_verified%'
           and policyname not in ('gym_staff_links_select_own','pa_select_self')`);
-    const rawFunctions = await client.query(`select count(*)::integer as count
+    const rawFunctions = await client.query(`select n.nspname || '.' || p.proname as identity
         from pg_proc p join pg_namespace n on n.oid=p.pronamespace
         where n.nspname in ('public','private') and p.prokind='f'
           and p.prosrc ~ '(gym_staff_links|platform_admins)'
           and p.prosrc not like '%privileged_session_verified%'
           and p.prosrc !~ 'private\\.(has_gym_role|is_gym_staff|is_platform_admin)'
-          and p.proname <> 'handle_new_user'
-          -- The invitee has no staff session yet; the RPC instead requires the
-          -- caller's confirmed email to match the invite (same exemption as
-          -- test/privileged-session.test.ts).
-          and p.proname <> 'accept_staff_invite'`);
+        order by 1`);
+    const lookups = rawFunctions.rows.map((row) => row.identity);
+    const unexplained = lookups.filter((identity) => !Object.hasOwn(UNVERIFIED_STAFF_LOOKUPS, identity));
     const buckets = await client.query(`select id,public from storage.buckets where id in ('gym-assets','gym-backups') order by id`);
     const storagePolicies = await client.query(`select count(*)::integer as count from pg_policies
         where schemaname='storage' and tablename='objects'
@@ -340,7 +347,11 @@ async function databaseSnapshot(connectionString) {
         mutationsServiceOnly: acl.rows[0].service_only === true,
         authenticatedStatusOnly: acl.rows[0].status_only === true,
       },
-      rawPrivilegeLeaks: { policyCount: rawPolicies.rows[0].count, policyIdentities: rawPolicies.rows[0].identities, functionCount: rawFunctions.rows[0].count },
+      rawPrivilegeLeaks: {
+        policyCount: rawPolicies.rows[0].count, policyIdentities: rawPolicies.rows[0].identities,
+        functionCount: unexplained.length, functionIdentities: unexplained,
+        exceptions: lookups.filter((identity) => !unexplained.includes(identity)),
+      },
       storage: {
         gymAssetsPublic: bucketMap['gym-assets'],
         gymBackupsPublic: bucketMap['gym-backups'],

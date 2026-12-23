@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  httpSnapshot, redact, remoteSnapshot, resolveProductionOrigin, validateDatabaseSnapshot, validateHttpSnapshot,
-  validateProductionEnvironment, validateProductionUrl,
+  databaseSnapshot, httpSnapshot, redact, remoteSnapshot, resolveProductionOrigin, UNVERIFIED_STAFF_LOOKUPS,
+  validateDatabaseSnapshot, validateHttpSnapshot, validateProductionEnvironment, validateProductionUrl,
   type DatabaseSnapshot, type HttpSnapshot,
 } from '../scripts/release-audit.mjs';
+import { asSuperuser } from './db';
 
 const goodDatabase = (): DatabaseSnapshot => ({
   serverMajor: 17,
@@ -51,6 +52,49 @@ const goodHttp = (): HttpSnapshot => ({
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+// A release applies the migrations to live, runs this check, and only then deploys.
+// So anything it refuses has to be found here first: by the time the release finds
+// it, live has the new database and still runs the old app.
+describe('the database check of a release', () => {
+  const check = () => databaseSnapshot(process.env.TEST_DATABASE_URL!)
+    // Only live has to run this major version of Postgres.
+    .then((snapshot) => ({ snapshot, errors: validateDatabaseSnapshot({ ...snapshot, serverMajor: 17 }) }));
+
+  // The list of applied migrations, which scripts/migrate.mjs keeps on live.
+  beforeAll(() => asSuperuser(async (c) => {
+    await c.query('create schema supabase_migrations');
+    await c.query('create table supabase_migrations.repo_migrations (filename text primary key)');
+    await c.query(`insert into supabase_migrations.repo_migrations values ('20261002211108_account_deletion_requests.sql')`);
+  }));
+  afterAll(() => asSuperuser((c) => c.query('drop schema supabase_migrations cascade')));
+
+  it('passes on a database built from these migrations', async () => {
+    const { snapshot, errors } = await check();
+    expect(errors).toEqual([]);
+    // Every exception is still needed. A leftover one would hide a later change.
+    expect(snapshot.rawPrivilegeLeaks.exceptions).toEqual(Object.keys(UNVERIFIED_STAFF_LOOKUPS).sort());
+  });
+
+  it('names a function or a policy that forgets the verified session', async () => {
+    await asSuperuser(async (c) => {
+      await c.query(`create function public.works_here() returns boolean language sql as
+        'select exists (select 1 from public.gym_staff_links where user_id = auth.uid())'`);
+      await c.query('create policy peek on public.support_tickets for select using (exists (select 1 from public.platform_admins))');
+    });
+    try {
+      expect((await check()).errors).toEqual([
+        'raw staff/platform policy predicate remains: public.support_tickets.peek',
+        'raw staff/platform function predicate remains: public.works_here',
+      ]);
+    } finally {
+      await asSuperuser(async (c) => {
+        await c.query('drop policy peek on public.support_tickets');
+        await c.query('drop function public.works_here()');
+      });
+    }
+  });
 });
 
 describe('production HTTP origin', () => {

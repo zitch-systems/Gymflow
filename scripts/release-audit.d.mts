@@ -1,6 +1,7 @@
 export const EXPECTED_FUNCTIONS: readonly string[];
 export const EXPECTED_POLICIES: readonly string[];
 export const EXPECTED_RLS_TABLES: readonly string[];
+export const UNVERIFIED_STAFF_LOOKUPS: Readonly<Record<string, string>>;
 
 export function redact(value: unknown, secrets?: readonly unknown[]): string;
 export function validateProductionUrl(raw: unknown): URL;
@@ -37,7 +38,12 @@ export type DatabaseSnapshot = {
   authPrerequisites: Record<string, boolean>;
   healthNotes: { legacyProfileValuesCleared: boolean; privateTablesRls: boolean };
   privilegedProof: { directGrantCount: number; mutationsServiceOnly: boolean; authenticatedStatusOnly: boolean };
-  rawPrivilegeLeaks: { policyCount: number; policyIdentities?: string[]; functionCount: number };
+  rawPrivilegeLeaks: {
+    policyCount: number; policyIdentities?: string[];
+    functionCount: number; functionIdentities?: string[];
+    /** The functions on UNVERIFIED_STAFF_LOOKUPS that this database really has. */
+    exceptions?: string[];
+  };
   storage: { gymAssetsPublic?: boolean; gymBackupsPublic?: boolean; canonicalStaffPolicies: boolean; restrictiveBucketGuards: boolean };
   operations: Record<string, number>;
 };
@@ -55,5 +61,6 @@ export type HttpSnapshot = {
   };
 };
 
+export function databaseSnapshot(connectionString: string): Promise<DatabaseSnapshot>;
 export function validateDatabaseSnapshot(snapshot: DatabaseSnapshot): string[];
 export function validateHttpSnapshot(snapshot: HttpSnapshot): string[];
