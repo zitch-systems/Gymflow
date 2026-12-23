@@ -107,4 +107,11 @@ describe('every server action called from the browser', () => {
     const own = [...walk('app'), ...walk('components')].filter((f) => /^import [^;]*\buseActionState\b[^;]*from 'react'/m.test(readFileSync(join(root, f), 'utf8')));
     expect(own).toEqual([]);
   });
+
+  // The first answer with an error isn't the newest: "This member is suspended"
+  // stayed on screen after they had been reactivated.
+  it('shows its newest answer where buttons share one message line', () => {
+    const first = [...walk('app'), ...walk('components')].filter((f) => /\.find\(\((\w+)\) => \1\.(error|message)\)/.test(readFileSync(join(root, f), 'utf8')));
+    expect(first).toEqual([]);
+  });
 });

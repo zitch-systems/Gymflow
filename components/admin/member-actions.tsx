@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScanLine, LogOut, CreditCard, RefreshCw, UserX, UserCheck, Check, AlertCircle } from 'lucide-react';
 import { manualCheckIn, manualCheckOut, recordPayment, renewMembership, setMemberActive, type ActionState } from '@/lib/actions/admin-member';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
-import { useServerAction } from '@/lib/use-server-action';
+import { useNewest, useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 type Plan = { id: string; name: string; price: number };
@@ -24,8 +24,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
   const payKeep = useKeepFormValues(pay);
   const renKeep = useKeepFormValues(ren);
 
-  const states = [ci, pay, ren, st];
-  const fb = states.find((s) => s.error) ?? states.find((s) => s.message);
+  const fb = useNewest(ci, pay, ren, st);
   function openPaymentPanel(next: 'pay' | 'renew') {
     if (payPending || renPending) return;
     if (panel === next) { setPanel(null); return; }
@@ -101,7 +100,7 @@ export function MemberActions({ memberId, plans, isActive, checkedIn = false }: 
         </form>
       )}
 
-      {fb && (fb.error || fb.message) && (
+      {(fb.error || fb.message) && (
         <p className={`act-fb ${fb.error ? 'err' : 'ok'}`} role={fb.error ? 'alert' : 'status'}>
           {fb.error ? <AlertCircle size={15} strokeWidth={2} /> : <Check size={15} strokeWidth={2.5} />} {fb.error ?? fb.message}
         </p>

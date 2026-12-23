@@ -75,3 +75,16 @@ export function useServerAction<S extends { error: string | null }>(
   }, [action, blank, notTwice]);
   return useActionState(run as (prev: Awaited<S>, formData: FormData) => Promise<S>, blank as Awaited<S>);
 }
+
+/** The newest of several actions' answers, for buttons that share one message
+ *  line. Showing the first one with an error left "This member is suspended" on
+ *  screen after they had been reactivated. */
+export function useNewest<S>(...answers: S[]): S {
+  const [seen, setSeen] = useState(answers);
+  const [newest, setNewest] = useState(answers[0]);
+  const changed = answers.find((answer, i) => answer !== seen[i]);
+  if (changed === undefined) return newest;
+  setSeen(answers);
+  setNewest(changed);
+  return changed;
+}

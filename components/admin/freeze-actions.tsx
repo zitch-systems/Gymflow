@@ -5,7 +5,7 @@ import { approveFreeze, cancelFreeze, denyFreeze, resumeFreeze, freezeMembership
 import { watDateISO } from '@/lib/format';
 import { bookedFreeze } from '@/lib/membership-display';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
-import { useServerAction } from '@/lib/use-server-action';
+import { useNewest, useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
@@ -67,11 +67,10 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
   const approveKeep = useKeepFormValues(approve);
   const denyKeep = useKeepFormValues(deny);
 
+  const fb = useNewest(freeze, approve, deny, resume, cancel);
   const booked = bookedFreeze(sub);
   if (!sub || (!booked && sub.status !== 'active' && sub.status !== 'pause_requested' && sub.status !== 'paused')) return null;
 
-  const states = [freeze, approve, deny, resume, cancel];
-  const fb = states.find((s) => s.error) ?? states.find((s) => s.message);
   const pausedWindow = sub.pause_start && sub.pause_end ? `${fmtDate(sub.pause_start)} → ${fmtDate(sub.pause_end)}` : null;
   const pausedSince = fmtDate(sub.paused_at);
 
@@ -150,8 +149,8 @@ export function FreezeActions({ sub }: { sub: FreezeState | null }) {
         </>
       )}
 
-      {fb && (fb.error || fb.message) && (
-        <p className={`act-fb ${fb.error ? 'err' : 'ok'}`} style={{ marginTop: 10 }}>
+      {(fb.error || fb.message) && (
+        <p className={`act-fb ${fb.error ? 'err' : 'ok'}`} role={fb.error ? 'alert' : 'status'} style={{ marginTop: 10 }}>
           {fb.error ? <AlertCircle size={15} strokeWidth={2} /> : <Check size={15} strokeWidth={2.5} />} {fb.error ?? fb.message}
         </p>
       )}

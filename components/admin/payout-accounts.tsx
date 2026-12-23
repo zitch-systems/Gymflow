@@ -9,7 +9,7 @@ import { verifyBankAccount } from '@/lib/actions/gym';
 import type { Bank } from '@/lib/paystack';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
-import { callAction, useServerAction } from '@/lib/use-server-action';
+import { callAction, useNewest, useServerAction } from '@/lib/use-server-action';
 
 const INIT: PayoutState = { ok: false, error: null };
 const MAX_ACCOUNTS = 4;
@@ -75,6 +75,7 @@ export function PayoutAccounts({ accounts, meta, banks }: { accounts: PayoutAcco
 function AccountRow({ account, successor }: { account: PayoutAccount; successor: PayoutAccount | null }) {
   const [activeState, activeAction, activePending] = useServerAction(setActivePayoutAccount, INIT);
   const [removeState, removeAction, removePending] = useServerAction(removePayoutAccount, INIT);
+  const answer = useNewest(activeState, removeState);
   const [armed, setArmed] = useState<'active' | 'remove' | null>(null);
   const [pw, setPw] = useState('');
   const last4 = account.account_number.slice(-4);
@@ -160,9 +161,9 @@ function AccountRow({ account, successor }: { account: PayoutAccount; successor:
       {consequence && (
         <div role="status" style={{ flexBasis: '100%', color: 'var(--gf-text-muted)', fontSize: '0.8rem' }}>{consequence}</div>
       )}
-      {(activeState.error || removeState.error) && (
+      {answer.error && (
         <div role="alert" style={{ flexBasis: '100%', color: 'var(--gf-danger)', fontSize: '0.8rem', fontWeight: 600 }}>
-          {activeState.error || removeState.error}
+          {answer.error}
         </div>
       )}
     </div>
