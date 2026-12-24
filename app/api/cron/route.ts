@@ -43,7 +43,7 @@ const watDay = (offset: number): string => watDateISO(new Date(Date.now() + offs
  *  BillingWall. Sending it the checkout nudge anyway is a false promise. */
 function trialsEndingBetween(admin: Admin, fromDay: string, toDay: string) {
   return admin.from('gyms')
-    .select('id, name, trial_ends_at, subscription_status, subscription_current_period_end')
+    .select('id, name, trial_ends_at, subscription_status, subscription_current_period_end, legacy_full_access')
     .not('status', 'in', OFFLINE_GYM_FILTER)
     .gte('trial_ends_at', watDayStartUtc(fromDay))
     .lt('trial_ends_at', watDayStartUtc(toDay));
@@ -239,13 +239,14 @@ export async function GET(req: Request) {
         if (to.length === 0) return;
         const gymName = gymNameOf(gym);
         const trialEndDate = fmtDate(gym.trial_ends_at);
+        const keepsMemberApp = gym.legacy_full_access === true;
         const res = await sendPlatformEmail({
           to,
           ...(kind === 'ending'
             // Exactly 3: the bucket IS the calendar day three days out, so the
             // countdown in the subject line can't drift from the date below it.
-            ? trialEnding({ gymName, daysLeft: 3, trialEndDate, billingUrl })
-            : trialEnded({ gymName, trialEndDate, billingUrl })),
+            ? trialEnding({ gymName, daysLeft: 3, trialEndDate, keepsMemberApp, billingUrl })
+            : trialEnded({ gymName, trialEndDate, keepsMemberApp, billingUrl })),
           template: kind === 'ending' ? 'trial_ending' : 'trial_ended',
           // A manual re-run of this route on the same day must not mail the same
           // owner twice; Resend drops the duplicate on the key.

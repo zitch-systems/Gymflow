@@ -11,6 +11,9 @@ const memory = fakeDb();
 const who = vi.hoisted(() => ({ gym: {} as Record<string, unknown>, billing: {} as Record<string, unknown> }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => memory.client }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => memory.client }));
+vi.mock('@supabase/supabase-js', () => ({
+  createClient: () => ({ ...memory.client, auth: { getUser: async () => ({ data: { user: { id: 'ada' } }, error: null }) } }),
+}));
 vi.mock('@/lib/auth/dal', () => ({
   requireMember: async () => ({ user: { id: 'ada' }, gym: who.gym }),
   requireStaff: async () => ({ user: { id: 'owner' }, gym: who.gym, role: 'gym_owner' }),
@@ -22,6 +25,16 @@ vi.mock('@/lib/actions/platform-billing', () => ({ startPlatformSubscription: vi
 vi.mock('@/lib/actions/platform-gym', () => ({ setGymStatus: vi.fn(), extendGymTrial: vi.fn(), setGymSubscription: vi.fn(), setGymCommission: vi.fn() }));
 vi.mock('@/lib/actions/member-billing', () => ({ cancelAutoRenewSelf: vi.fn() }));
 vi.mock('@/lib/actions/onboard', () => ({ provisionGym: vi.fn() }));
+/** The emails GymFlow has sent to owners. */
+const sent = vi.hoisted(() => ({ mails: [] as import('@/lib/email/layout').EmailContent[] }));
+vi.mock('@/lib/email/send', async (original) => ({
+  ...await original<typeof import('@/lib/email/send')>(),
+  sendPlatformEmail: async (mail: (typeof sent.mails)[number]) => { sent.mails.push(mail); return { ok: true }; },
+}));
+vi.mock('@/lib/email/recipients', async (original) => ({
+  ...await original<typeof import('@/lib/email/recipients')>(),
+  adminOrNull: () => memory.client, getGymOwnerEmails: async () => ['owner@example.com'],
+}));
 /** What an action has answered. Rendering on its own never gets that far. */
 const answered = vi.hoisted(() => ({ state: null as unknown }));
 vi.mock('@/lib/use-server-action', async (original) => {
@@ -39,7 +52,9 @@ const SuperOnboard = (await import('@/app/(superadmin)/superadmin/onboard/page')
 const SuperGymDetail = (await import('@/app/(superadmin)/superadmin/gyms/[id]/page')).default;
 const { BillingWall } = await import('@/components/admin/billing-wall');
 const { trialEnded, trialEnding } = await import('@/lib/email/templates/platform');
-const { featuresFor } = await import('@/lib/entitlements');
+const { featuresFor, gymCanUse } = await import('@/lib/entitlements');
+const { GET: dailyJob } = await import('@/app/api/cron/route');
+const { requireApiMember } = await import('@/lib/api-app');
 
 const FAR = '2999-01-07T09:00:00.000Z';
 const OVER = '2026-01-07T09:00:00.000Z';
@@ -48,6 +63,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '
 beforeEach(() => {
   memory.reset();
   answered.state = null;
+  sent.mails = [];
   vi.stubGlobal('React', React);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -103,8 +119,9 @@ describe('the owner’s console once a trial is over', () => {
 
 describe('the emails about a trial', () => {
   const billingUrl = 'https://app.gymflow.ng/admin/billing';
-  const ending = () => emailText(trialEnding({ gymName: 'Iron Temple', daysLeft: 3, trialEndDate: '7 January 2027', billingUrl }));
-  const ended = () => emailText(trialEnded({ gymName: 'Iron Temple', trialEndDate: '7 January 2027', billingUrl }));
+  const about = { gymName: 'Iron Temple', trialEndDate: '7 January 2027', billingUrl, keepsMemberApp: false };
+  const ending = () => emailText(trialEnding({ ...about, daysLeft: 3 }));
+  const ended = () => emailText(trialEnded(about));
 
   // "Pick a plan and nothing about your gym changes" stopped being true: on
   // Starter the member app, check-in, classes and WhatsApp go.
@@ -119,6 +136,35 @@ describe('the emails about a trial', () => {
   it('say that members lose their app when it ends', () => {
     expect(ending()).toMatch(/your members can’t use their app/i);
     expect(ended()).toMatch(/your members can’t use their app/i);
+  });
+
+  // Gyms that joined before Starter lost the member app keep it on any plan.
+  it('tell an early gym that its members keep theirs', async () => {
+    const day = 86_400_000;
+    const gym = (id: string, ends: number, early: boolean): Row => ({
+      id, name: id, status: 'active', subscription_plan: 'growth', subscription_status: 'trial',
+      trial_ends_at: new Date(Date.now() + ends * day).toISOString(), legacy_full_access: early,
+    });
+    memory.tables.gyms = [gym('new, ending', 3, false), gym('early, ending', 3, true), gym('new, over', -1, false), gym('early, over', -1, true)];
+    vi.stubEnv('CRON_SECRET', 'expected-secret');
+    vi.stubEnv('RESEND_API_KEY', 'test-only');
+    await dailyJob(new Request('https://gymflow.example/api/cron', { headers: { authorization: 'Bearer expected-secret' } }));
+    vi.unstubAllEnvs();
+
+    const mail = Object.fromEntries(sent.mails.map((m) => [memory.tables.gyms.find((g) => m.subject.includes(String(g.name)))?.name, emailText(m)]));
+    expect(Object.keys(mail).sort()).toEqual(memory.tables.gyms.map((g) => g.name).sort());
+    const lose = /your members can’t use their app/i;
+    expect(mail['new, ending']).toMatch(lose);
+    expect(mail['new, over']).toMatch(lose);
+    expect(mail['early, over']).not.toMatch(lose);
+    expect(mail['early, over']).toContain('The admin console is locked until you’re on a plan.');
+    expect(mail['early, ending']).not.toMatch(lose);
+    expect(mail['early, ending']).toContain('The admin console locks.');
+    // Written out, so a change to what they keep has to change it.
+    expect(mail['early, ending']).toContain('Starter keeps the admin console, unlimited members, Paystack subscriptions, email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant.');
+    const early = { subscription_plan: 'starter', legacy_full_access: true };
+    expect(featuresFor('growth').filter((f) => gymCanUse(early, f)).sort())
+      .toEqual(['ai_assistant', 'email_reminders', 'instructor_portal', 'member_app', 'paystack_subscriptions', 'qr_checkin', 'whatsapp_reminders']);
   });
 });
 
@@ -162,6 +208,8 @@ describe('a member whose gym’s trial is over', () => {
 
   it.each([
     ['nobody is charging them', membership({})],
+    ['they have turned it off', membership({ ...charged, auto_debit_enabled: false })],
+    ['there is nothing at Paystack to turn off', membership({ ...charged, paystack_subscription_code: null })],
     ['it is somebody else’s', membership({ member_id: 'ben', ...charged })],
     ['it is at another gym', membership({ gym_id: 'other', ...charged })],
   ])('sees nothing about auto-renew when %s', async (_why, row) => {
@@ -174,6 +222,43 @@ describe('a member whose gym’s trial is over', () => {
   it('gets "try again" when we can’t tell whether they are being charged', async () => {
     memory.fail('member_subscriptions');
     await expect(open()).rejects.toThrow('could not read the data');
+  });
+
+  // It has no screen for this: it shows the sentence it is answered with.
+  describe('on the phone app', () => {
+    const told = async () => {
+      const asked = await requireApiMember(new Request('https://www.gymflow.ng/api/app/me', { headers: { authorization: 'Bearer token' } }));
+      if (asked.ok) throw new Error('was let in');
+      return { status: asked.res.status, ...(await asked.res.json() as { error: string; code: string }) };
+    };
+
+    beforeEach(() => {
+      vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://db.test');
+      vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public');
+      memory.tables.gyms = [{ ...who.gym, slug: 'iron-temple' }];
+      memory.tables.gym_member_links = [{ id: 'link', user_id: 'ada', gym_id: 'gym', is_active: true, joined_at: '2026-12-01' }];
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('is told where to turn auto-renew off', async () => {
+      memory.tables.member_subscriptions = [membership(charged)];
+      const answer = await told();
+      expect(answer).toMatchObject({ status: 403, code: 'plan_locked' });
+      expect(answer.error).toContain('Please contact the gym directly.');
+      expect(answer.error).toContain('Auto-renew is still on. You can turn it off at iron-temple.gymflow.ng.');
+    });
+
+    it('hears nothing of auto-renew when it is off', async () => {
+      memory.tables.member_subscriptions = [membership({ paystack_subscription_code: 'SUB_1' })];
+      const answer = await told();
+      expect(answer).toMatchObject({ status: 403, code: 'plan_locked' });
+      expect(answer.error).not.toMatch(/auto-renew/i);
+    });
+
+    it('gets "try again" when we can’t tell', async () => {
+      memory.fail('member_subscriptions');
+      expect(await told()).toMatchObject({ status: 503, code: 'retryable' });
+    });
   });
 });
 

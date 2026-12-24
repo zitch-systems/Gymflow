@@ -8,6 +8,8 @@ import { redactOperationalText } from '@/lib/operational-core';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
 import type { Database } from '@/lib/database.types';
 import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
+import { chargedMembership } from '@/lib/member-sub-core';
+import { ROOT_DOMAIN } from '@/lib/tenant';
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -114,8 +116,8 @@ export function authFailure(error: unknown): Response {
  * (mobile/src/api/client.ts), so the copy has to read like something a member
  * can act on — hence memberLockedMessage, not upgradeMessage.
  */
-export function planLocked(gymName: string, surface: string): Response {
-  return json({ error: memberLockedMessage(gymName, surface), code: 'plan_locked' }, 403);
+export function planLocked(gymName: string, surface: string, more?: string): Response {
+  return json({ error: [memberLockedMessage(gymName, surface), more].filter(Boolean).join(' '), code: 'plan_locked' }, 403);
 }
 
 /**
@@ -203,7 +205,18 @@ export async function requireApiMember(
   // a gym that signed up as Starter after it is refused here. The link query
   // above embeds GYM_COLUMNS, which includes legacy_full_access, so that column
   // is on the row even though lib/database.types.ts hasn't been regenerated.
-  if (!gymCanUse(gym, 'member_app')) return { ok: false, res: planLocked(gym.name, 'the member app') };
+  if (!gymCanUse(gym, 'member_app')) {
+    // The lock wall on the gym's own site has a switch for this. Here there is
+    // only the sentence, so it says where to go.
+    try {
+      const { data: charged, error } = await chargedMembership(supabase, user.id, gym.id);
+      if (error) return { ok: false, res: dataUnavailable(error) };
+      return { ok: false, res: planLocked(gym.name, 'the member app',
+        charged ? `Auto-renew is still on. You can turn it off at ${gym.slug}.${ROOT_DOMAIN}.` : undefined) };
+    } catch (e) {
+      return { ok: false, res: dataUnavailable(e) };
+    }
+  }
 
   return { ok: true, ctx: { supabase, user, gym, link: linkRow as MemberLink } };
 }

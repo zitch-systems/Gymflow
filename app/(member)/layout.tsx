@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getWaiverState } from '@/lib/waiver-core';
 import { isOfflineGym } from '@/lib/gym-status';
 import { load } from '@/lib/load';
+import { chargedMembership } from '@/lib/member-sub-core';
 import { gymCanUse } from '@/lib/entitlements';
 
 // See app/(admin)/layout.tsx — headroom for a resuming Supabase project.
@@ -39,12 +40,7 @@ export default async function MemberLayout({ children }: { children: React.React
   // gym isn't reachable regardless of plan) but before the waiver, which
   // presumes the app is even available.
   if (!gymCanUse(gym, 'member_app')) {
-    // The gym's free trial can end while a member's card is still being charged
-    // each period. The staff console may be locked too, so nobody at the gym can
-    // stop it for them: this is the one place left.
-    const { data: charged } = await load((await createClient()).from('member_subscriptions').select('id')
-      .eq('member_id', user.id).eq('gym_id', gym.id).eq('auto_debit_enabled', true).not('paystack_subscription_code', 'is', null)
-      .order('end_date', { ascending: false }).limit(1).maybeSingle());
+    const { data: charged } = await load(chargedMembership(await createClient(), user.id, gym.id));
     return (
       <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member">
         <AutoRenewRow subId={charged?.id ?? null} boxed />

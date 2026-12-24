@@ -409,6 +409,9 @@ export function trialEnding(o: {
   daysLeft: number;
   /** Formatted date the trial ends. */
   trialEndDate: string;
+  /** The gym joined early enough to keep the member app without Growth
+   *  (gyms.legacy_full_access). */
+  keepsMemberApp: boolean;
   billingUrl: string;
 }): EmailContent {
   const when = inDays(o.daysLeft);
@@ -421,11 +424,13 @@ export function trialEnding(o: {
       h2('What each plan keeps'),
       bullets([
         t`${strong('Growth')} keeps everything you have now.`,
-        t`${strong('Starter')} keeps the admin console, unlimited members, Paystack subscriptions and email reminders.`,
+        t`${strong('Starter')} keeps the admin console, unlimited members, Paystack subscriptions${o.keepsMemberApp
+          ? ', email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant'
+          : ' and email reminders'}.`,
       ]),
       h2(t`If you haven’t picked one by ${o.trialEndDate}`),
       bullets([
-        t`The admin console locks, and your members can’t use their app.`,
+        t`The admin console locks${o.keepsMemberApp ? '' : ', and your members can’t use their app'}.`,
         t`Every member, check-in, class booking and payment record stays. Nothing is deleted, ever.`,
       ]),
       button('Choose your plan', o.billingUrl),
@@ -440,16 +445,19 @@ export function trialEnded(o: {
   gymName: string;
   /** Formatted date the trial ended. Optional — recency is what matters. */
   trialEndDate?: string | null;
+  /** As in trialEnding. */
+  keepsMemberApp: boolean;
   billingUrl: string;
 }): EmailContent {
+  const locked = `The admin console is locked until you’re on a plan${o.keepsMemberApp ? '' : ', and your members can’t use their app'}.`;
   return {
     subject: line(`Your GymFlow trial for ${o.gymName} has ended`),
     preheader: 'Your data is untouched. Pick a plan to open the console again.',
     blocks: [
       h1('Your trial has ended'),
       p(o.trialEndDate
-        ? t`The free trial on ${strong(o.gymName)} finished on ${strong(o.trialEndDate)}. The admin console is locked until you’re on a plan, and your members can’t use their app.`
-        : t`The free trial on ${strong(o.gymName)} has finished. The admin console is locked until you’re on a plan, and your members can’t use their app.`),
+        ? t`The free trial on ${strong(o.gymName)} finished on ${strong(o.trialEndDate)}. ${locked}`
+        : t`The free trial on ${strong(o.gymName)} has finished. ${locked}`),
       p('Nothing has been deleted. Your members, check-in history, plans and payments are exactly where you left them, and they come straight back the moment you pick a plan.'),
       button('Choose your plan', o.billingUrl),
       small('Not sure which tier fits? Reply to this email with your member count and get a straight recommendation.'),

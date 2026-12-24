@@ -83,12 +83,19 @@ let them in with **Resume membership** on the member's page.
 
 ## Free trials
 
-A gym on its free trial has the Growth plan. `/api/cron/trials` runs every 15
-minutes and puts the gyms whose trial has ended without a payment on Starter
-(`end_finished_trials()`), which closes the member app and the other Growth
-features. If a run is missed those stay open a little longer; the gym's console
+A gym on a free trial has the Growth plan. `/api/cron/trials` runs every 15
+minutes and keeps it that way (`sync_trial_plans()`):
+
+- every gym on a running trial goes on Growth, whatever plan it was on;
+- a gym whose trial is over, or that is past due or cancelled, goes on Starter,
+  unless Growth is what it last paid for. That closes the member app and the
+  other Growth features;
+- a gym marked active is left alone.
+
+If a run is missed those features stay open a little longer; the gym's console
 locks by date and doesn't wait for the job. Paying, or **Extend trial** on the
-gym's page in the platform console, brings the features back.
+gym's page in the platform console, brings them back. An extended trial runs to
+its date: Paystack retrying or closing the gym's old subscription doesn't end it.
 
 ## Heartbeats and HTTP status
 

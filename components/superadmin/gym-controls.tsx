@@ -120,7 +120,7 @@ export function GymControls({
         <input type="hidden" name="gymId" value={gymId} />
         <p className="addmember-note">
           Manual override for comping a gym or repairing a missed webhook. Paystack is not called — the gym’s
-          subscription codes are left alone so a later webhook still reconciles.
+          subscription codes are left alone so a later webhook still reconciles. A gym on a trial always has Growth.
         </p>
         <button type="submit" className="gf-btn gf-btn-secondary gf-btn-sm" disabled={subPending}>
           <Repeat size={15} strokeWidth={1.9} /> Save subscription
