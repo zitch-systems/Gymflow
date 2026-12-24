@@ -76,6 +76,11 @@ export const PLATFORM_PLANS: Record<PlanTier, PlatformPlan> = {
 
 export const PLAN_TIERS = Object.keys(PLATFORM_PLANS) as PlanTier[];
 
+// What a gym is on while its free trial runs. It is saved on the gym like a plan
+// it pays for, so only the places that start a trial need to know. When a trial
+// ends without a payment, /api/cron/trials puts the gym on Starter.
+export const TRIAL_PLAN: PlanTier = 'growth';
+
 export function isPlanTier(v: string): v is PlanTier {
   return v === 'starter' || v === 'growth';
 }

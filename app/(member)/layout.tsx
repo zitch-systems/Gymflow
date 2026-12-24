@@ -4,10 +4,12 @@ import { MemberTabBar } from '@/components/member/tabbar';
 import { WaiverWall } from '@/components/member/waiver-wall';
 import { SuspendedWall } from '@/components/admin/suspended-wall';
 import { FeatureLockWall } from '@/components/admin/feature-lock-wall';
+import { AutoRenewRow } from '@/components/member/auto-renew-row';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { getWaiverState } from '@/lib/waiver-core';
 import { isOfflineGym } from '@/lib/gym-status';
+import { load } from '@/lib/load';
 import { gymCanUse } from '@/lib/entitlements';
 
 // See app/(admin)/layout.tsx — headroom for a resuming Supabase project.
@@ -36,7 +38,19 @@ export default async function MemberLayout({ children }: { children: React.React
   // the repositioning hits this. Checked after the offline wall (an offline
   // gym isn't reachable regardless of plan) but before the waiver, which
   // presumes the app is even available.
-  if (!gymCanUse(gym, 'member_app')) return <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member" />;
+  if (!gymCanUse(gym, 'member_app')) {
+    // The gym's free trial can end while a member's card is still being charged
+    // each period. The staff console may be locked too, so nobody at the gym can
+    // stop it for them: this is the one place left.
+    const { data: charged } = await load((await createClient()).from('member_subscriptions').select('id')
+      .eq('member_id', user.id).eq('gym_id', gym.id).eq('auto_debit_enabled', true).not('paystack_subscription_code', 'is', null)
+      .order('end_date', { ascending: false }).limit(1).maybeSingle());
+    return (
+      <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member">
+        <AutoRenewRow subId={charged?.id ?? null} boxed />
+      </FeatureLockWall>
+    );
+  }
 
   const waiver = await getWaiverState(await createClient(), user.id, gym);
   const style = memberBrandVars((gym as { brand_color?: string | null }).brand_color) as CSSProperties | undefined;

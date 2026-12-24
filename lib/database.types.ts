@@ -4242,6 +4242,7 @@ export type Database = {
           user_id: string
         }[]
       }
+      end_finished_trials: { Args: never; Returns: number }
       enqueue_due_gym_backup_jobs: {
         Args: Record<PropertyKey, never>
         Returns: number

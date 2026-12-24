@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Repeat, Check, AlertCircle } from 'lucide-react';
 import { cancelAutoRenewSelf } from '@/lib/actions/member-billing';
 import type { ActionState } from '@/lib/actions/member-billing';
@@ -9,21 +10,25 @@ const INIT: ActionState = { ok: false, error: null };
 
 // Self-serve cancel row for the member profile page. Renders only when the
 // member has an active Paystack Subscription (auto_debit_enabled + a
-// subscription code). Nothing shown for one-off members.
-export function AutoRenewRow({ subId }: { subId: string | null }) {
+// subscription code). Nothing shown for one-off members. `boxed` is for a page
+// that has no group of rows to put it in.
+export function AutoRenewRow({ subId, boxed = false }: { subId: string | null; boxed?: boolean }) {
   const [state, action, pending] = useServerAction(cancelAutoRenewSelf, INIT);
+  const wrap = (row: ReactNode) => (boxed ? <div className="group" style={{ textAlign: 'left', marginBottom: 22 }}>{row}</div> : row);
 
-  if (!subId) return null;
+  // Before the check for a subscription: the page is refreshed along with the
+  // answer, and by then there is none to show.
   if (state.ok) {
-    return (
+    return wrap(
       <div className="row" aria-live="polite">
         <span className="ic" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)' }}><Check strokeWidth={1.9} /></span>
         <div className="m"><strong>Auto-renew off</strong><small>Access continues until the current period ends.</small></div>
-      </div>
+      </div>,
     );
   }
+  if (!subId) return null;
 
-  return (
+  return wrap(
     <>
       <div className="row">
         <span className="ic" style={{ background: 'var(--gf-info-soft)', color: 'var(--gf-info)' }}><Repeat strokeWidth={1.9} /></span>
@@ -40,6 +45,6 @@ export function AutoRenewRow({ subId }: { subId: string | null }) {
           <AlertCircle size={15} strokeWidth={2} /> {state.error}
         </p>
       )}
-    </>
+    </>,
   );
 }

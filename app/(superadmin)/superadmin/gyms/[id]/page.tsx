@@ -337,7 +337,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
           <div className="panel">
             <div className="panel-h"><div><h2>GymFlow subscription</h2><div className="sub">What this gym pays the platform</div></div></div>
             <div className="md-sub-top">
-              <div><strong>{planName ?? 'No plan'}</strong><small>{planName ? `${fmtNaira(planAmountKobo(tier!, cycle) / 100)} ${CYCLE_SUFFIX[cycle]}` : 'Not subscribed'}</small></div>
+              <div><strong>{planName ?? 'No plan'}</strong><small>{state === 'trial' ? 'Nothing to pay during the trial' : planName ? `${fmtNaira(planAmountKobo(tier!, cycle) / 100)} ${CYCLE_SUFFIX[cycle]}` : 'Not subscribed'}</small></div>
               <span className={`gf-badge ${billing[0]}`}>{billing[1]}</span>
             </div>
             <div className="md-sub-rows">

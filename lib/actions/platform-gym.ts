@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
 import { saveExtra } from '@/lib/load';
 import { updateSubaccountCommission } from '@/lib/paystack';
-import { isPlanTier } from '@/lib/platform-plans';
+import { isPlanTier, TRIAL_PLAN } from '@/lib/platform-plans';
 import { parseCommission, type CommissionMode } from '@/lib/commission-settings';
 import { fmtDate } from '@/lib/format';
 
@@ -224,9 +224,10 @@ export async function extendGymTrial(_prev: CommissionState, formData: FormData)
 
   // Back to 'trial' as well: a gym whose trial had lapsed is only unblocked
   // when gymBillingState() sees BOTH a future trial_ends_at and trial status.
+  // And back on the trial's plan: a lapsed one was put on Starter.
   const patch = gym!.subscription_status === 'active'
     ? { trial_ends_at: until }
-    : { trial_ends_at: until, subscription_status: 'trial' };
+    : { trial_ends_at: until, subscription_status: 'trial', subscription_plan: TRIAL_PLAN };
 
   const { error: writeErr } = await db!.from('gyms')
     .update({ ...patch, updated_at: new Date().toISOString() })

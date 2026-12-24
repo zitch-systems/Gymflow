@@ -1,0 +1,208 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { emailText } from './email-text';
+import { fakeDb, type Row } from './fake-supabase';
+
+// What owners, members and GymFlow's own operators read about a free trial,
+// while it runs and once it is over.
+
+const memory = fakeDb();
+const who = vi.hoisted(() => ({ gym: {} as Record<string, unknown>, billing: {} as Record<string, unknown> }));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => memory.client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => memory.client }));
+vi.mock('@/lib/auth/dal', () => ({
+  requireMember: async () => ({ user: { id: 'ada' }, gym: who.gym }),
+  requireStaff: async () => ({ user: { id: 'owner' }, gym: who.gym, role: 'gym_owner' }),
+  requirePlatformAdmin: async () => ({ id: 'operator' }),
+  getGymBillingStatus: async () => who.billing,
+}));
+vi.mock('@/lib/auth/actions', () => ({ signOut: vi.fn() }));
+vi.mock('@/lib/actions/platform-billing', () => ({ startPlatformSubscription: vi.fn(), cancelPlatformSubscription: vi.fn() }));
+vi.mock('@/lib/actions/platform-gym', () => ({ setGymStatus: vi.fn(), extendGymTrial: vi.fn(), setGymSubscription: vi.fn(), setGymCommission: vi.fn() }));
+vi.mock('@/lib/actions/member-billing', () => ({ cancelAutoRenewSelf: vi.fn() }));
+vi.mock('@/lib/actions/onboard', () => ({ provisionGym: vi.fn() }));
+/** What an action has answered. Rendering on its own never gets that far. */
+const answered = vi.hoisted(() => ({ state: null as unknown }));
+vi.mock('@/lib/use-server-action', async (original) => {
+  const real = await original<typeof import('@/lib/use-server-action')>();
+  return { ...real, useServerAction: (...args: Parameters<typeof real.useServerAction>) => {
+    const [state, action, pending] = real.useServerAction(...args);
+    return [answered.state ?? state, action, pending];
+  } };
+});
+vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => React.createElement('a', null, children) }));
+
+const AdminBilling = (await import('@/app/(admin)/admin/billing/page')).default;
+const MemberLayout = (await import('@/app/(member)/layout')).default;
+const SuperOnboard = (await import('@/app/(superadmin)/superadmin/onboard/page')).default;
+const SuperGymDetail = (await import('@/app/(superadmin)/superadmin/gyms/[id]/page')).default;
+const { BillingWall } = await import('@/components/admin/billing-wall');
+const { trialEnded, trialEnding } = await import('@/lib/email/templates/platform');
+const { featuresFor } = await import('@/lib/entitlements');
+
+const FAR = '2999-01-07T09:00:00.000Z';
+const OVER = '2026-01-07T09:00:00.000Z';
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+
+beforeEach(() => {
+  memory.reset();
+  answered.state = null;
+  vi.stubGlobal('React', React);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('the owner’s Billing page', () => {
+  const read = async (plan: string, billing: Row) => {
+    who.gym = { id: 'gym', name: 'Iron Temple', subscription_plan: plan };
+    who.billing = billing;
+    return text(renderToStaticMarkup(await AdminBilling({ searchParams: Promise.resolve({}) })));
+  };
+
+  it('says the trial includes everything in Growth, and until when', async () => {
+    expect(await read('growth', { subscription_status: 'trial', trial_ends_at: FAR }))
+      .toContain('Your free trial includes everything in Growth until 7 Jan 2999');
+  });
+
+  it('gives no date for a trial without one', async () => {
+    const page = await read('growth', { subscription_status: 'trial', trial_ends_at: null });
+    expect(page).toMatch(/Your free trial includes everything in Growth (?!until)/);
+  });
+
+  // One that paid monthly before, and was then given a trial by us.
+  it.each([
+    ['trial', 'Free trial Billing — Price — Trial ends'],
+    ['active', 'Active Billing Monthly Price ₦23,999 /mo'],
+  ])('quotes a price only to a gym that is charged (%s)', async (status, line) => {
+    expect(await read('growth', { subscription_status: status, trial_ends_at: FAR, subscription_billing_cycle: 'monthly' }))
+      .toContain(line);
+  });
+
+  it.each([
+    ['a gym that pays', 'growth', { subscription_status: 'active', trial_ends_at: FAR }, 'Features on your Growth plan'],
+    ['a trial we put on Starter by hand', 'starter', { subscription_status: 'trial', trial_ends_at: FAR }, 'Features on your Starter plan'],
+  ])('names the plan of %s', async (_who, plan, billing, line) => {
+    const page = await read(plan, billing);
+    expect(page).toContain(line);
+    expect(page).not.toContain('Your free trial includes');
+  });
+});
+
+describe('the owner’s console once a trial is over', () => {
+  // As above: it paid monthly before, so its billing period is still on record.
+  it.each([
+    ['trial_expired', false],
+    ['suspended', true],
+  ] as const)('marks a plan as theirs only if they had one (%s: %s)', (state, theirs) => {
+    const wall = text(renderToStaticMarkup(React.createElement(BillingWall, { state, gymName: 'Iron Temple', currentTier: 'starter', currentCycle: 'monthly' })));
+    expect(wall).toContain('Choose Starter');
+    expect(wall.includes('Starter Current')).toBe(theirs);
+  });
+});
+
+describe('the emails about a trial', () => {
+  const billingUrl = 'https://app.gymflow.ng/admin/billing';
+  const ending = () => emailText(trialEnding({ gymName: 'Iron Temple', daysLeft: 3, trialEndDate: '7 January 2027', billingUrl }));
+  const ended = () => emailText(trialEnded({ gymName: 'Iron Temple', trialEndDate: '7 January 2027', billingUrl }));
+
+  // "Pick a plan and nothing about your gym changes" stopped being true: on
+  // Starter the member app, check-in, classes and WhatsApp go.
+  it('say before the end what each plan keeps', () => {
+    expect(ending()).toContain('Growth keeps everything you have now');
+    expect(ending()).toContain('Starter keeps the admin console, unlimited members, Paystack subscriptions and email reminders');
+    expect(ending()).not.toContain('nothing about your gym changes');
+    // Written out in the sentence above, so a change to the plan has to change it.
+    expect(featuresFor('starter').sort()).toEqual(['email_reminders', 'paystack_subscriptions']);
+  });
+
+  it('say that members lose their app when it ends', () => {
+    expect(ending()).toMatch(/your members can’t use their app/i);
+    expect(ended()).toMatch(/your members can’t use their app/i);
+  });
+});
+
+describe('a member whose gym’s trial is over', () => {
+  const membership = (more: Row): Row => ({
+    id: 'sub', gym_id: 'gym', member_id: 'ada', status: 'active', end_date: '2027-01-20',
+    auto_debit_enabled: false, paystack_subscription_code: null, ...more,
+  });
+  const charged = { auto_debit_enabled: true, paystack_subscription_code: 'SUB_1' };
+  const open = async () => renderToStaticMarkup(await MemberLayout({ children: 'the member app' }));
+
+  beforeEach(() => { who.gym = { id: 'gym', name: 'Iron Temple', status: 'active', subscription_plan: 'starter', legacy_full_access: false }; });
+
+  it('is told to ask the gym, and not that the gym never had the app', async () => {
+    const page = text(await open());
+    expect(page).toContain('The member app isn’t available');
+    expect(page).toContain('contact the gym directly');
+    expect(page).not.toContain('hasn’t turned this on');
+    expect(page).not.toContain('the member app ');
+  });
+
+  // Staff can't do it for them: their console is locked as well.
+  it('can still turn auto-renew off', async () => {
+    memory.tables.member_subscriptions = [membership(charged)];
+    const page = await open();
+    expect(text(page)).toContain('Auto-renew is on');
+    expect(page).toContain('name="subId" value="sub"');
+  });
+
+  // By then the page knows it is off, and there is no switch left to show.
+  it('is told that it worked', async () => {
+    answered.state = { ok: true, error: null };
+    memory.tables.member_subscriptions = [membership({ paystack_subscription_code: 'SUB_1' })];
+    expect(text(await open())).toContain('Auto-renew off');
+  });
+
+  it('is shown the membership that is still being charged, not the newest', async () => {
+    memory.tables.member_subscriptions = [membership({ id: 'newer', end_date: '2027-03-20' }), membership({ id: 'older', ...charged })];
+    expect(await open()).toContain('name="subId" value="older"');
+  });
+
+  it.each([
+    ['nobody is charging them', membership({})],
+    ['it is somebody else’s', membership({ member_id: 'ben', ...charged })],
+    ['it is at another gym', membership({ gym_id: 'other', ...charged })],
+  ])('sees nothing about auto-renew when %s', async (_why, row) => {
+    memory.tables.member_subscriptions = [row];
+    const page = await open();
+    expect(text(page)).not.toContain('Auto-renew');
+    expect(page).not.toContain('class="group"');
+  });
+
+  it('gets "try again" when we can’t tell whether they are being charged', async () => {
+    memory.fail('member_subscriptions');
+    await expect(open()).rejects.toThrow('could not read the data');
+  });
+});
+
+describe('the operator’s console', () => {
+  const settings = (days: number) => { memory.tables.platform_settings = [{ default_commission_pct: '5.00', default_trial_days: days }]; };
+
+  it('says what a new gym’s trial includes, and asks for no plan', async () => {
+    settings(14);
+    const page = renderToStaticMarkup(await SuperOnboard());
+    expect(text(page)).toContain('a 14-day trial with everything in Growth');
+    expect(page).not.toContain('name="plan"');
+  });
+
+  it('promises no trial when there is none', async () => {
+    settings(0);
+    const page = text(renderToStaticMarkup(await SuperOnboard()));
+    expect(page).toContain('with no trial');
+    expect(page).not.toContain('everything in Growth');
+  });
+
+  it.each([
+    ['on its trial', { subscription_status: 'trial', trial_ends_at: FAR }, 'Growth Nothing to pay during the trial'],
+    ['that pays', { subscription_status: 'active', trial_ends_at: OVER }, 'Growth ₦23,999 /mo'],
+  ])('shows the right price for a gym %s', async (_which, billing, line) => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    memory.tables.gyms = [{ id, name: 'Iron Temple', slug: 'iron-temple', status: 'active', subscription_plan: 'growth' }];
+    memory.functions.gym_private_settings = () => [];
+    memory.functions.gym_billing_status = () => [{ id, subscription_billing_cycle: null, ...billing }];
+    memory.functions.gym_reporting_summary = () => null;
+    expect(text(renderToStaticMarkup(await SuperGymDetail({ params: Promise.resolve({ id }) })))).toContain(line);
+  });
+});
