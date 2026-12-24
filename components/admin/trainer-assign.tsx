@@ -1,6 +1,7 @@
 'use client';
 
 import { UserRoundCheck, Check, AlertCircle } from 'lucide-react';
+import { SavedSelect } from '@/components/saved-fields';
 import { assignTrainer, type ActionState } from '@/lib/actions/admin-member';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { useServerAction } from '@/lib/use-server-action';
@@ -41,13 +42,13 @@ export function TrainerAssign({
         <form {...keep} action={action} aria-busy={pending} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input type="hidden" name="memberId" value={memberId} />
           <label className="gf-form-label" htmlFor="assign-trainer-select" style={{ width: '100%' }}>Trainer</label>
-          <select
+          <SavedSelect
             className="gf-select" id="assign-trainer-select" name="instructorId"
-            defaultValue={current?.id ?? ''} style={{ maxWidth: 240 }}
+            saved={current?.id ?? ''} style={{ maxWidth: 240 }}
           >
             <option value="">— No trainer assigned —</option>
             {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
+          </SavedSelect>
           <button className="gf-btn gf-btn-secondary gf-btn-sm" disabled={pending}>
             <UserRoundCheck strokeWidth={1.9} size={15} /> {pending ? 'Saving…' : 'Save trainer'}
           </button>

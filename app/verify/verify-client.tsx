@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, ArrowRight, KeyRound, MailCheck, ShieldCheck } from 'lucide-react';
 import { resendTwoFactor, verifyTwoFactor, type TwoFactorState } from '@/lib/auth/actions';
+import { HeldTick } from '@/components/saved-fields';
 import { LogoMark } from '@/components/ui/logo';
 import { useServerAction } from '@/lib/use-server-action';
 
@@ -77,7 +78,7 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
             </div>
 
             <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', margin: '-2px 0 16px' }}>
-              <input type="checkbox" name="trust" checked={trust} onChange={(e) => setTrust(e.target.checked)} style={{ accentColor: 'var(--gf-brand)' }} />
+              <HeldTick type="checkbox" name="trust" checked={trust} onChange={(e) => setTrust(e.target.checked)} style={{ accentColor: 'var(--gf-brand)' }} />
               Trust this device for 30 days
             </label>
 

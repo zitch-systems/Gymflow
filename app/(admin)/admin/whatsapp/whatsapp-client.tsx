@@ -9,6 +9,7 @@ import {
   saveWhatsAppSettings, saveAiSettings, clearAiKey, replyToContact, loadContactMessages,
   type WhatsAppSaveState, type WhatsAppMessageRow,
 } from '@/lib/actions/whatsapp';
+import { HeldSelect } from '@/components/saved-fields';
 import { providerUsable, dialectFor } from '@/lib/ai/dialects';
 import { formatWaId } from '@/lib/whatsapp/phone';
 import { fmtDateTime } from '@/lib/format';
@@ -431,13 +432,13 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
         <div className="frow" style={{ marginTop: 14 }}>
           <div className="gf-form-group">
             <label className="gf-form-label" htmlFor="wa-provider-slug">Provider</label>
-            <select id="wa-provider-slug" className="gf-select" name="provider_slug" value={providerSlug} onChange={(e) => onProviderChange(e.target.value)}>
+            <HeldSelect id="wa-provider-slug" className="gf-select" name="provider_slug" value={providerSlug} onChange={(e) => onProviderChange(e.target.value)}>
               {providers.length === 0 && <option value="">No providers configured</option>}
               {providers.map((p) => {
                 const usable = providerUsable(p.slug);
                 return <option key={p.slug} value={p.slug} disabled={!usable}>{p.name}{usable ? '' : ' (needs configuration)'}</option>;
               })}
-            </select>
+            </HeldSelect>
             {selectedProvider && !providerUsable(selectedProvider.slug) && (
               <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-warning, #ffb020)' }}>
                 {dialectFor(selectedProvider.slug).unsupportedReason}
@@ -446,10 +447,10 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
           </div>
           <div className="gf-form-group">
             <label className="gf-form-label" htmlFor="wa-model">Model</label>
-            <select id="wa-model" className="gf-select" name="model" value={modelValue} onChange={(e) => setModelValue(e.target.value)} disabled={!(selectedProvider?.models.length)}>
+            <HeldSelect id="wa-model" className="gf-select" name="model" value={modelValue} onChange={(e) => setModelValue(e.target.value)} disabled={!(selectedProvider?.models.length)}>
               {(selectedProvider?.models ?? []).length === 0 && <option value="">No known models — use the override below</option>}
               {(selectedProvider?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
+            </HeldSelect>
           </div>
         </div>
 

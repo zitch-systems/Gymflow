@@ -10,6 +10,7 @@ import { formatCacNumber } from '@/lib/cac';
 import { PayoutAccounts, type PayoutAccount } from '@/components/admin/payout-accounts';
 import { GalleryManager } from '@/components/admin/gallery-manager';
 import { BackupSettings, type BackupRow } from '@/components/admin/backup-settings';
+import { HeldTick, SavedSelect } from '@/components/saved-fields';
 import type { Bank } from '@/lib/paystack';
 import { fmt12Hr } from '@/lib/format';
 import { GYM_NAME_MAX } from '@/lib/tenant';
@@ -524,11 +525,11 @@ export function SettingsClient({ gym, staffCount, banks, hours, payoutAccounts, 
                 <div className="frow">
                   <div className="gf-form-group">
                     <label className="gf-form-label" htmlFor="set-chat-provider">Live chat provider</label>
-                    <select id="set-chat-provider" className="gf-select" name="chat_provider" defaultValue={gym.integrations?.chat_provider ?? ''}>
+                    <SavedSelect id="set-chat-provider" className="gf-select" name="chat_provider" saved={gym.integrations?.chat_provider ?? ''}>
                       <option value="">None</option>
                       <option value="crisp">Crisp</option>
                       <option value="tawk">Tawk.to</option>
-                    </select>
+                    </SavedSelect>
                   </div>
                   <div className="gf-form-group">
                     <label className="gf-form-label" htmlFor="set-chat-id">Chat widget ID</label>
@@ -652,7 +653,7 @@ function SplitRow({ d, spec, row }: { d: number; spec: { key: SessionKey; label:
   return (
     <div className="hsession" data-enabled={enabled}>
       <label className="hs-tog">
-        <input type="checkbox" name={`enabled_${d}_${spec.key}`} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <HeldTick type="checkbox" name={`enabled_${d}_${spec.key}`} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         {spec.label}
       </label>
       {enabled && (
