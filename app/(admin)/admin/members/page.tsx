@@ -126,17 +126,17 @@ export default async function AdminMembers({ searchParams }: { searchParams: Pro
         ) : (
           <>
             <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
-              <table className="tbl">
-                <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Joined</th><th>Ends</th><th style={{ textAlign: 'right' }}>Value</th><th aria-hidden /></tr></thead>
+              <table className="tbl keep-name">
+                <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Joined</th><th>Ends</th><th className="pin" style={{ textAlign: 'right' }}>Value</th><th aria-hidden /></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id} className="rowlink">
-                      <td><Link href={`/admin/members/${r.id}`} className="who"><span className="gf-avatar gf-avatar-sm">{r.initial}</span><div><strong>{r.name}</strong><small>{r.email}</small></div></Link></td>
-                      <td>{r.plan}</td>
+                      <td><Link href={`/admin/members/${r.id}`} className="who"><span className="gf-avatar gf-avatar-sm">{r.initial}</span><div><strong>{r.name}</strong><small title={r.email}>{r.email}</small></div></Link></td>
+                      <td style={{ whiteSpace: 'normal' }}>{r.plan}</td>
                       <td><span className={`gf-badge ${r.status[0]}`}>{r.status[1]}</span></td>
                       <td style={{ color: 'var(--gf-text-secondary)' }}>{r.joined}</td>
                       <td style={{ color: 'var(--gf-text-secondary)' }}>{r.ends}</td>
-                      <td className="naira" style={{ textAlign: 'right' }}>{r.value}</td>
+                      <td className="naira pin" style={{ textAlign: 'right' }}>{r.value}</td>
                       <td style={{ textAlign: 'right', width: 36 }}><Link href={`/admin/members/${r.id}`} className="row-chev" aria-label={`View ${r.name}`}><ChevronRight strokeWidth={2} size={16} /></Link></td>
                     </tr>
                   ))}

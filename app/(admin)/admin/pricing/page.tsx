@@ -3,7 +3,7 @@ import { Repeat, Users, CreditCard, Check, Pencil, PlusCircle, UserRoundCheck } 
 import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira } from '@/lib/format';
+import { fmtNaira, figureFit } from '@/lib/format';
 import { monthlyRecurring, planLength, planPeriodLabel, renewsEvery } from '@/lib/plan-duration';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
 import { parseGymReportingSummary, type ReportingRpcClient } from '@/lib/reporting';
@@ -43,7 +43,7 @@ export default async function AdminPricing() {
         <Link href="/admin/pricing/new" className="gf-btn gf-btn-primary" style={{ textDecoration: 'none' }}><PlusCircle strokeWidth={1.9} size={16} /> Add plan</Link>
       </div>
 
-      <section className="kpis k3">
+      <section className="kpis k3" style={figureFit(fmtNaira(Math.round(mrrTotal)), fmtNaira(Math.round(arpu)))}>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#c6f24e1f', color: '#a8d92e' }}><Repeat strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(Math.round(mrrTotal))}</div><div className="kpi-lbl">Monthly recurring</div></div>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#11d18b1f', color: '#11d18b' }}><Users strokeWidth={1.9} /></div></div><div className="kpi-val">{activeAccess}</div><div className="kpi-lbl">Active members</div></div>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#4080ff1f', color: '#4080ff' }}><CreditCard strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(Math.round(arpu))}</div><div className="kpi-lbl">Avg per member a month</div></div>
@@ -52,7 +52,7 @@ export default async function AdminPricing() {
       {rows.length === 0 ? (
         <div className="panel"><div className="empty"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No plans yet</h2><p>Create a membership plan to start taking subscriptions.</p><Link href="/admin/pricing/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none', marginTop: 14 }}><PlusCircle strokeWidth={1.9} size={15} /> Add your first plan</Link></div></div>
       ) : (
-        <div className="plans">
+        <div className="plans" style={figureFit(...rows.map((p) => fmtNaira(Number(p.price))))}>
           {rows.map((p) => {
             const feats = Array.isArray(p.features) ? (p.features as string[]) : [];
             const renews = renewsEvery(p);

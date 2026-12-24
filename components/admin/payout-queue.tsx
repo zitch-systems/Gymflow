@@ -30,7 +30,7 @@ function Row({ p }: { p: QueuedPayout }) {
           <div style={{ fontSize: '0.78rem', color: 'var(--gf-text-secondary)' }}>{p.bank}</div>
           {p.notes && <div style={{ fontSize: '0.78rem', color: 'var(--gf-warning)' }}>{p.notes}</div>}
         </td>
-        <td className="naira">₦{p.amount.toLocaleString('en-NG')}</td>
+        <td className="naira pin">₦{p.amount.toLocaleString('en-NG')}</td>
         <td>
           {inTransit ? (
             <span className="gf-badge gf-badge-info">In transit</span>
@@ -73,7 +73,7 @@ export function PayoutQueue({ payouts }: { payouts: QueuedPayout[] }) {
       <div className="panel-h"><div><h2>Payout requests</h2><div className="sub">Instructor earnings awaiting transfer</div></div></div>
       <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payout requests table">
         <table className="tbl">
-          <thead><tr><th>Instructor</th><th>Amount</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
+          <thead><tr><th>Instructor</th><th className="pin">Amount</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead>
           <tbody>{payouts.map((p) => <Row key={p.id} p={p} />)}</tbody>
         </table>
       </div>

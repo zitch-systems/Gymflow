@@ -3,7 +3,7 @@ import { Repeat, Banknote, CreditCard, Building2, Coins } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira } from '@/lib/format';
+import { fmtNaira, figureFit } from '@/lib/format';
 import { PLATFORM_PLANS, isPlanTier, PLAN_TIERS, normalizeCycle, monthlyEquivalentKobo, type PlanTier } from '@/lib/platform-plans';
 import {
   COMMISSION_PERIODS, commissionPeriod,
@@ -107,7 +107,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
   return (
     <>
       <div className="hdr"><div><span className="pill-plat">Platform</span><h1>Revenue</h1><p>{fmtNaira(mrr)} MRR · {fmtNaira(platMonth)} net collected this month · {activeGyms} paying gyms</p></div></div>
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}
@@ -166,7 +166,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
           <>
             <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Commission table">
               <table className="gt">
-                <thead><tr><th>Gym</th><th>Rate today</th><th style={{ textAlign: 'right' }}>Payments</th><th style={{ textAlign: 'right' }}>From rate</th><th style={{ textAlign: 'right' }}>From flat fee</th><th style={{ textAlign: 'right' }}>Commission</th></tr></thead>
+                <thead><tr><th>Gym</th><th>Rate today</th><th style={{ textAlign: 'right' }}>Payments</th><th style={{ textAlign: 'right' }}>From rate</th><th style={{ textAlign: 'right' }}>From flat fee</th><th className="pin" style={{ textAlign: 'right' }}>Commission</th></tr></thead>
                 <tbody>{commission.rows.map((g) => (
                   <tr key={g.gymId}>
                     <td><Link className="link" href={sa(`/gyms/${g.gymId}`)} style={{ textDecoration: 'none' }}><strong>{g.name}</strong></Link></td>
@@ -174,7 +174,7 @@ export default async function SuperRevenue({ searchParams }: { searchParams: Pro
                     <td style={{ textAlign: 'right', color: 'var(--gf-text-secondary)' }}>{g.payments.toLocaleString('en-NG')}</td>
                     <td style={{ textAlign: 'right', color: 'var(--gf-text-secondary)' }} className="naira">{g.fromPercentage ? fmtNaira(g.fromPercentage) : '—'}</td>
                     <td style={{ textAlign: 'right', color: 'var(--gf-text-secondary)' }} className="naira">{g.fromFlat ? fmtNaira(g.fromFlat) : '—'}</td>
-                    <td style={{ textAlign: 'right' }} className="naira"><strong>{fmtNaira(g.commission)}</strong></td>
+                    <td className="naira pin" style={{ textAlign: 'right' }}><strong>{fmtNaira(g.commission)}</strong></td>
                   </tr>
                 ))}</tbody>
               </table>

@@ -3,7 +3,7 @@ import { Dumbbell, CalendarCheck, AlertTriangle, Banknote, ChevronRight } from '
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, daysLeft, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDayStartUtc, watMonthStartISO, figureFit } from '@/lib/format';
 import { packageEndedOn, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'PT clients · Instructor' };
@@ -73,7 +73,7 @@ export default async function CoachClients() {
     <>
       <div className="hdr"><h1>PT clients</h1><p>{active.length} active client{active.length === 1 ? '' : 's'} · {expiringSoon} ending within 7 days</p></div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}

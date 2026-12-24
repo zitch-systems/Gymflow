@@ -14,7 +14,7 @@ import { readBoundedPages } from '@/lib/paged-query';
 import { isUuid } from '@/lib/uuid';
 import { GYM_COLUMNS, readGymBillingStatus, readGymPrivateSettings } from '@/lib/gym-columns';
 import type { Database } from '@/lib/database.types';
-import { fmtNaira, fmtDate, fmtDateTime, initialsOf, roleLabel } from '@/lib/format';
+import { fmtNaira, fmtDate, fmtDateTime, initialsOf, roleLabel, figureFit } from '@/lib/format';
 import {
   gymBillingState, PLATFORM_PLANS, isPlanTier, normalizeCycle, planAmountKobo,
   monthlyEquivalentKobo, CYCLE_SUFFIX, type BillingState, type PlanTier,
@@ -314,7 +314,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}>
             <div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div>
@@ -349,15 +349,15 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
             {platPay?.length ? (
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Platform payments" style={{ marginTop: 14 }}>
                 <table className="tbl">
-                  <thead><tr><th>Period</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                  <thead><tr><th>Period</th><th>Plan</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
                     {platPay.slice(0, 12).map((p) => {
                       const amounts = paymentAmounts(p);
                       return <tr key={p.id}>
-                        <td><div className="cell-2"><strong>{fmtDate(p.billing_period_start ?? p.created_at)}</strong><small>{p.paystack_reference ?? '—'}</small></div></td>
+                        <td><div className="cell-2"><strong>{fmtDate(p.billing_period_start ?? p.created_at)}</strong><small title={p.paystack_reference ?? undefined}>{p.paystack_reference ?? '—'}</small></div></td>
                         <td style={{ textTransform: 'capitalize' }}>{p.plan ?? '—'}</td>
                         <td><span className={`gf-badge ${amounts.refundState !== 'none' ? 'gf-badge-warning' : p.payment_status === 'successful' ? 'gf-badge-success' : 'gf-badge-danger'}`}>{paymentStatusLabel(p)}</span></td>
-                        <td className="naira" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
+                        <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
                       </tr>;
                     })}
                   </tbody>
@@ -503,13 +503,13 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
             {planList.length ? (
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Catalogue table">
                 <table className="tbl">
-                  <thead><tr><th>Plan</th><th>Length</th><th style={{ textAlign: 'right' }}>Price</th></tr></thead>
+                  <thead><tr><th>Plan</th><th>Length</th><th className="pin" style={{ textAlign: 'right' }}>Price</th></tr></thead>
                   <tbody>
                     {planList.map((p) => (
                       <tr key={p.id}>
                         <td><strong>{p.name}</strong>{p.is_active === false && <small style={{ color: 'var(--gf-text-muted)', display: 'block' }}>Inactive</small>}</td>
                         <td style={{ color: 'var(--gf-text-secondary)' }}>{planLength(p)}</td>
-                        <td className="naira" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.price ?? 0))}</td>
+                        <td className="naira pin" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.price ?? 0))}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -527,17 +527,17 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
             {pays.length ? (
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Member payments table">
                 <table className="tbl">
-                  <thead><tr><th>Date</th><th>Plan</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                  <thead><tr><th>Date</th><th>Plan</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
                     {pays.map((p) => {
                       const paid = PAID.has(String(p.status ?? p.payment_status ?? '').toLowerCase());
                       const amounts = paymentAmounts(p);
                       return (
                         <tr key={p.id}>
-                          <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small>{p.paystack_reference ?? (p.payment_method ? paymentMethodLabel(p.payment_method) : '—')}</small></div></td>
+                          <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small title={p.paystack_reference ?? undefined}>{p.paystack_reference ?? (p.payment_method ? paymentMethodLabel(p.payment_method) : '—')}</small></div></td>
                           <td>{p.plan_id ? planById.get(p.plan_id)?.name ?? '—' : '—'}</td>
                           <td><span className={`gf-badge ${amounts.refundState !== 'none' ? 'gf-badge-warning' : paid ? 'gf-badge-success' : 'gf-badge-danger'}`}>{paymentStatusLabel(p)}</span></td>
-                          <td className="naira" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
+                          <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
                         </tr>
                       );
                     })}
@@ -557,7 +557,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
             {payouts?.length ? (
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Instructor payouts table">
                 <table className="tbl">
-                  <thead><tr><th>Instructor</th><th>Requested</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                  <thead><tr><th>Instructor</th><th>Requested</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                   <tbody>
                     {payouts.map((p) => {
                       const b = PAYOUT_BADGE[p.status ?? ''] ?? ['gf-badge-neutral', String(p.status ?? '—')];
@@ -566,7 +566,7 @@ export default async function SuperGymDetail({ params }: { params: Promise<{ id:
                           <td><strong>{nameOf(p.instructor_id)}</strong></td>
                           <td style={{ color: 'var(--gf-text-muted)' }}>{fmtDate(p.requested_at)}</td>
                           <td><span className={`gf-badge ${b[0]}`}>{b[1]}</span></td>
-                          <td className="naira" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.amount ?? 0))}</td>
+                          <td className="naira pin" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.amount ?? 0))}</td>
                         </tr>
                       );
                     })}

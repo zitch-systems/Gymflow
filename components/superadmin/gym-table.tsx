@@ -99,7 +99,7 @@ export async function GymTable({ limit = 50, q = '', status = 'all', page }: { l
                 <td>{memberCount.get(g.id) ?? 0}</td>
                 <td><CommissionEditor gymId={g.id} pct={Number(priv?.platform_commission_pct ?? 0)} mode={priv?.platform_commission_mode === 'fixed' ? 'fixed' : 'percentage'} fixed={Number(priv?.platform_commission_fixed_amount ?? 0)} splitting={Boolean(priv?.paystack_subaccount_code)} /></td>
                 <td><span className={`gf-badge ${st[0]}`}><span className="gf-dot" />{st[1]}</span></td>
-                <td className="naira" style={{ textAlign: 'right' }}><a href={`/g/${g.slug}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} title="Open public page">{g.slug} ↗</a></td>
+                <td style={{ textAlign: 'right', fontFamily: 'var(--gf-font-display)', fontWeight: 600 }}><a href={`/g/${g.slug}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }} title="Open public page">{g.slug} ↗</a></td>
                 <td style={{ textAlign: 'right', width: 36 }}>
                   <Link href={sa(`/gyms/${g.id}`)} className="row-chev" aria-label={`Open ${g.name}`}><ChevronRight strokeWidth={2} size={16} /></Link>
                 </td>

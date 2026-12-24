@@ -1942,7 +1942,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .plan .amt small { font-size:0.85rem; color:var(--gf-text-muted); font-weight:500; white-space:nowrap; display:inline-block; overflow-wrap:normal; }
 .ds-admin .plan .desc { color:var(--gf-text-muted); font-size:0.84rem; margin:6px 0 0; }
 .ds-admin .plan-addon { display:flex; align-items:center; gap:6px; margin:10px 0 0; padding:6px 9px; border-radius:var(--gf-radius-sm); background:var(--gf-brand-soft); color:var(--gf-brand); font-size:0.78rem; font-weight:600; }
-.ds-admin .plan .stat { display:flex; gap:18px; margin:18px 0; padding:14px 0; border-top:1px solid var(--gf-border); border-bottom:1px solid var(--gf-border); }
+.ds-admin .plan .stat { display:flex; flex-wrap:wrap; gap:18px; margin:18px 0; padding:14px 0; border-top:1px solid var(--gf-border); border-bottom:1px solid var(--gf-border); }
 .ds-admin .plan .stat .v { font-family:var(--gf-font-display); font-weight:800; font-size:1.2rem; }
 .ds-admin .plan .stat .l { font-size:0.7rem; color:var(--gf-text-muted); text-transform:uppercase; letter-spacing:0.05em; margin-top:2px; }
 .ds-admin .plan ul { list-style:none; padding:0; margin:0 0 20px; display:flex; flex-direction:column; gap:9px; }
@@ -3276,6 +3276,9 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
    below, so no inline style is needed at the call sites. */
 .ds-admin .grid2.g-side { grid-template-columns: 1fr 340px; }
 .ds-admin .grid2.g-even { grid-template-columns: 1fr 1fr; }
+/* Overview: the wide column holds the members table, which needs 500px. */
+.ds-admin .grid.g-table { grid-template-columns: minmax(500px, 1.55fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .ds-admin .grid.g-table { grid-template-columns: 1fr; } }
 .ds-admin .kpis.k3 { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 1000px) {
   .ds-admin .grid2.g-side, .ds-admin .grid2.g-even { grid-template-columns: 1fr; }
@@ -3396,9 +3399,105 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
   .ds-admin .kpis:has(> :nth-child(5):last-child) { grid-template-columns: 1fr 1fr; }
   .ds-admin .kpis > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+/* ═══════════════ Figures fit their card ═══════════════
+   Headline figures were sized by the window, but the room they have is the card,
+   and that also depends on the side menu and the number of columns: on an iPad
+   "₦1,445,000" ran under the edge of its card, and on small phones it broke
+   mid-number. The card is now the query container, so 100cqi is the room inside
+   it, and figureFit() in lib/format.ts gives the width of the row's longest
+   figure in ems, rounded up a little. Figures are their usual size, or smaller
+   when that figure would need more room than the card has. Browsers without
+   container queries keep the rules above. */
+@supports (container-type: inline-size) {
+  .ds-admin :is(.kpi, .balance, .payout, .plan) { container-type: inline-size; }
+  .ds-admin .kpi-val, .ds-admin .balance .amt, .ds-admin .payout .amt, .ds-admin .plan .amt {
+    font-size: min(var(--figure-max), 100cqi / var(--figure-em, 1));
+  }
+  .ds-admin .kpi-val, .ds-admin .payout .amt { --figure-max: 2rem; }
+  .ds-admin .balance .amt { --figure-max: clamp(1.7rem, 8.5vw, 2.8rem); }
+  .ds-admin .plan .amt { --figure-max: clamp(1.8rem, 2.6vw, 2.4rem); }
+  @media (max-width: 700px) {
+    .ds-admin .kpi-val { --figure-max: clamp(1.05rem, 7vw, 1.4rem); }
+  }
+  /* The odd card that spans a two-up row has twice the room, but its figure stays
+     the size of the others. Half its width, less 26px (18px padding, 1px border
+     and half of the 14px gap), is the room in the cards above it. */
+  @media (max-width: 1100px) {
+    .ds-admin .kpis > .kpi:last-child:nth-child(odd) .kpi-val {
+      font-size: min(var(--figure-max), (50cqi - 26px) / var(--figure-em, 1));
+    }
+  }
+}
 /* Dates in tables broke across three lines on tablets. */
 .ds-admin :is(.tbl, .mtbl, .gt) td { white-space: nowrap; }
 .ds-admin :is(.tbl, .mtbl, .gt) td:first-child { white-space: normal; }
+/* ═══════════════ Amounts in tables stay whole ═══════════════
+   A table wider than its panel scrolls sideways, and the panel's edge cut through
+   the amounts: "₦25,000" read as "₦25,00". What made the tables that wide was the
+   small print in the first column: an email address, which can't wrap, or a
+   payment reference, which broke over up to five lines. It now keeps to one line,
+   shows as much as there is room for and ends in an ellipsis. Columns also sit
+   closer in a narrow panel. .pin marks the column with the amounts. */
+@supports (container-type: inline-size) {
+  .ds-admin .tbl-scroll:has(.pin) { container-type: inline-size; }
+  .ds-admin .tbl-scroll:has(.pin) > table { min-width: 0; }
+  .ds-admin .tbl-scroll:has(.pin) :is(th, td) { padding-inline: clamp(8px, 1.9cqi, 14px); }
+  .ds-admin .tbl-scroll:has(.pin) td:first-child small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; word-break: break-all; }
+  .ds-admin .tbl-scroll:has(.pin) td.pin small { display: block; contain: inline-size; white-space: normal; text-wrap: balance; }
+  .ds-admin .tbl-scroll:has(.pin) td.pin .cell-2:has(small) { min-width: 102px; }
+  .ds-admin .tbl-scroll:has(.pin) .cell-2 strong { white-space: nowrap; }
+  .ds-admin .tbl-scroll:has(.pin) .who strong { max-width: none; white-space: normal; }
+  .ds-admin .tbl-scroll:has(.pin) .who > div { flex: 1; min-width: 0; }
+  /* The smallest phones, 320px wide: the name needs the room the initials take. */
+  @container (max-width: 270px) {
+    .ds-admin .tbl-scroll .who .gf-avatar { display: none; }
+  }
+  /* The arrow at the end of a row opens what the name does. */
+  @container (max-width: 760px) {
+    .ds-admin .keep-name .pin + :is(th, td) { display: none; }
+  }
+}
+/* Long plan names, seven-figure prices or a narrow window can still make a table
+   wider than its panel. The amount column then stays at the edge, and the others
+   scroll underneath it and fade out. While any are hidden the edge casts a shadow,
+   in browsers that can tell. Without :has() the first column can't be let go on
+   phones (below), so browsers that lack it keep the old scrolling. */
+@supports selector(:has(a)) {
+  .ds-admin .tbl-scroll .pin { --pin: var(--gf-surface); position: sticky; left: 0; right: 0; z-index: 1; background: var(--pin); transition: background var(--gf-t); }
+  .ds-admin .tbl-scroll tbody tr:hover .pin { --pin: var(--gf-elevated); }
+  .ds-admin .tbl-scroll .pin::before, .ds-admin .tbl-scroll .pin::after { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; pointer-events: none; }
+  .ds-admin .tbl-scroll .pin::before { background: linear-gradient(90deg, transparent, var(--pin)); }
+  .ds-admin .tbl-scroll .pin::after { border-right: 1px solid var(--gf-border-light); background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.12)); opacity: 0; }
+  @supports (animation-timeline: scroll()) {
+    .ds-admin .tbl-scroll :is(.pin:last-child, .keep-name .pin)::after { animation: pin-shadow linear; animation-timeline: scroll(nearest inline); }
+  }
+}
+@keyframes pin-shadow { 0%, 99% { opacity: 1; } }
+/* A small screen has no room for two pinned columns. A list of payments keeps the
+   amount in view; a list of people (.keep-name) keeps the name, and from 481px the
+   amount as well, so there a name takes half the width at most. */
+@media (max-width: 700px) {
+  .ds-admin .tbl-scroll:has(.pin):not(:has(.keep-name)) :is(th, td):first-child { position: static; }
+}
+@media (min-width: 481px) and (max-width: 700px) {
+  .ds-admin .tbl-scroll .keep-name .who strong { max-width: 50cqi; overflow-wrap: break-word; }
+}
+/* On a phone the first column takes what the amount, or the second column of a
+   list of people, leaves of the screen, so nothing is cut at the edge. The slot
+   it leaves holds nine digits. */
+.ds-admin .tbl-scroll { --slot: min(7.375rem, 55cqi); }
+@media (max-width: 480px) {
+  .ds-admin .keep-name .pin { position: static; }
+  .ds-admin .keep-name .pin::before, .ds-admin .keep-name .pin::after { content: none; }
+  .ds-admin .tbl-scroll:has(.pin):has(.keep-name, td:first-child :is(.cell-2, .who) small) :is(th, td):first-child { min-width: calc(100cqi - var(--slot)); overflow-wrap: anywhere; }
+  .ds-admin .keep-name :is(th, td):nth-child(2), .ds-admin .tbl-scroll:has(td:first-child :is(.cell-2, .who) small) .pin { min-width: var(--slot); }
+}
+/* GymFlow's commission by gym has amounts in the columns before the total too, so
+   a panel they don't fit in shows the gym and its total until it is scrolled. */
+@container (max-width: 35rem) {
+  .ds-admin .gt:has(.pin) :is(th, td):first-child { min-width: calc(100cqi - var(--slot)); overflow-wrap: anywhere; }
+  .ds-admin .gt .pin { min-width: var(--slot); }
+}
 /* Console pages that used an undefined two-up wrapper or bare paragraphs. */
 .ds-admin .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin-bottom: 16px; }
 @media (max-width: 1000px) { .ds-admin .grid-2 { grid-template-columns: 1fr; } }

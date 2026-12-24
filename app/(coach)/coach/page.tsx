@@ -3,7 +3,7 @@ import { CalendarCheck, Users, Wallet, Calendar, ArrowRight } from 'lucide-react
 import { requireInstructor, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow } from '@/lib/format';
+import { fmtNaira, fmtDate, firstName, watDateISO, watDayStartUtc, watMonthStartISO, watNow, figureFit } from '@/lib/format';
 import { notOverYet, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Today · Instructor' };
@@ -102,7 +102,7 @@ export default async function CoachToday() {
     <>
       <div className="hdr"><h1>Today&apos;s lineup, <span>{coachName}</span></h1><p>{todayLabel} · {sessionsToday} session{sessionsToday === 1 ? '' : 's'} today · {fmtNaira(earnings)} earned this month</p></div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(fmtNaira(earnings))}>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#11d18b1f', color: '#11d18b' }}><CalendarCheck strokeWidth={1.9} /></div></div><div className="kpi-val">{sessionsToday}</div><div className="kpi-lbl">Sessions today</div></div>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#4080ff1f', color: '#4080ff' }}><Users strokeWidth={1.9} /></div></div><div className="kpi-val">{clientCount}</div><div className="kpi-lbl">Active clients</div></div>
         <div className="kpi"><div className="kpi-top"><div className="kpi-ic" style={{ background: '#c6f24e1f', color: '#a8d92e' }}><Wallet strokeWidth={1.9} /></div></div><div className="kpi-val">{fmtNaira(earnings)}</div><div className="kpi-lbl">Earnings this month</div></div>
@@ -132,7 +132,7 @@ export default async function CoachToday() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="payout">
             <small>This month</small>
-            <div className="amt">{fmtNaira(earnings)}</div>
+            <div className="amt" style={figureFit(fmtNaira(earnings))}>{fmtNaira(earnings)}</div>
             <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>{sharePct}% of {fmtNaira(monthGross)} gross</div>
           </div>
           <div className="panel">
