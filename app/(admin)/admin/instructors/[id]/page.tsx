@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
 import { isUuid } from '@/lib/uuid';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO, figureFit } from '@/lib/format';
 import { notOverYet, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Staff member' };
@@ -105,7 +105,7 @@ export default async function StaffDetail({ params }: { params: Promise<{ id: st
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...STATS.map((k) => k.val))}>
         {STATS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}

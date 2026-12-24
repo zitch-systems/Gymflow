@@ -2,7 +2,7 @@ import { Wallet, CalendarCheck, Banknote, Hourglass } from 'lucide-react';
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira, watDateISO, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { fmtNaira, watDateISO, watDayStartUtc, watMonthStartISO, figureFit } from '@/lib/format';
 
 export const metadata = { title: 'Earnings · Instructor' };
 export const dynamic = 'force-dynamic';
@@ -48,7 +48,7 @@ export default async function CoachEarnings() {
     <>
       <div className="hdr"><h1>Earnings</h1><p>{fmtNaira(earnings)} earned this month · {fmtNaira(gross)} gross at {sharePct}% share</p></div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}
@@ -63,7 +63,7 @@ export default async function CoachEarnings() {
           <div className="panel-h"><div><h2>This month</h2><div className="sub">From PT subscriptions</div></div></div>
           <div className="payout" style={{ marginTop: 4 }}>
             <small>Your share ({sharePct}%)</small>
-            <div className="amt">{fmtNaira(earnings)}</div>
+            <div className="amt" style={figureFit(fmtNaira(earnings))}>{fmtNaira(earnings)}</div>
             <div style={{ fontSize: '0.82rem', opacity: 0.92 }}>of {fmtNaira(gross)} gross PT revenue</div>
           </div>
         </div>

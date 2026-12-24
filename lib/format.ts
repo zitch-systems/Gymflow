@@ -1,7 +1,21 @@
 // Shared formatting helpers.
+import type { CSSProperties } from 'react';
 
 export function fmtNaira(n: number | null | undefined): string {
   return `₦${Number(n ?? 0).toLocaleString('en-NG')}`;
+}
+
+/**
+ * Style for a row of stat cards, or one headline amount: how many ems wide its
+ * longest figure can get in the display face, so globals.css can size the text to
+ * the card it sits in ("Figures fit their card"). Pass every figure in the row and
+ * the row keeps one size. Allows .69em a character and .37em for a comma or space,
+ * just over the widest digit. The font has no ₦, so each device draws that one in
+ * a font of its own, and the room left over by the digits covers it.
+ */
+export function figureFit(...figures: string[]): CSSProperties {
+  const ems = figures.map((f) => [...f].reduce((em, c) => em + (c === ',' || c === ' ' ? 0.37 : 0.69), 0));
+  return { '--figure-em': Math.max(...ems).toFixed(2) } as CSSProperties;
 }
 
 export function fmtDate(iso: string | null | undefined): string {

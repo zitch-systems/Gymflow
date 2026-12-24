@@ -171,15 +171,15 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           {history && history.length ? (
             <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
               <table className="tbl" style={{ width: '100%' }}>
-                <thead><tr><th>Date</th><th>Plan</th><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
+                <thead><tr><th>Date</th><th>Plan</th><th>Period</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th><th>Status</th></tr></thead>
                 <tbody>
                   {history.map((h) => {
                     const amounts = paymentAmounts(h);
                     return <tr key={h.id}>
-                      <td>{fmtDate(h.created_at)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(h.created_at)}</td>
                       <td style={{ textTransform: 'capitalize' }}>{h.plan ?? '—'}</td>
                       <td>{fmtDate(h.billing_period_start)} – {fmtDate(h.billing_period_end)}</td>
-                      <td><div className="cell-2"><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded from {fmtNaira(amounts.gross)}</small>}</div></td>
+                      <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2"><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded from {fmtNaira(amounts.gross)}</small>}</div></td>
                       <td>{paymentStatusLabel(h)}</td>
                     </tr>;
                   })}

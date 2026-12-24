@@ -5,7 +5,7 @@ import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
 import { isUuid } from '@/lib/uuid';
-import { fmtNaira, fmtDate, fmtDateTime, daysLeft } from '@/lib/format';
+import { fmtNaira, fmtDate, fmtDateTime, daysLeft, figureFit } from '@/lib/format';
 import { packageEndedOn, packageState } from '@/lib/trainer-package';
 
 export const metadata = { title: 'Client · Instructor' };
@@ -80,7 +80,7 @@ export default async function CoachClientDetail({ params }: { params: Promise<{ 
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...STATS.map((k) => k.val))}>
         {STATS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}

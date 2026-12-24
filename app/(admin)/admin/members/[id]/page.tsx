@@ -8,7 +8,7 @@ import {
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDateISO, figureFit } from '@/lib/format';
 import { MemberActions } from '@/components/admin/member-actions';
 import { FreezeActions } from '@/components/admin/freeze-actions';
 import { AutoRenewAction } from '@/components/admin/auto-renew-action';
@@ -174,7 +174,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...STATS.map((k) => k.val))}>
         {STATS.map((k) => {
           const Icon = k.icon;
           return (
@@ -265,18 +265,18 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
               // on phones (same fix as the dashboard Members table).
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
               <table className="tbl">
-                <thead><tr><th>Date</th><th>Plan</th><th>Method</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                <thead><tr><th>Date</th><th>Plan</th><th>Method</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                 <tbody>
                   {pays.map((p) => {
                     const badge = payBadge(p);
                     const amounts = paymentAmounts(p);
                     return (
                       <tr key={p.id}>
-                        <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small>{p.paystack_reference ?? '—'}</small></div></td>
+                        <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small title={p.paystack_reference ?? undefined}>{p.paystack_reference ?? '—'}</small></div></td>
                         <td>{p.plan_id ? planById.get(p.plan_id)?.name ?? '—' : '—'}</td>
                         <td style={{ color: 'var(--gf-text-secondary)' }}>{paymentMethodLabel(p.payment_method, '—')}</td>
                         <td><span className={`gf-badge ${badge[0]}`}>{badge[1]}</span></td>
-                        <td className="naira" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
+                        <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
                       </tr>
                     );
                   })}
