@@ -85,7 +85,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
       <div className="panel">
         <div className="panel-h">
           <div><h2>Gyms</h2><div className="sub">{gyms} total · {trial} on trial · {pastDue} past due</div></div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="chips">
             {GYM_FILTERS.map(([k, label]) => (
               <Link key={k} href={k === 'all' ? sa() : sa(`?f=${k}`)} className={gymFilter === k ? 'gf-chip active' : 'gf-chip'} style={{ textDecoration: 'none' }}>{label}</Link>
             ))}
