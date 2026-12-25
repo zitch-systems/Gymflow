@@ -119,7 +119,7 @@ describe('the owner’s console once a trial is over', () => {
 
 describe('the emails about a trial', () => {
   const billingUrl = 'https://app.gymflow.ng/admin/billing';
-  const about = { gymName: 'Iron Temple', trialEndDate: '7 January 2027', billingUrl, keepsMemberApp: false };
+  const about = { gymName: 'Iron Temple', trialEndDate: '7 January 2027', billingUrl, keepsMemberApp: false, earlyGym: false };
   const ending = () => emailText(trialEnding({ ...about, daysLeft: 3 }));
   const ended = () => emailText(trialEnded(about));
 
@@ -138,33 +138,60 @@ describe('the emails about a trial', () => {
     expect(ended()).toMatch(/your members can’t use their app/i);
   });
 
-  // Gyms that joined before Starter lost the member app keep it on any plan.
-  it('tell an early gym that its members keep theirs', async () => {
+  describe('to a gym whose members keep their app', () => {
+    const lose = /your members can’t use their app/i;
     const day = 86_400_000;
-    const gym = (id: string, ends: number, early: boolean): Row => ({
-      id, name: id, status: 'active', subscription_plan: 'growth', subscription_status: 'trial',
+    const gym = (name: string, ends: number, early = false): Row => ({
+      id: name, name, status: 'active', subscription_plan: 'growth', subscription_status: 'trial',
       trial_ends_at: new Date(Date.now() + ends * day).toISOString(), legacy_full_access: early,
     });
-    memory.tables.gyms = [gym('new, ending', 3, false), gym('early, ending', 3, true), gym('new, over', -1, false), gym('early, over', -1, true)];
-    vi.stubEnv('CRON_SECRET', 'expected-secret');
-    vi.stubEnv('RESEND_API_KEY', 'test-only');
-    await dailyJob(new Request('https://gymflow.example/api/cron', { headers: { authorization: 'Bearer expected-secret' } }));
-    vi.unstubAllEnvs();
+    /** What the daily job writes to each of these gyms. */
+    const mailTo = async (...gyms: Row[]) => {
+      memory.tables.gyms = gyms;
+      vi.stubEnv('CRON_SECRET', 'expected-secret');
+      vi.stubEnv('RESEND_API_KEY', 'test-only');
+      await dailyJob(new Request('https://gymflow.example/api/cron', { headers: { authorization: 'Bearer expected-secret' } }));
+      vi.unstubAllEnvs();
+      const mail = Object.fromEntries(sent.mails.map((m) => [gyms.find((g) => m.subject.includes(String(g.name)))?.name, emailText(m)]));
+      expect(Object.keys(mail).sort()).toEqual(gyms.map((g) => g.name).sort());
+      return mail;
+    };
 
-    const mail = Object.fromEntries(sent.mails.map((m) => [memory.tables.gyms.find((g) => m.subject.includes(String(g.name)))?.name, emailText(m)]));
-    expect(Object.keys(mail).sort()).toEqual(memory.tables.gyms.map((g) => g.name).sort());
-    const lose = /your members can’t use their app/i;
-    expect(mail['new, ending']).toMatch(lose);
-    expect(mail['new, over']).toMatch(lose);
-    expect(mail['early, over']).not.toMatch(lose);
-    expect(mail['early, over']).toContain('The admin console is locked until you’re on a plan.');
-    expect(mail['early, ending']).not.toMatch(lose);
-    expect(mail['early, ending']).toContain('The admin console locks.');
-    // Written out, so a change to what they keep has to change it.
-    expect(mail['early, ending']).toContain('Starter keeps the admin console, unlimited members, Paystack subscriptions, email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant.');
-    const early = { subscription_plan: 'starter', legacy_full_access: true };
-    expect(featuresFor('growth').filter((f) => gymCanUse(early, f)).sort())
-      .toEqual(['ai_assistant', 'email_reminders', 'instructor_portal', 'member_app', 'paystack_subscriptions', 'qr_checkin', 'whatsapp_reminders']);
+    // Gyms that joined before Starter lost the member app keep it on any plan.
+    it('say so to an early gym', async () => {
+      memory.functions.plan_after_trial = () => 'starter';
+      const mail = await mailTo(gym('new, ending', 3), gym('early, ending', 3, true), gym('new, over', -1), gym('early, over', -1, true));
+      expect(mail['new, ending']).toMatch(lose);
+      expect(mail['new, over']).toMatch(lose);
+      expect(mail['early, over']).not.toMatch(lose);
+      expect(mail['early, over']).toContain('The admin console is locked until you’re on a plan.');
+      expect(mail['early, ending']).not.toMatch(lose);
+      expect(mail['early, ending']).toContain('The admin console locks.');
+      // Written out, so a change to what they keep has to change it.
+      expect(mail['early, ending']).toContain('Starter keeps the admin console, unlimited members, Paystack subscriptions, email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant.');
+      const early = { subscription_plan: 'starter', legacy_full_access: true };
+      expect(featuresFor('growth').filter((f) => gymCanUse(early, f)).sort())
+        .toEqual(['ai_assistant', 'email_reminders', 'instructor_portal', 'member_app', 'paystack_subscriptions', 'qr_checkin', 'whatsapp_reminders']);
+    });
+
+    // It paid for Growth, stopped, and we gave it a trial. It goes back to Growth
+    // after that, but would lose the app by picking Starter.
+    it('don’t say it to one that goes back to Growth', async () => {
+      memory.functions.plan_after_trial = ({ p_gym_id }) => (String(p_gym_id).startsWith('paid') ? 'growth' : 'starter');
+      const mail = await mailTo(gym('paid, ending', 3), gym('paid, over', -1), gym('new, ending', 3), gym('new, over', -1));
+      expect(mail['paid, ending']).not.toMatch(lose);
+      expect(mail['paid, ending']).toContain('Starter keeps the admin console, unlimited members, Paystack subscriptions and email reminders.');
+      expect(mail['paid, over']).not.toMatch(lose);
+      expect(mail['new, ending']).toMatch(lose);
+      expect(mail['new, over']).toMatch(lose);
+    });
+
+    it('go out without it when we can’t tell', async () => {
+      memory.fail('plan_after_trial', 'rpc');
+      const mail = await mailTo(gym('new, over', -1));
+      expect(mail['new, over']).toContain('The admin console is locked until you’re on a plan.');
+      expect(mail['new, over']).not.toMatch(lose);
+    });
   });
 });
 
@@ -226,8 +253,11 @@ describe('a member whose gym’s trial is over', () => {
 
   // It has no screen for this: it shows the sentence it is answered with.
   describe('on the phone app', () => {
+    const GYM = '11111111-1111-4111-8111-111111111111';
     const told = async () => {
-      const asked = await requireApiMember(new Request('https://www.gymflow.ng/api/app/me', { headers: { authorization: 'Bearer token' } }));
+      const asked = await requireApiMember(new Request('https://www.gymflow.ng/api/app/me', {
+        headers: { authorization: 'Bearer token', 'x-gym-id': String(who.gym.id) },
+      }));
       if (asked.ok) throw new Error('was let in');
       return { status: asked.res.status, ...(await asked.res.json() as { error: string; code: string }) };
     };
@@ -235,21 +265,46 @@ describe('a member whose gym’s trial is over', () => {
     beforeEach(() => {
       vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://db.test');
       vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public');
+      who.gym.id = GYM;
       memory.tables.gyms = [{ ...who.gym, slug: 'iron-temple' }];
-      memory.tables.gym_member_links = [{ id: 'link', user_id: 'ada', gym_id: 'gym', is_active: true, joined_at: '2026-12-01' }];
+      memory.tables.gym_member_links = [{ id: 'link', user_id: 'ada', gym_id: GYM, is_active: true, joined_at: '2026-12-01' }];
     });
     afterEach(() => vi.unstubAllEnvs());
 
     it('is told where to turn auto-renew off', async () => {
-      memory.tables.member_subscriptions = [membership(charged)];
+      memory.tables.member_subscriptions = [membership({ gym_id: GYM, ...charged })];
       const answer = await told();
       expect(answer).toMatchObject({ status: 403, code: 'plan_locked' });
       expect(answer.error).toContain('Please contact the gym directly.');
       expect(answer.error).toContain('Auto-renew is still on. You can turn it off at iron-temple.gymflow.ng.');
     });
 
+    // There is no switch for them there. That page says the gym is suspended, or
+    // opens the gym they joined last.
+    it.each([
+      ['the gym is suspended', () => { memory.tables.gyms[0].status = 'suspended'; }],
+      ['they have joined another gym since', () => {
+        memory.tables.gym_member_links.push({ id: 'newer', user_id: 'ada', gym_id: 'other', is_active: true, joined_at: '2026-12-20' });
+      }],
+    ])('isn’t sent to the website for that when %s', async (_why, change) => {
+      memory.tables.member_subscriptions = [membership({ gym_id: GYM, ...charged })];
+      change();
+      const { error } = await told();
+      expect(error).toContain('Auto-renew is still on.');
+      expect(error).not.toContain('gymflow.ng');
+    });
+
+    it('is still sent there when the other gym is one they joined before, or left', async () => {
+      memory.tables.member_subscriptions = [membership({ gym_id: GYM, ...charged })];
+      memory.tables.gym_member_links.push(
+        { id: 'older', user_id: 'ada', gym_id: 'other', is_active: true, joined_at: '2026-01-20' },
+        { id: 'left', user_id: 'ada', gym_id: 'third', is_active: false, joined_at: '2026-12-20' },
+      );
+      expect((await told()).error).toContain('turn it off at iron-temple.gymflow.ng');
+    });
+
     it('hears nothing of auto-renew when it is off', async () => {
-      memory.tables.member_subscriptions = [membership({ paystack_subscription_code: 'SUB_1' })];
+      memory.tables.member_subscriptions = [membership({ gym_id: GYM, paystack_subscription_code: 'SUB_1' })];
       const answer = await told();
       expect(answer).toMatchObject({ status: 403, code: 'plan_locked' });
       expect(answer.error).not.toMatch(/auto-renew/i);

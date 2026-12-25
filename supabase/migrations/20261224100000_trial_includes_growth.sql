@@ -9,8 +9,27 @@
 -- (/api/cron/trials) calls the function below, which puts right every gym whose
 -- plan no longer fits its trial.
 
--- "On a trial" has to mean what it means in gymBillingState(). A gym marked
--- active is paying, or was given its plan by us, and is never touched.
+-- The plan a gym goes back to: Growth if that is what it last paid for, or else
+-- Starter. Scale became Growth (20260812090000), and payments from before that
+-- still say Scale. The emails about a trial ending ask this too.
+create or replace function public.plan_after_trial(p_gym_id uuid)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select case when (
+    select p.plan from public.platform_payments p
+     where p.gym_id = p_gym_id and p.payment_status in ('successful', 'refunded')
+     order by p.created_at desc limit 1
+  ) in ('growth', 'scale') then 'growth' else 'starter' end;
+$$;
+
+revoke all on function public.plan_after_trial(uuid) from public, anon, authenticated;
+grant execute on function public.plan_after_trial(uuid) to service_role;
+
+-- "On a trial" and "locked" have to mean what they mean in gymBillingState(). A
+-- gym marked active is paying, or was given its plan by us, and is never touched.
 create or replace function public.sync_trial_plans()
 returns integer
 language plpgsql
@@ -35,18 +54,16 @@ begin
     from gym;
   get diagnostics started = row_count;
 
-  -- The trial ran out, or we ended it by hand. Growth stays only if that is what
-  -- the gym last paid for.
+  -- Once the gym is locked: its trial ran out, or it is cancelled or past due and
+  -- the time it has is up. Until then its members were promised no change.
   with gym as (
     update public.gyms g
        set subscription_plan = 'starter', updated_at = now()
      where g.subscription_plan = 'growth'
-       and (g.subscription_status in ('past_due', 'cancelled')
-            or (coalesce(g.subscription_status, 'trial') = 'trial' and g.trial_ends_at < now()))
-       and 'growth' is distinct from (
-         select p.plan from public.platform_payments p
-          where p.gym_id = g.id and p.payment_status in ('successful', 'refunded')
-          order by p.created_at desc limit 1)
+       and ((coalesce(g.subscription_status, 'trial') = 'trial' and g.trial_ends_at < now())
+            or (g.subscription_status in ('past_due', 'cancelled')
+                and coalesce(g.subscription_current_period_end <= now(), true)))
+       and public.plan_after_trial(g.id) = 'starter'
     returning g.id, g.subscription_plan, g.trial_ends_at
   )
   insert into public.audit_logs (action, table_name, gym_id, record_id, new_values)

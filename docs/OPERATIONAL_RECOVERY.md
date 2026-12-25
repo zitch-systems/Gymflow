@@ -87,9 +87,10 @@ A gym on a free trial has the Growth plan. `/api/cron/trials` runs every 15
 minutes and keeps it that way (`sync_trial_plans()`):
 
 - every gym on a running trial goes on Growth, whatever plan it was on;
-- a gym whose trial is over, or that is past due or cancelled, goes on Starter,
-  unless Growth is what it last paid for. That closes the member app and the
-  other Growth features;
+- a gym whose trial is over, or that is past due or cancelled with no paid time
+  left, goes on Starter, unless Growth is what it last paid for
+  (`plan_after_trial()`). That closes the member app and the other Growth
+  features;
 - a gym marked active is left alone.
 
 If a run is missed those features stay open a little longer; the gym's console

@@ -4336,6 +4336,7 @@ export type Database = {
       gym_reporting_summary: { Args: { p_gym_id: string }; Returns: Json }
       is_gym_member: { Args: { _gym_id: string }; Returns: boolean }
       is_gym_owner: { Args: { _gym_id: string }; Returns: boolean }
+      plan_after_trial: { Args: { p_gym_id: string }; Returns: string }
       platform_commission_by_gym: {
         Args: { p_from?: string; p_to?: string }
         Returns: {

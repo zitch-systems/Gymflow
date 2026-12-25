@@ -6,6 +6,7 @@ import { createClient as createSupabaseClient, type SupabaseClient, type User } 
 import { actionError } from '@/lib/action-error';
 import { redactOperationalText } from '@/lib/operational-core';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
+import { isOfflineGym } from '@/lib/gym-status';
 import type { Database } from '@/lib/database.types';
 import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
 import { chargedMembership } from '@/lib/member-sub-core';
@@ -207,12 +208,20 @@ export async function requireApiMember(
   // is on the row even though lib/database.types.ts hasn't been regenerated.
   if (!gymCanUse(gym, 'member_app')) {
     // The lock wall on the gym's own site has a switch for this. Here there is
-    // only the sentence, so it says where to go.
+    // only the sentence, so it says where to go, if that wall is what they get
+    // there. A suspended gym shows another one, and the site opens the gym they
+    // joined last (requireMember() in lib/auth/dal.ts).
     try {
-      const { data: charged, error } = await chargedMembership(supabase, user.id, gym.id);
+      const [charged, newest] = await Promise.all([
+        chargedMembership(supabase, user.id, gym.id),
+        supabase.from('gym_member_links').select('gym_id').eq('user_id', user.id).eq('is_active', true)
+          .order('joined_at', { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const error = charged.error ?? newest.error;
       if (error) return { ok: false, res: dataUnavailable(error) };
+      const site = !isOfflineGym(gym) && newest.data?.gym_id === gym.id ? `${gym.slug}.${ROOT_DOMAIN}` : null;
       return { ok: false, res: planLocked(gym.name, 'the member app',
-        charged ? `Auto-renew is still on. You can turn it off at ${gym.slug}.${ROOT_DOMAIN}.` : undefined) };
+        charged.data ? `Auto-renew is still on.${site ? ` You can turn it off at ${site}.` : ''}` : undefined) };
     } catch (e) {
       return { ok: false, res: dataUnavailable(e) };
     }

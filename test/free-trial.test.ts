@@ -21,7 +21,7 @@ import { provisionGym } from '@/lib/actions/onboard';
 import { extendGymTrial, setGymSubscription } from '@/lib/actions/platform-gym';
 import { featuresFor, gymHasFeature } from '@/lib/entitlements';
 import { handlePlatformEvent } from '@/lib/platform-fulfill';
-import { gymBillingState } from '@/lib/platform-plans';
+import { gymBillingState, isBlocked } from '@/lib/platform-plans';
 
 type Gym = { subscription_plan: string | null; subscription_status: string | null; trial_ends_at: string | null };
 /** The Growth features a gym can't use. */
@@ -114,8 +114,9 @@ describe('news of the subscription a gym had before its trial', () => {
 });
 
 describe('keeping a gym’s plan in step with its trial', () => {
-  /** `paid`: the plans it has paid for, oldest first. `then`: the plan it should be on. */
-  type Kind = { plan: string | null; status: string | null; ends: string | null; paid?: string[]; then: string };
+  /** `paid`: the plans it has paid for, oldest first. `until`: when the time it
+   *  paid for is up. `then`: the plan it should be on. */
+  type Kind = { plan: string | null; status: string | null; ends: string | null; paid?: string[]; until?: string; then: string };
   const GYMS: Record<string, Kind> = {
     'trial running': { plan: 'growth', status: 'trial', ends: '1 second', then: 'growth' },
     'trial running, with no end': { plan: 'growth', status: 'trial', ends: null, then: 'growth' },
@@ -129,11 +130,20 @@ describe('keeping a gym’s plan in step with its trial', () => {
     'trial over, already on Starter': { plan: 'starter', status: 'trial', ends: '-1 day', then: 'starter' },
     'trial over, paid for Starter before': { plan: 'growth', status: 'trial', ends: '-1 day', paid: ['growth', 'starter'], then: 'starter' },
     'trial over, paid for Growth before': { plan: 'growth', status: 'trial', ends: '-1 day', paid: ['starter', 'growth'], then: 'growth' },
+    // Scale became Growth. Payments from before that still say Scale.
+    'trial over, paid for Scale before': { plan: 'growth', status: 'trial', ends: '-1 day', paid: ['starter', 'scale'], then: 'growth' },
+    'trial over, with paid time left': { plan: 'growth', status: 'trial', ends: '-1 day', paid: ['starter'], until: '20 days', then: 'starter' },
 
     'never paid, cancelled by hand': { plan: 'growth', status: 'cancelled', ends: '5 days', then: 'starter' },
     'never paid, past due by hand': { plan: 'growth', status: 'past_due', ends: '-1 day', then: 'starter' },
     'paid for Growth, then cancelled': { plan: 'growth', status: 'cancelled', ends: '-40 days', paid: ['growth'], then: 'growth' },
     'paid for Growth, then a payment failed': { plan: 'growth', status: 'past_due', ends: '-40 days', paid: ['growth'], then: 'growth' },
+    // We gave them Growth for a month, and then their old subscription closed.
+    // The email about that says nothing goes before the month is up.
+    'given Growth, then cancelled': { plan: 'growth', status: 'cancelled', ends: '-40 days', paid: ['starter'], until: '20 days', then: 'growth' },
+    'given Growth, then a payment failed': { plan: 'growth', status: 'past_due', ends: '-40 days', paid: ['starter'], until: '20 days', then: 'growth' },
+    'given Growth, then cancelled, month up': { plan: 'growth', status: 'cancelled', ends: '-40 days', paid: ['starter'], until: '-1 second', then: 'starter' },
+    'given Growth, then a payment failed, month up': { plan: 'growth', status: 'past_due', ends: '-40 days', paid: ['starter'], until: '-1 second', then: 'starter' },
 
     'pays for Growth': { plan: 'growth', status: 'active', ends: '-40 days', paid: ['growth'], then: 'growth' },
     'pays for Starter, from inside its trial': { plan: 'starter', status: 'active', ends: '5 days', paid: ['starter'], then: 'starter' },
@@ -142,7 +152,7 @@ describe('keeping a gym’s plan in step with its trial', () => {
   const names = Object.keys(GYMS);
   const should = Object.fromEntries(names.map((name) => [name, GYMS[name].then]));
   const wrong = names.filter((name) => GYMS[name].plan !== GYMS[name].then);
-  type Saved = Gym & { name: string; now: string };
+  type Saved = Gym & { name: string; subscription_current_period_end: string | null; now: string };
 
   /** Runs with one gym of each kind, then takes them all away again. */
   async function withGyms(work: (c: PoolClient, read: () => Promise<Record<string, Saved>>) => Promise<void>) {
@@ -151,9 +161,9 @@ describe('keeping a gym’s plan in step with its trial', () => {
       try {
         for (const [name, gym] of Object.entries(GYMS)) {
           const { rows: [{ id }] } = await c.query(
-            `insert into public.gyms (name, slug, subscription_plan, subscription_status, trial_ends_at)
-             values ($1, $2, $3, $4, now() + $5::interval) returning id`,
-            [name, `kind-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`, gym.plan, gym.status, gym.ends],
+            `insert into public.gyms (name, slug, subscription_plan, subscription_status, trial_ends_at, subscription_current_period_end)
+             values ($1, $2, $3, $4, now() + $5::interval, now() + $6::interval) returning id`,
+            [name, `kind-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`, gym.plan, gym.status, gym.ends, gym.until ?? null],
           );
           for (const [n, plan] of [...(gym.paid ?? []), 'failed'].entries()) {
             // Everyone also has a newer payment that failed, for the other plan.
@@ -166,7 +176,8 @@ describe('keeping a gym’s plan in step with its trial', () => {
           }
         }
         await work(c, async () => Object.fromEntries((await c.query(
-          `select name, subscription_plan, subscription_status, trial_ends_at, now() from public.gyms where slug like 'kind-%'`,
+          `select name, subscription_plan, subscription_status, trial_ends_at, subscription_current_period_end, now()
+             from public.gyms where slug like 'kind-%'`,
         )).rows.map((row) => [row.name, row])));
       } finally {
         await c.query('rollback');
@@ -190,9 +201,13 @@ describe('keeping a gym’s plan in step with its trial', () => {
       const after = await read();
       expect(plans(after)).toEqual(should);
       // The database and the app have to agree on which trials are running.
-      const trials = names.filter((name) => gymBillingState(after[name], new Date(after[name].now).getTime()) === 'trial');
+      const state = (name: string) => gymBillingState(after[name], new Date(after[name].now).getTime());
+      const trials = names.filter((name) => state(name) === 'trial');
       expect(trials).toEqual(names.filter((name) => name.startsWith('trial running')));
       for (const name of trials) expect(missing(after[name]), name).toEqual([]);
+      // And on which gyms are locked: nobody loses a feature before that.
+      const lost = names.filter((name) => GYMS[name].plan === 'growth' && after[name].subscription_plan !== 'growth');
+      expect(lost.filter((name) => !isBlocked(state(name)))).toEqual([]);
     });
   });
 
@@ -253,12 +268,15 @@ describe('GET /api/cron/trials', () => {
 });
 
 describe('the database', () => {
-  it('lets nobody but the job do it', async () => {
+  it.each([
+    ['sync_trial_plans()', 0],
+    ['plan_after_trial(gen_random_uuid())', 'starter'],
+  ])('lets nobody but our own jobs call %s', async (call, answer) => {
     const run = (role: 'anon' | 'authenticated' | 'service_role') => withSession({ role }, async (c) => {
-      try { return (await c.query('select public.sync_trial_plans() as changed')).rows[0].changed; } catch (e) { return (e as { code?: string }).code; }
+      try { return (await c.query(`select public.${call} as answer`)).rows[0].answer; } catch (e) { return (e as { code?: string }).code; }
     });
     expect(await run('anon')).toBe('42501');
     expect(await run('authenticated')).toBe('42501');
-    expect(await run('service_role')).toBe(0);
+    expect(await run('service_role')).toBe(answer);
   });
 });

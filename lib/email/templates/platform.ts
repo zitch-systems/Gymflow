@@ -409,9 +409,11 @@ export function trialEnding(o: {
   daysLeft: number;
   /** Formatted date the trial ends. */
   trialEndDate: string;
-  /** The gym joined early enough to keep the member app without Growth
-   *  (gyms.legacy_full_access). */
+  /** Its members can still use their app if no plan is picked. */
   keepsMemberApp: boolean;
+  /** It joined early enough for its Starter plan to include the member app
+   *  (gyms.legacy_full_access). */
+  earlyGym: boolean;
   billingUrl: string;
 }): EmailContent {
   const when = inDays(o.daysLeft);
@@ -424,7 +426,7 @@ export function trialEnding(o: {
       h2('What each plan keeps'),
       bullets([
         t`${strong('Growth')} keeps everything you have now.`,
-        t`${strong('Starter')} keeps the admin console, unlimited members, Paystack subscriptions${o.keepsMemberApp
+        t`${strong('Starter')} keeps the admin console, unlimited members, Paystack subscriptions${o.earlyGym
           ? ', email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant'
           : ' and email reminders'}.`,
       ]),
