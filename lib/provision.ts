@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { captureServerEvent } from '@/lib/server-error';
 import { GYM_NAME_MAX, slugifyGymName } from '@/lib/tenant';
 import { getPlatformSettings, trialEndsAt } from '@/lib/platform-settings';
+import { TRIAL_PLAN } from '@/lib/platform-plans';
 import { splitName, fmtDate } from '@/lib/format';
 import { gymUrl } from '@/lib/email/brand';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
@@ -66,7 +67,7 @@ export async function provisionOwner(params: { userId: string; email: string; gy
   for (const slug of candidates) {
     const { data, error } = await admin
       .from('gyms')
-      .insert({ name: gymName, slug, status: 'active', subscription_plan: 'starter', platform_commission_pct: defaults.defaultCommissionPct, trial_ends_at: trialEnds })
+      .insert({ name: gymName, slug, status: 'active', subscription_plan: TRIAL_PLAN, platform_commission_pct: defaults.defaultCommissionPct, trial_ends_at: trialEnds })
       .select('id')
       .maybeSingle();
     if (data) { gymId = data.id; gymSlug = slug; break; }

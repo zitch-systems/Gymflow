@@ -7,6 +7,7 @@ import {
 } from '@/lib/actions/payout-accounts';
 import { verifyBankAccount } from '@/lib/actions/gym';
 import type { Bank } from '@/lib/paystack';
+import { HeldSelect } from '@/components/saved-fields';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { callAction, useNewest, useServerAction } from '@/lib/use-server-action';
@@ -231,10 +232,10 @@ function AddAccountForm({ banks, hasBankList }: { banks: Bank[]; hasBankList: bo
           <div className="frow" style={{ marginTop: 12 }}>
             <div className="gf-form-group">
               <label className="gf-form-label" htmlFor="payout-bank">Bank</label>
-              <select id="payout-bank" className="gf-select" value={bankCode} onChange={(e) => pickBankByCode(e.target.value)}>
+              <HeldSelect id="payout-bank" className="gf-select" value={bankCode} onChange={(e) => pickBankByCode(e.target.value)}>
                 <option value="">Select your bank…</option>
                 {banks.map((b, i) => <option key={`${b.code}-${i}`} value={b.code}>{b.name}</option>)}
-              </select>
+              </HeldSelect>
             </div>
             <div className="gf-form-group">
               <label className="gf-form-label" htmlFor="payout-account-number">Account number</label>

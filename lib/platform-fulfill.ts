@@ -1,6 +1,6 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { isPlanTier, normalizeCycle, planAmountKobo, PLATFORM_PLANS } from '@/lib/platform-plans';
+import { gymBillingState, isPlanTier, normalizeCycle, planAmountKobo, PLATFORM_PLANS } from '@/lib/platform-plans';
 import { planFromCharge } from '@/lib/platform-charge';
 import { fmtDate } from '@/lib/format';
 import type { EmailContent } from '@/lib/email';
@@ -373,17 +373,21 @@ async function setStatusBySubscription(admin: Admin, data: Json, status: 'past_d
   const gymId = await resolveGymId(admin, { subscriptionCode, customerCode: str(customer.customer_code) });
   if (!gymId) return { ok: true, handled: true };
 
+  const { data: gym, error } = await admin.from('gyms')
+    .select('paystack_subscription_code, subscription_status, trial_ends_at').eq('id', gymId).maybeSingle();
+  if (error || !gym) return { ok: false, handled: true, error: 'Platform subscription state unavailable' };
+
   // Stale-event guard: a disable/dunning event names the subscription it is
   // about. If the gym has since re-subscribed, its stored code is the NEW
   // subscription — an event carrying a DIFFERENT code is about a superseded
   // subscription (a delayed retry or a replayed capture) and must not demote
   // the gym's current, paid state. Events without a code (rare) pass through.
-  if (subscriptionCode) {
-    const { data: gym, error } = await admin.from('gyms').select('paystack_subscription_code').eq('id', gymId).maybeSingle();
-    if (error || !gym) return { ok: false, handled: true, error: 'Platform subscription state unavailable' };
-    const current = gym?.paystack_subscription_code ?? null;
-    if (current && current !== subscriptionCode) return { ok: true, handled: true };
-  }
+  const current = gym.paystack_subscription_code;
+  if (subscriptionCode && current && current !== subscriptionCode) return { ok: true, handled: true };
+
+  // Only we can put a gym that has subscribed back on a trial. It runs to the
+  // date we chose, whatever Paystack still has to say about the old card.
+  if (gymBillingState(gym) === 'trial') return { ok: true, handled: true };
 
   const { error: statusErr } = await admin.from('gyms')
     .update({ subscription_status: status, updated_at: new Date().toISOString() })

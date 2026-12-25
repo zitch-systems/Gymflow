@@ -3,20 +3,11 @@
 import { UserPlus, Check, AlertCircle, KeyRound, Mail } from 'lucide-react';
 import { CopyButton } from '@/components/ui/copy-button';
 import { provisionGym, type OnboardState } from '@/lib/actions/onboard';
-import { PLATFORM_PLANS, PLAN_TIERS, DEFAULT_CYCLE, CYCLE_SUFFIX, planPrice } from '@/lib/platform-plans';
-import { fmtNaira } from '@/lib/format';
 import { GYM_NAME_MAX } from '@/lib/tenant';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { useServerAction } from '@/lib/use-server-action';
 
 const initial: OnboardState = { ok: false, error: null };
-
-// Built from the catalogue: a hardcoded tier that no longer exists would be
-// rejected by the gyms_subscription_plan_valid check constraint at insert time.
-const PLAN_OPTIONS = PLAN_TIERS.map((tier) => ({
-  tier,
-  label: `${PLATFORM_PLANS[tier].name} — ${fmtNaira(Math.round(planPrice(tier, DEFAULT_CYCLE).amountKobo / 100))}${CYCLE_SUFFIX[DEFAULT_CYCLE]}`,
-}));
 
 export function OnboardForm() {
   const [state, action, pending] = useServerAction(provisionGym, initial);
@@ -26,13 +17,10 @@ export function OnboardForm() {
     <form {...keep} className="panel" action={action}>
       <div className="panel-title">Gym details</div>
       <div className="panel-desc">The basics — we provision the subdomain instantly.</div>
+      <div className="gf-form-group" style={{ marginBottom: 14 }}><label className="gf-form-label" htmlFor="onboard-name">Gym name</label><input id="onboard-name" className="gf-input" name="name" maxLength={GYM_NAME_MAX} placeholder="e.g. Summit Fitness" required /></div>
       <div className="frow">
-        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-name">Gym name</label><input id="onboard-name" className="gf-input" name="name" maxLength={GYM_NAME_MAX} placeholder="e.g. Summit Fitness" required /></div>
         <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-slug">Subdomain</label><input id="onboard-slug" className="gf-input" name="slug" maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="summit" required /></div>
-      </div>
-      <div className="frow">
         <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-city">City</label><input id="onboard-city" className="gf-input" name="city" maxLength={120} placeholder="Lagos" /></div>
-        <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-plan">Plan</label><select id="onboard-plan" className="gf-select" name="plan">{PLAN_OPTIONS.map((p) => <option key={p.tier} value={p.tier}>{p.label}</option>)}</select></div>
       </div>
       <div className="frow">
         <div className="gf-form-group"><label className="gf-form-label" htmlFor="onboard-owner-name">Owner name</label><input id="onboard-owner-name" className="gf-input" name="owner_name" maxLength={120} autoComplete="off" placeholder="Owner full name" required /></div>

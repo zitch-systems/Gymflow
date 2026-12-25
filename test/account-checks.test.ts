@@ -75,6 +75,7 @@ import { authUnreachable } from '@/lib/auth/unreachable';
 import { provisionOwner } from '@/lib/provision';
 import { provisionMember } from '@/lib/gym-signup';
 import { healJoin } from '@/lib/actions/join';
+import { featuresFor, gymHasFeature } from '@/lib/entitlements';
 import Launch from '@/app/launch/page';
 import type { LaunchNotice } from '@/app/launch/finish-setup';
 
@@ -209,6 +210,13 @@ describe('provisionOwner', () => {
     mocks.admin = { gym_staff_links: { error: DOWN } };
     expect(await run()).toEqual({ ok: false, error: 'We couldn’t set up your gym. Please try again.' });
     expect(writes()).toEqual([]);
+  });
+
+  it('starts the gym with everything in Growth', async () => {
+    mocks.admin = { 'gyms:insert': { data: { id: 'g9' } } };
+    expect(await run()).toEqual({ ok: true });
+    const gym = mocks.calls.find((c) => c.table === 'gyms')!.payload as { subscription_plan: string };
+    expect(featuresFor('growth').filter((f) => !gymHasFeature(gym, f))).toEqual([]);
   });
 
   it('takes the gym back when its owner cannot be attached', async () => {

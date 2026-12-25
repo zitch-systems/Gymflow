@@ -6,8 +6,11 @@ import { createClient as createSupabaseClient, type SupabaseClient, type User } 
 import { actionError } from '@/lib/action-error';
 import { redactOperationalText } from '@/lib/operational-core';
 import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
+import { isOfflineGym } from '@/lib/gym-status';
 import type { Database } from '@/lib/database.types';
 import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
+import { chargedMembership } from '@/lib/member-sub-core';
+import { ROOT_DOMAIN } from '@/lib/tenant';
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -114,8 +117,8 @@ export function authFailure(error: unknown): Response {
  * (mobile/src/api/client.ts), so the copy has to read like something a member
  * can act on — hence memberLockedMessage, not upgradeMessage.
  */
-export function planLocked(gymName: string, surface: string): Response {
-  return json({ error: memberLockedMessage(gymName, surface), code: 'plan_locked' }, 403);
+export function planLocked(gymName: string, surface: string, more?: string): Response {
+  return json({ error: [memberLockedMessage(gymName, surface), more].filter(Boolean).join(' '), code: 'plan_locked' }, 403);
 }
 
 /**
@@ -203,7 +206,26 @@ export async function requireApiMember(
   // a gym that signed up as Starter after it is refused here. The link query
   // above embeds GYM_COLUMNS, which includes legacy_full_access, so that column
   // is on the row even though lib/database.types.ts hasn't been regenerated.
-  if (!gymCanUse(gym, 'member_app')) return { ok: false, res: planLocked(gym.name, 'the member app') };
+  if (!gymCanUse(gym, 'member_app')) {
+    // The lock wall on the gym's own site has a switch for this. Here there is
+    // only the sentence, so it says where to go, if that wall is what they get
+    // there. A suspended gym shows another one, and the site opens the gym they
+    // joined last (requireMember() in lib/auth/dal.ts).
+    try {
+      const [charged, newest] = await Promise.all([
+        chargedMembership(supabase, user.id, gym.id),
+        supabase.from('gym_member_links').select('gym_id').eq('user_id', user.id).eq('is_active', true)
+          .order('joined_at', { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const error = charged.error ?? newest.error;
+      if (error) return { ok: false, res: dataUnavailable(error) };
+      const site = !isOfflineGym(gym) && newest.data?.gym_id === gym.id ? `${gym.slug}.${ROOT_DOMAIN}` : null;
+      return { ok: false, res: planLocked(gym.name, 'the member app',
+        charged.data ? `Auto-renew is still on.${site ? ` You can turn it off at ${site}.` : ''}` : undefined) };
+    } catch (e) {
+      return { ok: false, res: dataUnavailable(e) };
+    }
+  }
 
   return { ok: true, ctx: { supabase, user, gym, link: linkRow as MemberLink } };
 }

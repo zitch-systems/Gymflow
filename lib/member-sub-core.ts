@@ -1,3 +1,6 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@/lib/database.types';
+
 // The shared rules for a member's subscription row: which statuses count as live,
 // and whether a standing card mandate still exists. A paid period is only ever
 // added by settle_member_charge() in the database, together with its payment.
@@ -25,6 +28,19 @@ export type MandateRow = { auto_debit_enabled?: boolean | null };
 export function hasLiveMandate(subs: MandateRow[] | null | undefined): boolean {
   return (subs ?? []).some((s) => s.auto_debit_enabled === true);
 }
+
+/**
+ * The membership at this gym that a member's card is still being charged for.
+ *
+ * Turning that off is the one thing they may still have to do once the gym's plan
+ * has locked them out of the member app. When a free trial has ended the gym's
+ * console is locked too, so nobody there can do it for them.
+ */
+export const chargedMembership = (supabase: SupabaseClient<Database>, memberId: string, gymId: string) =>
+  supabase.from('member_subscriptions').select('id')
+    .eq('member_id', memberId).eq('gym_id', gymId)
+    .eq('auto_debit_enabled', true).not('paystack_subscription_code', 'is', null)
+    .order('end_date', { ascending: false }).limit(1).maybeSingle();
 
 /**
  * Paystack refused to disable (or even describe) a mandate. Is that mandate

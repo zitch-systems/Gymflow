@@ -24,7 +24,8 @@ export function BillingWall({ state, gymName, currentTier, currentCycle, canMana
               : 'Please ask the gym owner to renew the subscription. Your members, classes and data are saved.'}
           </p>
         </div>
-        {canManageBilling && <PlanCards currentTier={currentTier} currentCycle={currentCycle} allowCurrentPlan />}
+        {/* A trial isn't a plan they had: without the cycle, no card is marked "Current". */}
+        {canManageBilling && <PlanCards currentTier={currentTier} currentCycle={state === 'trial_expired' ? null : currentCycle} allowCurrentPlan />}
         <div style={{ textAlign: 'center', marginTop: 20 }}>
           <SignOutForm>
             <button type="submit" className="gf-btn gf-btn-ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

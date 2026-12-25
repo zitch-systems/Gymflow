@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
 import { saveExtra } from '@/lib/load';
 import { updateSubaccountCommission } from '@/lib/paystack';
-import { isPlanTier } from '@/lib/platform-plans';
+import { isPlanTier, TRIAL_PLAN } from '@/lib/platform-plans';
 import { parseCommission, type CommissionMode } from '@/lib/commission-settings';
 import { fmtDate } from '@/lib/format';
 
@@ -224,9 +224,10 @@ export async function extendGymTrial(_prev: CommissionState, formData: FormData)
 
   // Back to 'trial' as well: a gym whose trial had lapsed is only unblocked
   // when gymBillingState() sees BOTH a future trial_ends_at and trial status.
+  // And back on the trial's plan: a lapsed one was put on Starter.
   const patch = gym!.subscription_status === 'active'
     ? { trial_ends_at: until }
-    : { trial_ends_at: until, subscription_status: 'trial' };
+    : { trial_ends_at: until, subscription_status: 'trial', subscription_plan: TRIAL_PLAN };
 
   const { error: writeErr } = await db!.from('gyms')
     .update({ ...patch, updated_at: new Date().toISOString() })
@@ -252,9 +253,11 @@ const OVERRIDE_STATUSES = ['trial', 'active', 'past_due', 'cancelled'] as const;
 // subscription rather than fighting whatever was typed here.
 export async function setGymSubscription(_prev: CommissionState, formData: FormData): Promise<CommissionState> {
   const gymId = String(formData.get('gymId') ?? '');
-  const plan = String(formData.get('plan') ?? '');
+  const picked = String(formData.get('plan') ?? '');
   const status = String(formData.get('status') ?? '');
-  if (plan && !isPlanTier(plan)) return { ok: false, error: 'Unknown plan.' };
+  if (picked && !isPlanTier(picked)) return { ok: false, error: 'Unknown plan.' };
+  // A trial has everything, whatever is picked beside it.
+  const plan = status === 'trial' ? TRIAL_PLAN : picked;
   if (!(OVERRIDE_STATUSES as readonly string[]).includes(status)) return { ok: false, error: 'Unknown subscription status.' };
 
   const { error, admin, db, gym } = await openGym(gymId);

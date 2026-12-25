@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Lock, LogOut } from 'lucide-react';
 import { SignOutForm } from '@/components/ui/sign-out-form';
 
@@ -11,15 +12,19 @@ import { SignOutForm } from '@/components/ui/sign-out-form';
 // the admin console and otherwise loop straight back to this wall. 'member' has no billing relationship with GymFlow
 // at all (the gym is the one who chose Starter), so that audience gets a
 // dead-end wall pointing back at the gym, matching SuspendedWall's member copy.
+// They may have been using the app yesterday, on their gym's free trial, so it
+// doesn't say the gym never had it. `children` is for the one thing they may
+// still have to do here.
 export type FeatureLockAudience = 'staff' | 'member';
 
 export function FeatureLockWall({
-  gymName, featureLabel, audience = 'staff', canManageBilling = true,
+  gymName, featureLabel, audience = 'staff', canManageBilling = true, children,
 }: {
   gymName: string;
   featureLabel: string;
   audience?: FeatureLockAudience;
   canManageBilling?: boolean;
+  children?: ReactNode;
 }) {
   const staff = audience === 'staff';
   return (
@@ -40,9 +45,9 @@ export function FeatureLockWall({
         </div>
         {staff && <span className="pill-plat">GymFlow plan</span>}
         <h1 style={{ margin: '10px 0 6px' }}>
-          {staff ? `${featureLabel} isn’t on ${gymName}’s plan` : `${gymName} hasn’t turned this on`}
+          {staff ? `${featureLabel} isn’t on ${gymName}’s plan` : `${featureLabel} isn’t available`}
         </h1>
-        <p style={{ color: 'var(--gf-text-muted)', margin: '0 auto 22px' }}>
+        <p style={{ color: 'var(--gf-text-muted)', margin: '0 auto 22px', textWrap: 'balance' }}>
           {staff ? (
             <>
               {featureLabel} is part of GymFlow’s Growth plan. The gym owner can switch plans
@@ -50,11 +55,12 @@ export function FeatureLockWall({
             </>
           ) : (
             <>
-              {gymName} is on a GymFlow plan that doesn’t include the member app yet. Please contact the gym
-              directly for updates on your membership, classes or payments.
+              {gymName}’s GymFlow plan doesn’t include it at the moment. Please contact the gym directly
+              about your membership, classes or payments.
             </>
           )}
         </p>
+        {children}
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
           {staff && canManageBilling && (
             <a className="gf-btn gf-btn-primary" href="/admin/billing">

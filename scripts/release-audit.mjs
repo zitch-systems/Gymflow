@@ -427,6 +427,7 @@ export async function httpSnapshot(baseUrl, cronSecret) {
     ['webhook recovery', '/api/cron/webhook-recovery'],
     ['Paystack reconciliation', '/api/cron/reconcile'],
     ['membership freezes', '/api/cron/freezes'],
+    ['free trials', '/api/cron/trials'],
   ]) {
     const response = await fetchStatus(new URL(path, origin), {
       redirect: 'error', headers: { authorization: `Bearer ${cronSecret}` },

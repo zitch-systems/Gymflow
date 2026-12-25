@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { getPlatformSettingsOrThrow } from '@/lib/platform-settings';
+import { PLATFORM_PLANS, TRIAL_PLAN } from '@/lib/platform-plans';
 import { sa } from '@/lib/superadmin-path';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { OnboardForm } from './onboard-form';
@@ -16,7 +17,7 @@ export default async function SuperOnboard() {
   const next = [
     'The gym is live at its own address straight away.',
     'The owner gets an email with a temporary password. If they already have a GymFlow account, they keep their own password and you let them know.',
-    <>It starts on {pct}% commission {days > 0 ? `and a ${days}-day trial` : 'with no trial'}, from your <Link href={sa('/settings')}>platform settings</Link>.</>,
+    <>It starts on {pct}% commission {days > 0 ? `and a ${days}-day trial with everything in ${PLATFORM_PLANS[TRIAL_PLAN].name}` : 'with no trial'}, from your <Link href={sa('/settings')}>platform settings</Link>.</>,
     'The owner adds plans, staff and a bank account from their own console.',
   ];
 

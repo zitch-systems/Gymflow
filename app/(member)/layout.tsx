@@ -4,10 +4,13 @@ import { MemberTabBar } from '@/components/member/tabbar';
 import { WaiverWall } from '@/components/member/waiver-wall';
 import { SuspendedWall } from '@/components/admin/suspended-wall';
 import { FeatureLockWall } from '@/components/admin/feature-lock-wall';
+import { AutoRenewRow } from '@/components/member/auto-renew-row';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { getWaiverState } from '@/lib/waiver-core';
 import { isOfflineGym } from '@/lib/gym-status';
+import { load } from '@/lib/load';
+import { chargedMembership } from '@/lib/member-sub-core';
 import { gymCanUse } from '@/lib/entitlements';
 
 // See app/(admin)/layout.tsx — headroom for a resuming Supabase project.
@@ -36,7 +39,14 @@ export default async function MemberLayout({ children }: { children: React.React
   // the repositioning hits this. Checked after the offline wall (an offline
   // gym isn't reachable regardless of plan) but before the waiver, which
   // presumes the app is even available.
-  if (!gymCanUse(gym, 'member_app')) return <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member" />;
+  if (!gymCanUse(gym, 'member_app')) {
+    const { data: charged } = await load(chargedMembership(await createClient(), user.id, gym.id));
+    return (
+      <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member">
+        <AutoRenewRow subId={charged?.id ?? null} boxed />
+      </FeatureLockWall>
+    );
+  }
 
   const waiver = await getWaiverState(await createClient(), user.id, gym);
   const style = memberBrandVars((gym as { brand_color?: string | null }).brand_color) as CSSProperties | undefined;

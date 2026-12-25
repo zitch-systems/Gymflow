@@ -81,12 +81,29 @@ are counted from the freeze's own dates, not from when the job ran. Until it
 does run, a member who is due back is still refused at the door, and staff can
 let them in with **Resume membership** on the member's page.
 
+## Free trials
+
+A gym on a free trial has the Growth plan. `/api/cron/trials` runs every 15
+minutes and keeps it that way (`sync_trial_plans()`):
+
+- every gym on a running trial goes on Growth, whatever plan it was on;
+- a gym whose trial is over, or that is past due or cancelled with no paid time
+  left, goes on Starter, unless Growth is what it last paid for
+  (`plan_after_trial()`). That closes the member app and the other Growth
+  features;
+- a gym marked active is left alone.
+
+If a run is missed those features stay open a little longer; the gym's console
+locks by date and doesn't wait for the job. Paying, or **Extend trial** on the
+gym's page in the platform console, brings them back. An extended trial runs to
+its date: Paystack retrying or closing the gym's old subscription doesn't end it.
+
 ## Heartbeats and HTTP status
 
 `operational_job_state` records start, heartbeat, success, watermark, last
 error, and consecutive failure count for notifications, backups,
-reconciliation, webhook recovery, and membership freezes. Missing service
-credentials return 503.
+reconciliation, webhook recovery, membership freezes, and free trials. Missing
+service credentials return 503.
 Mandatory job failures return 500 so Vercel records a failed invocation. The
 platform Job health page is guarded by `requirePlatformAdmin()`, which requires
 the current session's privileged proof.
