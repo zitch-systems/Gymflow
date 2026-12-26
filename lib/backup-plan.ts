@@ -16,11 +16,12 @@ const PERIOD_DAYS: Record<Exclude<BackupFrequency, 'off'>, number> = {
 };
 
 /**
- * Tables held back from the archive on purpose, and why.
+ * Tables held back from the archive on purpose, and why. The reasons go into every
+ * archive's manifest.
  *
  * Written down because the instinct on a "backup" feature is to include
  * everything, and the first four of these would put payment credentials and
- * bank account numbers into a zip that gets emailed.
+ * bank account numbers into a zip that people download and pass on.
  */
 export const EXCLUDED_TABLES: Record<string, string> = {
   saved_cards: 'payment credentials — never leaves the database',
@@ -35,6 +36,67 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   client_errors: 'crash telemetry',
   checkin_codes: 'short-lived one-time codes',
   platform_payments: 'GymFlow’s billing of the gym, not the gym’s own data',
+  platform_payment_coverage: 'GymFlow’s billing of the gym, not the gym’s own data',
+  profiles: 'names and contact details are in members.csv and staff.csv',
+  profile_health_note_audit: 'health notes are left out, and so is who changed them',
+  staff_invites: 'open invitations and their secret codes',
+  staff_financial_operations: 'what staff entered for a desk payment — payments.csv has the receipt number and reason',
+  member_payment_checkouts: 'checkouts opened at Paystack — payments.csv has the ones that were paid',
+  member_auto_renewal_intents: 'checkouts opened at Paystack',
+  whatsapp_payment_intents: 'checkouts opened at Paystack',
+  whatsapp_messages: 'private conversations, not the gym’s record',
+  whatsapp_contact_gyms: 'who wrote to the gym on WhatsApp',
+  whatsapp_email_otps: 'short-lived one-time codes',
+  whatsapp_flow_sessions: 'half-filled WhatsApp forms',
+  gym_whatsapp_settings: 'a few switches, set again on the WhatsApp page',
+  gym_ai_settings: 'holds the gym’s own AI key',
+  support_tickets: 'messages to GymFlow',
+  gym_backups: 'the list of these archives',
+  gym_backup_jobs: 'when the next archive is due',
+  equipment_maintenance: 'not used by GymFlow',
+  instructor_pricing: 'not used by GymFlow',
+  reminders: 'not used by GymFlow',
+  salary_payments: 'not used by GymFlow',
+  staff: 'not used by GymFlow',
+};
+
+/** Columns held back from the tables that do go in, by reason. */
+export const EXCLUDED_COLUMNS: Record<string, readonly string[]> = {
+  'which gym it is — the whole archive is one gym’s, and gym.csv has its id': ['*.gym_id'],
+  'kept by the database itself': ['*.created_at', '*.updated_at', 'gyms.backup_last_run_at'],
+  'bank details and payment credentials': [
+    'gyms.bank_code', 'gyms.bank_name', 'gyms.account_number', 'gyms.account_name',
+    'gym_staff_links.bank_name', 'gym_staff_links.bank_account_number',
+    'instructor_payouts.bank_code', 'instructor_payouts.bank_name', 'instructor_payouts.account_number', 'instructor_payouts.account_name',
+    'payments.paystack_authorization_code', 'member_subscriptions.paystack_email_token',
+  ],
+  'can say something about a person’s health': [
+    'profiles.health_notes', 'member_subscriptions.pause_reason', 'memberships.pause_reason', 'instructor_sessions.notes',
+  ],
+  'means nothing outside GymFlow’s Paystack account': [
+    'gyms.paystack_subaccount_code', 'gyms.paystack_customer_code', 'gyms.paystack_subscription_code',
+    'gyms.paystack_sync_error', 'gyms.paystack_sync_checked_at',
+    'membership_plans.paystack_plan_code', 'membership_plans.paystack_plan_code_trainer',
+    'member_subscriptions.paystack_subscription_code', 'member_subscriptions.paystack_customer_code',
+    'instructor_payouts.paystack_transfer_code', 'instructor_payouts.paystack_recipient_code',
+  ],
+  'between the gym and GymFlow, not the gym’s own data': [
+    'gyms.status', 'gyms.trial_ends_at', 'gyms.subscription_status', 'gyms.subscription_plan', 'gyms.subscription_billing_cycle',
+    'gyms.subscription_current_period_end', 'gyms.max_members', 'gyms.legacy_full_access',
+    'gyms.platform_commission_mode', 'gyms.platform_commission_pct', 'gyms.platform_commission_fixed_amount',
+    'gyms.payouts_locked', 'gyms.payout_name_match_override', 'gyms.cac_certificate_path',
+  ],
+  'in the file somewhere else': [
+    'profiles.waiver_signature', 'profiles.member_id', 'profiles.user_id', 'profiles.role', 'profiles.is_active',
+    'classes.day_of_week', 'classes.start_time', 'classes.end_time',
+  ],
+  'in GymFlow’s audit log': ['instructor_payouts.processed_by'],
+  'not used by GymFlow': [
+    'gym_member_links.status', 'gym_staff_links.status', 'gym_staff_links.salary', 'gym_staff_links.salary_frequency',
+    'gym_staff_links.hire_date', 'gym_staff_links.terminated_at', 'gym_staff_links.termination_reason',
+    'check_ins.notes', 'check_ins.device_info', 'class_bookings.cancellation_reason',
+    'instructor_subscriptions.payment_reference', 'instructor_subscriptions.auto_renew',
+  ],
 };
 
 /** How many stored archives to keep per gym. Older ones are pruned after each

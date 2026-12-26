@@ -10,7 +10,8 @@ import { loadGymSettlement } from '@/lib/gym-settlement';
 import { gymHasFeature } from '@/lib/entitlements';
 import { ExportButton } from '@/components/admin/export-button';
 import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO, figureFit } from '@/lib/format';
-import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentAmounts, paymentBought, paymentStatusLabel } from '@/lib/payment-display';
+import { soldAs } from '@/lib/plan-addon';
 import { paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Wallet' };
@@ -37,7 +38,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
   // month-scoped regardless (they summarise the month, not the current view).
   const transactions = applyPaymentFilters(
     supabase.from('payments')
-      .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, member_id')
+      .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, member_id, metadata')
       .eq('gym_id', gym.id),
     filters,
   ).order('payment_date', { ascending: false }).limit(LATEST);
@@ -178,9 +179,10 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
                   const amounts = paymentAmounts(p);
                   const badge = amounts.refundState === 'none' ? STATUS_BADGE[p.payment_status ?? ''] ?? 'gf-badge-neutral' : 'gf-badge-warning';
                   const ok = p.payment_status === 'successful';
+                  const plan = p.plan_id ? planById.get(p.plan_id) : null;
                   return (
                     <tr key={p.id}>
-                      <td><div className="who"><span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', border: 'none' }}><CreditCard strokeWidth={1.9} size={15} /></span><div><strong>{(p.plan_id && planById.get(p.plan_id)) || 'Payment'} · {p.member_id ? nameById.get(p.member_id) : '—'}</strong><small>{paymentMethodLabel(p.payment_method)}</small></div></div></td>
+                      <td><div className="who"><span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', border: 'none' }}><CreditCard strokeWidth={1.9} size={15} /></span><div><strong>{plan ? soldAs(plan, paymentBought(p.metadata)?.withTrainer ?? false) : 'Payment'} · {p.member_id ? nameById.get(p.member_id) : '—'}</strong><small>{paymentMethodLabel(p.payment_method)}</small></div></div></td>
                       <td className={`naira pin tx-amt ${ok ? 'in' : 'out'}`} style={{ textAlign: 'right' }}>
                         <div className="cell-2" style={{ alignItems: 'flex-end' }}>
                           <strong>{ok ? '+' : ''}{fmtNaira(ok || amounts.refundState !== 'none' ? amounts.net : amounts.gross)}</strong>

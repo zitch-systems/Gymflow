@@ -40,7 +40,7 @@ export function ThemeToggleRow() {
   const { theme, toggle } = useTheme();
   const light = theme === 'light';
   return (
-    <button type="button" className="row" onClick={toggle} style={{ width: '100%', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' }} suppressHydrationWarning>
+    <button type="button" className="row" onClick={toggle} suppressHydrationWarning>
       <span className="ic">{light ? <Moon strokeWidth={1.9} /> : <Sun strokeWidth={1.9} />}</span>
       <div className="m"><strong>Appearance</strong><small>{light ? 'Light theme' : 'Dark theme'}</small></div>
       <ChevronRight className="chev" strokeWidth={1.9} />

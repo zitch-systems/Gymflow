@@ -27,10 +27,9 @@ export async function selfCheckIn(): Promise<CheckinResult> {
   try {
     const { user, gym } = await requireMember();
 
-    // The member app is a Growth surface. app/(member)/layout.tsx walls the page
-    // this button lives on, but a layout does not run for an action POST — and a
-    // Server Action id stays callable by anyone who ever loaded the page, so the
-    // wall is chrome and this is the gate. gymCanUse keeps gyms that predate the
+    // Checking in yourself is a Growth surface. The check-in page leaves the button
+    // out on other plans, but a Server Action id stays callable by anyone who ever
+    // loaded the page, so this is the gate. gymCanUse keeps gyms that predate the
     // repositioning (legacy_full_access) working; /api/app/checkin refuses the
     // phone the same way, in requireApiMember.
     if (!gymCanUse(gym, 'member_app')) return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };

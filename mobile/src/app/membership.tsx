@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Screen } from '@/components/screen';
 import { Body, Button, Card, ErrorState, Field, Loading, Notice, SectionTitle, StaleDataNotice, Title } from '@/components/ui';
 import { useResource } from '@/hooks/use-resource';
@@ -50,6 +51,24 @@ export default function MembershipScreen() {
     }
   }
 
+  /** Paystack's own page. Auto-renew can be stopped there too, so look again after. */
+  async function changeCard() {
+    if (stale || actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { url } = await api.post<{ url: string }>('/api/app/membership', { action: 'change_card' });
+      await WebBrowser.openBrowserAsync(url);
+      refresh();
+    } catch (failure) {
+      setNotice({ message: failure instanceof Error ? failure.message : 'Please try again.', tone: 'danger' });
+    } finally {
+      actionLock.current = false;
+      setBusy(false);
+    }
+  }
+
   function confirmCancellation() {
     if (busy || stale) return;
     Alert.alert('Turn off automatic renewal?', 'Future automatic charges will stop. Your access continues until the current paid period ends.', [
@@ -74,9 +93,10 @@ export default function MembershipScreen() {
       <Card>
         <Body weight="700">{sub?.auto_renew ? 'Auto-renew is on' : 'Auto-renew is off'}</Body>
         <Body tone="secondary" style={{ marginTop: space.sm, lineHeight: 22 }}>
-          {sub?.auto_renew ? 'Your saved payment mandate is charged each period. You can stop future renewals here.' : 'Renew from membership plans when you are ready.'}
+          {sub?.auto_renew ? 'Your card is charged each period. You can change the card or stop future renewals here.' : 'Renew from membership plans when you are ready.'}
           {sub?.end_date ? ` Current period ends ${shortDate(sub.end_date)}.` : ''}
         </Body>
+        {sub?.auto_renew ? <Button label="Change card" variant="secondary" onPress={() => { void changeCard(); }} disabled={busy || stale} style={{ marginTop: space.lg }} /> : null}
         {sub?.auto_renew ? <Button label="Turn off auto-renew" variant="secondary" onPress={confirmCancellation} disabled={busy || stale} style={{ marginTop: space.lg }} /> : null}
       </Card>
 

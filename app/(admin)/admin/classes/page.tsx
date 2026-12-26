@@ -6,6 +6,8 @@ import { load } from '@/lib/load';
 import { readBoundedPages } from '@/lib/paged-query';
 import { watNow } from '@/lib/format';
 import { rosterSessionDate } from '@/lib/class-dates';
+import { membersCan } from '@/lib/entitlements';
+import { GrowthButton } from '@/components/admin/growth-button';
 
 export const metadata = { title: 'Classes' };
 
@@ -22,6 +24,7 @@ function splitTime(t: string): { hm: string; ap: string } {
 export default async function AdminClasses({ searchParams }: { searchParams: Promise<{ d?: string }> }) {
   const { gym, role } = await requireStaff();
   const canManage = (MANAGER_ROLES as readonly string[]).includes(role);
+  const included = membersCan(gym).book;
   const sp = await searchParams;
   // WAT wall-clock via getUTC*: the server runs in UTC, which put 00:00–01:00
   // WAT on the previous day.
@@ -85,7 +88,8 @@ export default async function AdminClasses({ searchParams }: { searchParams: Pro
     <>
       <div className="page-h">
         <div><h1>Classes</h1><p>{totalSessions} session{totalSessions === 1 ? '' : 's'} this week · {totalBookings} booking{totalBookings === 1 ? '' : 's'} · {avgFill}% average fill</p></div>
-        {canManage && (
+        {canManage && !included && <GrowthButton label="Add class" title="Class booking is part of the Growth plan" role={role} />}
+        {canManage && included && (
           <Link href="/admin/classes/new" className="gf-btn gf-btn-primary gf-btn-sm" style={{ textDecoration: 'none' }}><Plus strokeWidth={1.9} size={15} /> Add class</Link>
         )}
       </div>
@@ -105,7 +109,7 @@ export default async function AdminClasses({ searchParams }: { searchParams: Pro
       </div>
 
       {daySlots.length === 0 ? (
-        <div className="panel"><div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h2>No classes that day</h2><p>Add a class to publish it on the timetable.</p></div></div>
+        <div className="panel"><div className="empty"><div className="eic"><CalendarX strokeWidth={1.6} /></div><h2>No classes that day</h2><p>{included ? 'Add a class to publish it on the timetable.' : 'Classes and online booking are part of the Growth plan.'}</p></div></div>
       ) : (
         <div className="cls-list">
           {daySlots.map((s) => {
@@ -117,7 +121,7 @@ export default async function AdminClasses({ searchParams }: { searchParams: Pro
             return (
               <Link className="clx" key={s.id} href={`/admin/classes/${s.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
                 <div className="tm"><b>{hm}</b><span>{ap}</span></div>
-                <div className="info"><strong>{c?.name ?? 'Class'}</strong><small>{c?.instructor ?? 'TBA'}{s.room ? ` · ${s.room}` : ''}</small></div>
+                <div className="info"><strong>{c?.name ?? 'Class'}</strong><small>{c?.instructor ?? 'No instructor yet'}{s.room ? ` · ${s.room}` : ''}</small></div>
                 <div className="cap">
                   <div className="lbl"><span>{booked}/{cap || '—'} booked</span><span>{cap > 0 ? `${pct}%` : ''}</span></div>
                   <div className="track"><div className={`fill${pct >= 90 ? ' warn' : ''}`} style={{ width: `${pct}%` }} /></div>

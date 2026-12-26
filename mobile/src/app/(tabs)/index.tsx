@@ -62,9 +62,9 @@ export default function HomeScreen() {
       {/* The two states worth interrupting for. */}
       {pastDue ? (
         <Card style={[styles.banner, { backgroundColor: c.dangerSoft, borderColor: c.danger }]}>
-          <Body tone="danger" size={13.5} weight="600">Auto-renew payment failed.</Body>
-          <Body tone="danger" size={13} style={{ marginTop: 2 }}>Update your payment to keep training.</Body>
-          <Button label="Fix payment" size="sm" onPress={() => router.push('/renew')} style={{ marginTop: space.md, alignSelf: 'flex-start' }} />
+          <Body tone="danger" size={13.5} weight="600">Your automatic payment didn’t go through.</Body>
+          <Body tone="danger" size={13} style={{ marginTop: 2 }}>Pay now to keep training.</Body>
+          <Button label="Pay now" size="sm" onPress={() => router.push('/renew')} style={{ marginTop: space.md, alignSelf: 'flex-start' }} />
         </Card>
       ) : null}
 
@@ -90,6 +90,7 @@ export default function HomeScreen() {
             : sub?.end_date && active ? <Body tone="secondary" size={12}>Ends {shortDate(sub.end_date)}</Body> : null}
         </View>
         <Heading style={{ marginTop: space.md }}>{sub ? sub.plan_name : 'No membership'}</Heading>
+        {data.private_trainer ? <Body tone="secondary" size={12.5} style={{ marginTop: 2 }}>Private trainer: {data.private_trainer}</Body> : null}
         <View style={styles.bar}>
           <View style={[styles.barFill, { width: `${Math.max(0, Math.min(100, sub?.progress_pct ?? 0))}%` }]} />
         </View>
@@ -172,7 +173,7 @@ export default function HomeScreen() {
           <Row
             icon={<Ionicons name="calendar-outline" size={18} color={c.brand} />}
             title="No upcoming classes"
-            subtitle="Browse the schedule to book one"
+            subtitle="See the schedule"
             right={<Ionicons name="chevron-forward" size={18} color={c.textMuted} />}
             onPress={() => router.push('/(tabs)/classes')}
             last
@@ -189,7 +190,7 @@ export default function HomeScreen() {
                 key={`${v.checked_in_at}-${i}`}
                 icon={<Ionicons name="checkmark" size={18} color={c.brand} />}
                 title={dayMonth(v.checked_in_at)}
-                subtitle={v.method ? `via ${v.method}` : 'Checked in'}
+                subtitle={v.method ?? 'Checked in'}
                 last={i === recent.length - 1}
               />
             ))}

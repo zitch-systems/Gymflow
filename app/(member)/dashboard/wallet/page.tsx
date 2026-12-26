@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Bell, Wallet, Repeat, CreditCard, ChevronRight, ArrowDownLeft, Receipt } from 'lucide-react';
+import { Bell, Wallet, Repeat, CreditCard, ChevronRight, ArrowDownLeft, Receipt, Dumbbell } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll, loadExtra } from '@/lib/load';
@@ -8,6 +8,8 @@ import { memberSpend } from '@/lib/member-spend';
 import { membershipDisplayState } from '@/lib/membership-display';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 import { paymentMethodLabel } from '@/lib/method-labels';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
+import { PaymentFailed } from '@/components/member/payment-failed';
 
 export const metadata = { title: 'Wallet' };
 
@@ -15,7 +17,7 @@ export default async function WalletPage() {
   const { user, gym } = await requireMember();
   const supabase = await createClient();
 
-  const [{ data: payments }, { data: sub }, { total: totalSpent, months, thisMonth }, savedCards, unread] = await loadAll([
+  const [[{ data: payments }, { data: sub }, { total: totalSpent, months, thisMonth }, savedCards, unread], trainer] = await Promise.all([loadAll([
     supabase.from('payments')
       .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id')
       .eq('member_id', user.id).eq('gym_id', gym.id)
@@ -30,7 +32,7 @@ export default async function WalletPage() {
       .eq('member_id', user.id).eq('gym_id', gym.id).eq('is_active', true)
       .order('is_default', { ascending: false })),
     loadExtra('the unread count', supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)),
-  ]);
+  ]), trainerTimeExtra(supabase, gym.id, user.id)]);
 
   const eff = (p: { payment_date: string | null; created_at: string | null }) => p.payment_date ?? p.created_at;
   const txns = payments ?? [];
@@ -44,7 +46,7 @@ export default async function WalletPage() {
   const membershipSummary = displayState === 'scheduled'
     ? `Starts ${fmtDate(sub!.start_date)}`
     : displayState === 'active' || displayState === 'freeze_pending'
-      ? `${sub!.auto_debit_enabled ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}`
+      ? `${sub!.auto_debit_enabled && sub!.status !== 'past_due' ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}`
       : displayState === 'frozen'
         ? 'Membership frozen'
         : 'No active membership';
@@ -60,12 +62,14 @@ export default async function WalletPage() {
         </Link>
       </div>
 
+      {sub?.status === 'past_due' && <PaymentFailed />}
+
       <div className="wcard">
         <div className="wlabel"><Wallet strokeWidth={1.9} /> Net spent</div>
         <div className="wbal">{fmtNaira(totalSpent)}</div>
         <div className="wnext"><Repeat strokeWidth={1.9} /> {membershipSummary}</div>
         <div className="wbtns">
-          <Link href="/dashboard/renew" className="b-primary" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7, textDecoration: 'none', borderRadius: 'var(--gf-radius-sm)', padding: 11, fontFamily: 'var(--gf-font-display)', fontWeight: 700, fontSize: '0.84rem' }}><CreditCard strokeWidth={2} /> Renew plan</Link>
+          <Link href="/dashboard/renew" className="b-primary" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7, textDecoration: 'none', borderRadius: 'var(--gf-radius-sm)', padding: 11, fontFamily: 'var(--gf-font-display)', fontWeight: 700, fontSize: '0.84rem' }}><CreditCard strokeWidth={2} /> {sub ? 'Renew plan' : 'Choose a plan'}</Link>
         </div>
       </div>
 
@@ -86,9 +90,15 @@ export default async function WalletPage() {
       <div className="group" style={{ marginBottom: 14 }}>
         <Link href="/dashboard/renew" className="row">
           <span className="ic"><CreditCard strokeWidth={1.9} /></span>
-          <div className="m"><strong>Renew or change plan</strong><small>{planName ? `${planName} · ` : ''}{planName ? membershipSummary.charAt(0).toLowerCase() + membershipSummary.slice(1) : membershipSummary}</small></div>
+          <div className="m"><strong>{sub ? 'Renew or change plan' : 'Choose a plan'}</strong><small>{planName ? `${planName} · ` : ''}{planName ? membershipSummary.charAt(0).toLowerCase() + membershipSummary.slice(1) : membershipSummary}</small></div>
           <ChevronRight className="chev" strokeWidth={1.9} />
         </Link>
+        {trainer && (
+          <div className="row" style={{ cursor: 'default' }}>
+            <span className="ic"><Dumbbell strokeWidth={1.9} /></span>
+            <div className="m"><strong>Private trainer</strong><small>{trainerLine(trainer)}</small></div>
+          </div>
+        )}
       </div>
 
       <div className="sect-t">Payment methods</div>

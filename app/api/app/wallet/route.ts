@@ -2,7 +2,9 @@ import { dataUnavailable, requireApiMember, json, corsPreflight } from '@/lib/ap
 import { daysLeft, watDateISO } from '@/lib/format';
 import { memberSpend } from '@/lib/member-spend';
 import { membershipDisplayState } from '@/lib/membership-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -42,7 +44,9 @@ export async function GET(req: Request) {
     ]);
     if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: payments }, { data: sub }, { data: cards }] = results;
-    const spend = await memberSpend(supabase, user.id, gym.id);
+    const [spend, trainer] = await Promise.all([
+      memberSpend(supabase, user.id, gym.id), trainerTimeExtra(supabase, gym.id, user.id),
+    ]);
 
     const txns = (payments ?? []) as Payment[];
     const eff = (p: Payment) => p.payment_date ?? p.created_at;
@@ -67,6 +71,7 @@ export async function GET(req: Request) {
             display_state: displayState,
           }
         : null,
+      private_trainer: trainer && trainerLine(trainer),
       cards: (cards ?? []).map((c) => ({
         id: c.id, brand: c.brand, last4: c.last4,
         exp_month: c.exp_month, exp_year: c.exp_year, bank: c.bank, is_default: c.is_default,
@@ -82,7 +87,7 @@ export async function GET(req: Request) {
           status: p.payment_status,
           status_label: paymentStatusLabel(p),
           date: eff(p),
-          method: p.payment_method ?? 'Paystack',
+          method: paymentMethodLabel(p.payment_method),
         };
       }),
     });

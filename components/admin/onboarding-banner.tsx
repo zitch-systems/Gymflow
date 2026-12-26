@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
 import { getGymPrivateSettings } from '@/lib/auth/dal';
 import { redactOperationalText } from '@/lib/operational-core';
+import { membersCan } from '@/lib/entitlements';
 
 export type OnboardingStep = {
   key: string;
@@ -23,7 +24,7 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
   // from gym_private_settings (null for other roles, where payouts_locked —
   // set whenever an active payout account is mirrored — decides alone).
   const [{ data: gym }, { count: plans }, { count: classes }, { data: hours }, priv] = await loadAll([
-    supabase.from('gyms').select('name, address, city, phone, logo_url, brand_color, description, tagline, payouts_locked').eq('id', gymId).maybeSingle(),
+    supabase.from('gyms').select('name, address, city, phone, logo_url, brand_color, description, tagline, payouts_locked, subscription_plan').eq('id', gymId).maybeSingle(),
     supabase.from('membership_plans').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
     supabase.from('classes').select('id', { count: 'exact', head: true }).eq('gym_id', gymId).eq('is_active', true),
     supabase.from('business_hours').select('day_of_week').eq('gym_id', gymId).limit(1),
@@ -33,7 +34,7 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
   const g = (gym as {
     name: string | null; address: string | null; city: string | null; phone: string | null;
     logo_url: string | null; brand_color: string | null; description: string | null; tagline: string | null;
-    payouts_locked: boolean | null;
+    payouts_locked: boolean | null; subscription_plan: string | null;
   } | null) ?? null;
 
   const steps: OnboardingStep[] = [
@@ -61,12 +62,14 @@ export async function computeOnboarding(gymId: string): Promise<{ steps: Onboard
       done: (plans ?? 0) > 0,
       href: '/admin/pricing',
     },
-    {
+    // Only where the plan includes classes: elsewhere the list could never be
+    // finished, and it stays on every page until it is.
+    ...(g && membersCan(g).book ? [{
       key: 'classes',
       label: 'Add at least one class',
       done: (classes ?? 0) > 0,
-      href: '/admin/classes',
-    },
+      href: '/admin/classes' as Route,
+    }] : []),
     {
       key: 'payouts',
       label: 'Connect your payout account',

@@ -341,6 +341,17 @@ describe('setStaffActive / setStaffRole read every link the person holds', () =>
     expect(upd.filters).toContainEqual(['in', 'id', ['l1', 'l2']]);
   });
 
+  it('says which classes still name an instructor who can no longer teach', async () => {
+    links([{ id: 'l1', role: 'instructor', is_active: true }]);
+    m.rpc.mockResolvedValue({ data: null, error: null });
+    m.results['admin:class_schedules:select'] = { data: [{ classes: { name: 'Spin' } }, { classes: { name: 'Yoga' } }, { classes: { name: 'Spin' } }], error: null };
+    const note = ' They’re still down to teach Spin, Yoga. Choose someone else under Classes.';
+    expect((await setStaffActive(INIT, form({ user_id: TARGET, active: 'false' }))).message).toBe(`Staff access revoked.${note}`);
+    expect((await setStaffRole(INIT, form({ user_id: TARGET, role: 'front_desk' }))).message).toBe(`Role updated.${note}`);
+    expect((await setStaffActive(INIT, form({ user_id: TARGET, active: 'true' }))).message).toBe('Staff access restored.');
+    expect((await setStaffRole(INIT, form({ user_id: TARGET, role: 'instructor' }))).message).toBe('Role updated.');
+  });
+
   it("never touches a person who holds either owner role", async () => {
     for (const role of ['gym_owner', 'owner']) {
       m.calls = [];

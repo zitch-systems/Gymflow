@@ -12,6 +12,7 @@ import { CodeRedeem } from '@/components/admin/code-redeem';
 import { qrDeepLink, QR_WINDOW_SECONDS } from '@/lib/whatsapp/checkin';
 import { AutoRefresh } from '@/components/admin/auto-refresh';
 import { checkInMethodLabel } from '@/lib/method-labels';
+import { membersCan } from '@/lib/entitlements';
 
 export const metadata = { title: 'Check-In' };
 export const dynamic = 'force-dynamic';
@@ -23,6 +24,8 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
   const { gym } = await requireStaff();
   const supabase = await createClient();
   const sp = await searchParams;
+  // Door QRs and codes need the member app, so they come with the same plan.
+  const door = membersCan(gym).useApp;
 
   // Real, printable door QR: members scan it to check in (?via=qr auto-checks
   // the signed-in member into their gym). Points at the gym's own branded
@@ -45,9 +48,9 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
   // printable one, and the page refreshes itself to keep it current. When the
   // setting can't be read the panel is left out: the printable code would be
   // refused at a gym on live codes.
-  const waSettings = await loadExtra('the WhatsApp check-in setting', supabase
+  const waSettings = door && await loadExtra('the WhatsApp check-in setting', supabase
     .from('gym_whatsapp_settings').select('qr_rotating').eq('gym_id', gym.id).maybeSingle());
-  const waRotating = Boolean((waSettings?.data as { qr_rotating: boolean } | null)?.qr_rotating);
+  const waRotating = Boolean(waSettings && (waSettings.data as { qr_rotating: boolean } | null)?.qr_rotating);
   const waLink = waNumber && waSettings ? qrDeepLink(gym, waNumber, { rotating: waRotating }) : null;
 
   // WAT day start, matching the open-visits query below and every other
@@ -124,64 +127,12 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
 
       <section className="ci-grid">
         <div className="scan">
-          <div className="door-qr">
-            {/* eslint-disable-next-line @next/next/no-img-element -- generated data-URL QR */}
-            <img src={doorQr} alt={`Check-in QR for ${gym.name}`} width={168} height={168} />
-          </div>
-          <h2>Scan, code, or search</h2>
-          <p>Members scan this QR at the entrance, read you a code from their check-in page, or you find them below. Redeeming toggles: it checks members out if they’re already in.</p>
-          <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-            <a className="gf-btn gf-btn-secondary gf-btn-sm" href={doorQr} download={`gymflow-${gym.slug}-checkin-qr.png`} style={{ textDecoration: 'none' }}>
-              <Download strokeWidth={2} size={15} /> Download PNG
-            </a>
-            <Link
-              className="gf-btn gf-btn-primary gf-btn-sm"
-              href={`/print-qr/${gym.slug}?type=checkin` as Route}
-              target="_blank"
-              rel="noreferrer"
-              style={{ textDecoration: 'none' }}
-            >
-              <Printer strokeWidth={2} size={15} /> Print A4 poster
-            </Link>
-          </div>
-
-          {waQr && (
-            <div style={{ borderTop: '1px solid var(--gf-border)', paddingTop: 14, marginBottom: 14 }}>
-              <div className="door-qr" style={{ marginBottom: 8 }}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- generated data-URL QR */}
-                <img src={waQr} alt={`WhatsApp check-in QR for ${gym.name}`} width={132} height={132} />
-              </div>
-              {waRotating ? (
-                <>
-                  <AutoRefresh seconds={60} />
-                  <p style={{ margin: 0 }}>
-                    <strong>Live WhatsApp check-in.</strong> Keep this screen at reception. The code changes every{' '}
-                    {Math.round(QR_WINDOW_SECONDS / 60)} minutes, so a photo of it stops working. Members point their camera at it,
-                    hit send in WhatsApp, and they’re in.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p style={{ margin: 0 }}>
-                    <strong>WhatsApp check-in.</strong> Members point their camera at this one — WhatsApp opens with the
-                    message ready, they hit send, and they’re in. It writes the same visit record as the QR above, so your
-                    numbers and history stay in one place.
-                  </p>
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
-                    <a
-                      className="gf-btn gf-btn-secondary gf-btn-sm"
-                      href={waQr}
-                      download={`gymflow-${gym.slug}-whatsapp-qr.png`}
-                      style={{ textDecoration: 'none' }}
-                    >
-                      <Download strokeWidth={2} size={15} /> Download PNG
-                    </a>
-                  </div>
-                </>
-              )}
-            </div>
+          {door ? <DoorCodes gym={gym} doorQr={doorQr} waQr={waQr} waRotating={waRotating} /> : (
+            <>
+              <h2>Find the member</h2>
+              <p>Type their name to check them in or out. A QR code for the door and codes on members’ phones are part of the Growth plan.</p>
+            </>
           )}
-          <CodeRedeem />
           <form className="find" method="get" action="/admin/staff-checkin"><Search strokeWidth={1.75} /><input name="q" defaultValue={q} placeholder="Type a member name…" aria-label="Find member" /></form>
           {q && (
             <div className="ci-results">
@@ -223,6 +174,74 @@ export default async function AdminCheckin({ searchParams }: { searchParams: Pro
           )}
         </div>
       </section>
+    </>
+  );
+}
+
+/** The QR for the door, the WhatsApp one when it is set up, and the box for a member's code. */
+function DoorCodes({ gym, doorQr, waQr, waRotating }: {
+  gym: { name: string; slug: string }; doorQr: string; waQr: string | null; waRotating: boolean;
+}) {
+  return (
+    <>
+      <div className="door-qr">
+        {/* eslint-disable-next-line @next/next/no-img-element -- generated data-URL QR */}
+        <img src={doorQr} alt={`Check-in QR for ${gym.name}`} width={168} height={168} />
+      </div>
+      <h2>Scan, code, or search</h2>
+      <p>Members scan this QR at the entrance, read you a code from their check-in page, or you find them below. Redeeming toggles: it checks members out if they’re already in.</p>
+      <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+        <a className="gf-btn gf-btn-secondary gf-btn-sm" href={doorQr} download={`gymflow-${gym.slug}-checkin-qr.png`} style={{ textDecoration: 'none' }}>
+          <Download strokeWidth={2} size={15} /> Download PNG
+        </a>
+        <Link
+          className="gf-btn gf-btn-primary gf-btn-sm"
+          href={`/print-qr/${gym.slug}?type=checkin` as Route}
+          target="_blank"
+          rel="noreferrer"
+          style={{ textDecoration: 'none' }}
+        >
+          <Printer strokeWidth={2} size={15} /> Print A4 poster
+        </Link>
+      </div>
+
+      {waQr && (
+        <div style={{ borderTop: '1px solid var(--gf-border)', paddingTop: 14, marginBottom: 14 }}>
+          <div className="door-qr" style={{ marginBottom: 8 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- generated data-URL QR */}
+            <img src={waQr} alt={`WhatsApp check-in QR for ${gym.name}`} width={132} height={132} />
+          </div>
+          {waRotating ? (
+            <>
+              <AutoRefresh seconds={60} />
+              <p style={{ margin: 0 }}>
+                <strong>Live WhatsApp check-in.</strong> Keep this screen at reception. The code changes every{' '}
+                {Math.round(QR_WINDOW_SECONDS / 60)} minutes, so a photo of it stops working. Members point their camera at it,
+                hit send in WhatsApp, and they’re in.
+              </p>
+            </>
+          ) : (
+            <>
+              <p style={{ margin: 0 }}>
+                <strong>WhatsApp check-in.</strong> Members point their camera at this one — WhatsApp opens with the
+                message ready, they hit send, and they’re in. It writes the same visit record as the QR above, so your
+                numbers and history stay in one place.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+                <a
+                  className="gf-btn gf-btn-secondary gf-btn-sm"
+                  href={waQr}
+                  download={`gymflow-${gym.slug}-whatsapp-qr.png`}
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Download strokeWidth={2} size={15} /> Download PNG
+                </a>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <CodeRedeem />
     </>
   );
 }

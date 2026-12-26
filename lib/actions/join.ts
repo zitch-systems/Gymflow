@@ -17,6 +17,7 @@ import { load, loadExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { classIntent, launchWithClass, memberLanding } from '@/lib/join-class';
+import { membersCan } from '@/lib/entitlements';
 
 export type JoinState = { error: string | null };
 
@@ -68,6 +69,7 @@ async function sendJoinWelcome(gym: JoinGym, to: { email: string; fullName: stri
         gymName: (gym.name ?? '').trim() || 'Your gym',
         firstName: firstName(to.fullName),
         dashboardUrl: memberAppUrl(gym),
+        can: membersCan(gym),
         memberCode: gym.member_code,
       }),
     });

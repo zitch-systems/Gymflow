@@ -13,20 +13,14 @@ import type { AppNotification, Inbox } from '@/api/types';
 // The inbox — reminders, receipts, class alerts — grouped the way the web
 // version groups them.
 
-type Bucket = 'reminder' | 'class' | 'promo' | 'receipt' | 'system';
+type Bucket = 'reminder' | 'class' | 'receipt' | 'system';
 
-const BUCKET: Record<string, Bucket> = {
-  reminder: 'reminder', class_reminder: 'reminder', expiry_reminder: 'reminder',
-  class: 'class', class_booking: 'class', class_confirmed: 'class',
-  promo: 'promo', referral: 'promo',
-  payment: 'receipt', receipt: 'receipt', payout: 'receipt',
-  announcement: 'system', system: 'system',
-};
+// The kinds of message the database allows; the rest are 'system'.
+const BUCKET: Record<string, Bucket> = { warning: 'reminder', error: 'reminder', class: 'class', payment: 'receipt' };
 
 const ICON: Record<Bucket, keyof typeof Ionicons.glyphMap> = {
   reminder: 'notifications-outline',
   class: 'calendar-outline',
-  promo: 'gift-outline',
   receipt: 'receipt-outline',
   system: 'sparkles-outline',
 };

@@ -2,6 +2,8 @@ import { dataUnavailable, requireApiMember, json, corsPreflight, publicGym } fro
 import { watNow, watDateISO, watDayStartUtc } from '@/lib/format';
 import { daysToUse, membershipDisplayState } from '@/lib/membership-display';
 import { nextMemberBooking } from '@/lib/member-schedule';
+import { checkInMethodLabel } from '@/lib/method-labels';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -35,7 +37,7 @@ export async function GET(req: Request) {
     const monthStartIso = watDayStartUtc(`${today.slice(0, 7)}-01`);
     const since = new Date(now.getTime() - 70 * 86_400_000).toISOString();
 
-    const results = await Promise.all([
+    const [results, trainer] = await Promise.all([Promise.all([
       // past_due is included so the app can raise the dunning banner when
       // Paystack failed the last auto-charge; it still counts as access until
       // the grace window closes.
@@ -52,7 +54,7 @@ export async function GET(req: Request) {
         .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).eq('status', 'booked')
         .order('booking_date', { ascending: true }).limit(50),
       supabase.from('profiles').select('id, email, full_name, first_name, last_name, phone').eq('id', user.id).maybeSingle(),
-    ]);
+    ]), trainerTimeExtra(supabase, gym.id, user.id)]);
     if (results.some((result) => result.error)) return dataUnavailable(results.find((result) => result.error)?.error);
     const [{ data: sub }, { count: unread }, { data: allCheckins }, { count: classesAttended }, { data: upcoming }, { data: profile }] = results;
     const nextBooking = nextMemberBooking(upcoming ?? [], wnow);
@@ -135,6 +137,7 @@ export async function GET(req: Request) {
             pause_end: sub.pause_end ?? null,
           }
         : null,
+      private_trainer: trainer && trainerLine(trainer, today),
       stats: {
         streak,
         best_streak: best,
@@ -156,7 +159,7 @@ export async function GET(req: Request) {
       recent_checkins: checkins.slice(0, 5).map((c) => ({
         checked_in_at: c.checked_in_at,
         checked_out_at: c.checked_out_at,
-        method: c.check_in_method,
+        method: c.check_in_method && checkInMethodLabel(c.check_in_method),
       })),
       unread_notifications: unread ?? 0,
     });

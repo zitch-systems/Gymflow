@@ -1,25 +1,32 @@
 'use server';
 
-import { actionError } from '@/lib/action-error';
+import { actionError, UserError } from '@/lib/action-error';
 import { friendlyDbError } from '@/lib/db-error';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireStaff, MANAGER_ROLES, ADMIN_ROLES } from '@/lib/auth/dal';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { logAudit } from '@/lib/audit';
+import { nextOccurrenceDate } from '@/lib/class-dates';
+import { CLASS_LEVELS } from '@/lib/class-levels';
+import { adminOrNull, getContact } from '@/lib/email/recipients';
+import { finishLater } from '@/lib/finish-later';
 import { load, loadAll, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { INTERVAL_PRESETS, MAX_PLAN_DAYS, MAX_PLAN_MONTHS } from '@/lib/plan-duration';
 import { TRAINER_ADDON_MAX } from '@/lib/plan-addon';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
-import { firstName, fmt12Hr, fmtDate, watDateISO } from '@/lib/format';
+import { firstName, fmt12Hr, fmtDate, watDateISO, watNow } from '@/lib/format';
 import { inSlices } from '@/lib/notify';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
-import { MEMBER_TEMPLATES, classCancelled } from '@/lib/email/templates/member';
+import { MEMBER_TEMPLATES, classCancelled, classRetimed } from '@/lib/email/templates/member';
+import { isUuid } from '@/lib/uuid';
 
 export type CState = { ok: boolean; error: string | null; message?: string };
 
 type Sb = Awaited<ReturnType<typeof createClient>>;
+type Gym = Awaited<ReturnType<typeof requireStaff>>['gym'];
 
 // Resolve the plan form's billing period into stored columns. duration_days is
 // the source of truth for daily/weekly; duration_months (NOT NULL) carries the
@@ -170,14 +177,37 @@ export async function savePlan(_prev: CState, formData: FormData): Promise<CStat
   redirect('/admin/pricing');
 }
 
+/** What the form says about the class itself: the same on every day it runs. */
+function classFacts(formData: FormData) {
+  const level = String(formData.get('level') ?? '');
+  return {
+    name: String(formData.get('name') ?? '').trim().slice(0, 80),
+    category: String(formData.get('category') ?? '').trim().slice(0, 60) || null,
+    description: String(formData.get('description') ?? '').trim().slice(0, 1000) || null,
+    level: level in CLASS_LEVELS ? level : 'all',
+    max_capacity: boundedInt(formData.get('max_capacity'), 10_000),
+    duration_minutes: boundedInt(formData.get('duration_minutes'), 1_440),
+  };
+}
+
+/** Who the form says teaches the class: one of the gym's instructors, or nobody yet.
+ *  Null leaves it as it is, for a name that isn't on the staff list. */
+async function teacherFrom(formData: FormData, gymId: string): Promise<{ id: string | null; name: string | null } | null> {
+  const choice = String(formData.get('instructor_id') ?? '');
+  if (choice === 'same') return null;
+  if (!choice) return { id: null, name: null };
+  const admin = createAdminClient();
+  const link = isUuid(choice) && (await load(admin.from('gym_staff_links').select('user_id')
+    .eq('gym_id', gymId).eq('user_id', choice).eq('role', 'instructor').eq('is_active', true).maybeSingle())).data;
+  if (!link) throw new UserError('That instructor isn’t on your staff any more. Choose someone else.');
+  return { id: choice, name: (await getContact(admin, choice))?.fullName?.trim() || null };
+}
+
 // #4 — create a class + its weekly schedule (owner/manager via RLS). The class
 // can run on several days at the same time slot: the form posts one `day_<n>`
 // checkbox per selected weekday, and we write one class_schedules row per day.
 export async function createClass(_prev: CState, formData: FormData): Promise<CState> {
-  const name = String(formData.get('name') ?? '').trim().slice(0, 80);
-  const category = String(formData.get('category') ?? '').trim().slice(0, 60) || null;
-  const capacity = boundedInt(formData.get('max_capacity'), 10_000);
-  const duration = boundedInt(formData.get('duration_minutes'), 1_440);
+  const facts = classFacts(formData);
   const startTime = String(formData.get('start_time') ?? '');
   const endTime = String(formData.get('end_time') ?? '');
   const room = String(formData.get('room') ?? '').trim().slice(0, 80) || null;
@@ -189,7 +219,7 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     const single = Number(formData.get('day_of_week') ?? -1);
     if (!Number.isNaN(single) && single >= 0 && single <= 6) days.push(single);
   }
-  if (!name) return { ok: false, error: 'Class name is required.' };
+  if (!facts.name) return { ok: false, error: 'Class name is required.' };
   if (days.length === 0) return { ok: false, error: 'Choose at least one day of the week.' };
   if (!startTime || !endTime) return { ok: false, error: 'Set a start and end time.' };
   if (endTime <= startTime) return { ok: false, error: 'End time must be after the start time.' };
@@ -199,11 +229,12 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
     // page displays — this is where it's actually enforced).
     if (!gymHasFeature(gym, 'class_scheduling')) return { ok: false, error: upgradeMessage('class_scheduling') };
     const supabase = await createClient();
+    const teacher = await teacherFrom(formData, gym.id);
     const classId = (globalThis.crypto as Crypto).randomUUID();
     const { error: cErr } = await supabase.from('classes')
-      .insert({ id: classId, gym_id: gym.id, name, category, max_capacity: capacity, duration_minutes: duration, is_active: true });
+      .insert({ id: classId, gym_id: gym.id, ...facts, instructor: teacher?.name, is_active: true });
     if (cErr) return { ok: false, error: friendlyDbError(cErr) };
-    const rows = days.map((day_of_week) => ({ gym_id: gym.id, class_id: classId, day_of_week, start_time: startTime, end_time: endTime, room, is_active: true }));
+    const rows = days.map((day_of_week) => ({ gym_id: gym.id, class_id: classId, instructor_id: teacher?.id, day_of_week, start_time: startTime, end_time: endTime, room, is_active: true }));
     const { error: sErr } = await supabase.from('class_schedules').insert(rows);
     if (sErr) {
       // Don't leave a class with no sessions behind: it would show in the list
@@ -211,7 +242,7 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
       await saveExtra('the removal of a class without sessions', supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id));
       return { ok: false, error: friendlyDbError(sErr) };
     }
-    logAudit({ action: 'class_created', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, days, startTime } });
+    logAudit({ action: 'class_created', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name: facts.name, days, startTime, instructor: teacher?.name } });
     // Member class list and any deep-link class page need to re-render or the
     // new session doesn't appear until the RSC cache expires.
     revalidatePath('/classes');
@@ -222,20 +253,17 @@ export async function createClass(_prev: CState, formData: FormData): Promise<CS
   redirect('/admin/classes');
 }
 
-// #4 — edit a class + its weekly schedule (owner/manager via RLS).
+// #4 — edit a class + one of its weekly sessions (owner/manager via RLS).
 export async function updateClass(_prev: CState, formData: FormData): Promise<CState> {
   const classId = String(formData.get('class_id') ?? '');
   const scheduleId = String(formData.get('schedule_id') ?? '');
-  const name = String(formData.get('name') ?? '').trim().slice(0, 80);
-  const category = String(formData.get('category') ?? '').trim().slice(0, 60) || null;
-  const capacity = boundedInt(formData.get('max_capacity'), 10_000);
-  const duration = boundedInt(formData.get('duration_minutes'), 1_440);
+  const facts = classFacts(formData);
   const dow = Number(formData.get('day_of_week') ?? -1);
   const startTime = String(formData.get('start_time') ?? '');
   const endTime = String(formData.get('end_time') ?? '');
   const room = String(formData.get('room') ?? '').trim().slice(0, 80) || null;
-  if (!classId) return { ok: false, error: 'Missing class.' };
-  if (!name) return { ok: false, error: 'Class name is required.' };
+  if (!classId || !scheduleId) return { ok: false, error: 'Missing class.' };
+  if (!facts.name) return { ok: false, error: 'Class name is required.' };
   if (Number.isNaN(dow) || dow < 0 || dow > 6) return { ok: false, error: 'Choose a day of week.' };
   if (!startTime || !endTime) return { ok: false, error: 'Set a start and end time.' };
   if (endTime <= startTime) return { ok: false, error: 'End time must be after the start time.' };
@@ -243,19 +271,38 @@ export async function updateClass(_prev: CState, formData: FormData): Promise<CS
     const { user, gym } = await requireStaff(MANAGER_ROLES);
     if (!gymHasFeature(gym, 'class_scheduling')) return { ok: false, error: upgradeMessage('class_scheduling') };
     const supabase = await createClient();
+    const teacher = await teacherFrom(formData, gym.id);
+    // Read before the times change: these people are told what they booked.
+    const seats = (await bookedSeats(supabase, gym.id, classId)).filter((s) => s.slot === scheduleId);
+
     const { error: cErr } = await supabase.from('classes')
-      .update({ name, category, max_capacity: capacity, duration_minutes: duration }).eq('id', classId).eq('gym_id', gym.id);
+      .update({ ...facts, ...(teacher && { instructor: teacher.name }) }).eq('id', classId).eq('gym_id', gym.id);
     if (cErr) return { ok: false, error: friendlyDbError(cErr) };
-    if (scheduleId) {
-      const { error: sErr } = await supabase.from('class_schedules')
-        .update({ day_of_week: dow, start_time: startTime, end_time: endTime, room }).eq('id', scheduleId).eq('gym_id', gym.id);
-      if (sErr) return { ok: false, error: friendlyDbError(sErr) };
-    } else {
-      const { error: sErr } = await supabase.from('class_schedules')
-        .insert({ gym_id: gym.id, class_id: classId, day_of_week: dow, start_time: startTime, end_time: endTime, room, is_active: true });
-      if (sErr) return { ok: false, error: friendlyDbError(sErr) };
+    const { error: sErr } = await supabase.from('class_schedules')
+      .update({ day_of_week: dow, start_time: startTime, end_time: endTime, room }).eq('id', scheduleId).eq('gym_id', gym.id);
+    if (sErr) return { ok: false, error: friendlyDbError(sErr) };
+    if (teacher) {
+      const { error: tErr } = await supabase.from('class_schedules')
+        .update({ instructor_id: teacher.id }).eq('class_id', classId).eq('gym_id', gym.id);
+      if (tErr) return { ok: false, error: friendlyDbError(tErr) };
     }
-    logAudit({ action: 'class_updated', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name, dow, startTime } });
+
+    // A place on a day the class no longer runs is no place. Going by the bookings
+    // rather than by what was just changed, so that saving again finishes the job if
+    // this part fails.
+    const lost = seats.filter((s) => new Date(`${s.date}T00:00:00Z`).getUTCDay() !== dow);
+    if (lost.length) {
+      const { error: bErr } = await supabase.from('class_bookings')
+        .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
+        .eq('gym_id', gym.id).eq('class_schedule_id', scheduleId).in('status', ['booked', 'waitlisted'])
+        .in('booking_date', [...new Set(lost.map((s) => s.date))]);
+      if (bErr) return { ok: false, error: 'The class has moved, but the bookings for its old day are still there. Save again to cancel them.' };
+      finishLater(tellCancelled(gym, lost, `It now runs on ${WEEKDAYS[dow]}s at ${fmt12Hr(startTime)}.`));
+    }
+    const kept = seats.filter((s) => !lost.includes(s) && s.time.slice(0, 5) !== startTime.slice(0, 5));
+    if (kept.length) finishLater(tellRetimed(gym, kept, startTime, room));
+
+    logAudit({ action: 'class_updated', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId, values: { name: facts.name, dow, startTime, ...(teacher && { instructor: teacher.name }) } });
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
   } catch (e) {
@@ -264,40 +311,39 @@ export async function updateClass(_prev: CState, formData: FormData): Promise<CS
   redirect('/admin/classes');
 }
 
-/** One member with a live seat on a class that is about to be deleted. */
-type CancelledSeat = {
+/** One member's place in a class session that is still to come. */
+type Seat = {
+  memberId: string;
   email: string;
   fullName: string | null;
   wantsEmail: boolean;
   className: string;
   instructor: string | null;
-  /** booking_date of the occurrence they hold. */
+  /** The weekly session it belongs to. */
+  slot: string;
+  /** Day of the session they hold. */
   date: string;
-  /** Schedule start_time (24h), or null if the row went missing. */
-  time: string | null;
+  /** Start of the session (24h). */
+  time: string;
   location: string | null;
 };
 
 /**
- * Everyone still holding a seat on this class, with the facts their
- * cancellation email needs.
+ * Everyone booked on this class, with what a message to them needs.
  *
  * MUST be called BEFORE the schedules are deleted:
  * class_bookings.class_schedule_id is ON DELETE CASCADE, so deleting them takes
  * every booking with it and the recipient list stops existing.
  *
- * Only 'booked' rows and only future occurrences — a waitlist place isn't a
- * booking to release, and "your class is cancelled" about last Tuesday's session
- * is noise. A member booked onto two weekdays of the same class gets one email
- * per cancelled session, because that is two sessions they planned around.
+ * Only 'booked' rows and only sessions still to come — a waitlist place isn't a
+ * booking to release, and "your class is cancelled" about this morning's session
+ * is noise. A member booked onto two weekdays of the same class is in here once
+ * per session, because that is two sessions they planned around.
  */
-async function cancelledSeats(supabase: Sb, gymId: string, classId: string): Promise<CancelledSeat[]> {
-  // Three reads to build a list nobody will be mailed from is not worth paying
-  // for on a delete.
-  if (!process.env.RESEND_API_KEY) return [];
+async function bookedSeats(supabase: Sb, gymId: string, classId: string): Promise<Seat[]> {
   const [{ data: cls }, { data: scheds }] = await loadAll([
     supabase.from('classes').select('name, instructor').eq('id', classId).eq('gym_id', gymId).maybeSingle(),
-    supabase.from('class_schedules').select('id, start_time, room').eq('class_id', classId).eq('gym_id', gymId),
+    supabase.from('class_schedules').select('id, day_of_week, start_time, room').eq('class_id', classId).eq('gym_id', gymId),
   ]);
   const schedById = new Map((scheds ?? []).map((s) => [s.id, s]));
   if (schedById.size === 0) return [];
@@ -316,25 +362,77 @@ async function cancelledSeats(supabase: Sb, gymId: string, classId: string): Pro
     .from('profiles').select('id, email, full_name, notification_email').in('id', ids));
   const byId = new Map((people ?? []).map((p) => [p.id, p]));
 
-  const seats: CancelledSeat[] = [];
-  for (const b of bookings ?? []) {
-    const person = b.member_id ? byId.get(b.member_id) : null;
-    const email = (person?.email ?? '').trim();
-    if (!email || !b.booking_date) continue;
-    const sched = b.class_schedule_id ? schedById.get(b.class_schedule_id) : null;
-    seats.push({
-      email,
+  const now = watNow();
+  return (bookings ?? []).flatMap((b) => {
+    const sched = b.class_schedule_id && schedById.get(b.class_schedule_id);
+    if (!sched || !b.member_id || !b.booking_date) return [];
+    // Today's session may have been and gone.
+    if (b.booking_date === watDateISO(now) && nextOccurrenceDate(now.getUTCDay(), sched.start_time, now) !== b.booking_date) return [];
+    const person = byId.get(b.member_id);
+    return [{
+      memberId: b.member_id,
+      email: (person?.email ?? '').trim(),
       fullName: person?.full_name ?? null,
       wantsEmail: person?.notification_email !== false,
       className: cls?.name ?? 'Class',
       instructor: cls?.instructor ?? null,
+      slot: sched.id,
       date: b.booking_date,
-      time: sched?.start_time ?? null,
-      location: sched?.room ?? null,
-    });
-  }
-  return seats;
+      time: sched.start_time,
+      location: sched.room ?? null,
+    }];
+  });
 }
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** Tell everyone booked, in the app and by email. Never throws: the timetable has
+ *  already changed. In slices, so a popular class doesn't fire eighty emails at once. */
+async function tellBooked(
+  gym: Gym, seats: Seat[],
+  notice: (seat: Seat) => { title: string; body: string },
+  mail: (seat: Seat) => Omit<Parameters<typeof sendGymEmail>[0], 'gym' | 'to'>,
+): Promise<void> {
+  try {
+    const admin = adminOrNull();
+    if (admin && seats.length) {
+      await saveExtra('the notices about a changed class', admin.from('notifications').insert(seats.map((s) => ({
+        gym_id: gym.id, user_id: s.memberId, type: 'class', channel: 'in_app', ...notice(s),
+      }))));
+    }
+    await inSlices(seats.filter((s) => s.email), 5, (s) => sendGymEmail({
+      gym, to: { email: s.email, fullName: s.fullName, wantsEmail: s.wantsEmail }, ...mail(s),
+    }));
+  } catch (e) {
+    console.error('[class] members could not be told that a class changed:', redactOperationalText((e as Error).message, 300));
+  }
+}
+
+const tellCancelled = (gym: Gym, seats: Seat[], reason: string | null) => tellBooked(gym, seats,
+  (s) => ({
+    title: `${s.className} is cancelled`,
+    body: `${gym.name} has cancelled ${s.className} on ${fmtDate(s.date)} at ${fmt12Hr(s.time)}, so your booking is released.${reason ? ` ${reason}` : ''}`,
+  }),
+  (s) => ({
+    ...MEMBER_TEMPLATES.classCancelled,
+    ...classCancelled({
+      gymName: gym.name, firstName: firstName(s.fullName), className: s.className, date: fmtDate(s.date), time: fmt12Hr(s.time),
+      instructor: s.instructor, location: s.location, reason, classesUrl: memberAppUrl(gym, '/classes'),
+    }),
+  }));
+
+const tellRetimed = (gym: Gym, seats: Seat[], startTime: string, room: string | null) => tellBooked(gym, seats,
+  (s) => ({
+    title: `${s.className} has a new time`,
+    body: `${s.className} on ${fmtDate(s.date)} now starts at ${fmt12Hr(startTime)} instead of ${fmt12Hr(s.time)}. You still have your place.`,
+  }),
+  (s) => ({
+    ...MEMBER_TEMPLATES.classRetimed,
+    ...classRetimed({
+      gymName: gym.name, firstName: firstName(s.fullName), className: s.className, date: fmtDate(s.date), time: fmt12Hr(startTime),
+      oldTime: fmt12Hr(s.time), location: room, classUrl: memberAppUrl(gym, `/classes/${s.slot}`),
+    }),
+  }));
 
 // #4 — remove a class and its schedules (owner/manager via RLS).
 export async function deleteClass(_prev: CState, formData: FormData): Promise<CState> {
@@ -351,9 +449,9 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
     //
     // If it can't be read, nothing is deleted yet and trying again costs a tap.
     // Going ahead would leave them turning up to a class nobody told them was off.
-    let seats: CancelledSeat[];
+    let seats: Seat[];
     try {
-      seats = await cancelledSeats(supabase, gym.id, classId);
+      seats = await bookedSeats(supabase, gym.id, classId);
     } catch (e) {
       return { ok: false, error: actionError(e, 'We couldn’t check who is booked on this class, so it hasn’t been removed. Please try again.') };
     }
@@ -362,38 +460,14 @@ export async function deleteClass(_prev: CState, formData: FormData): Promise<CS
     // of a class while a booking still points at one of its sessions.
     const { error: timetableError } = await supabase.from('class_schedules').delete().eq('class_id', classId).eq('gym_id', gym.id);
     if (timetableError) return { ok: false, error: friendlyDbError(timetableError) };
+    // Tell them now, even if the class itself turns out to stay behind: their
+    // bookings are gone, and trying again would find nobody to tell. No reason
+    // given: the form has nowhere to write one, and an invented one is worse.
+    finishLater(tellCancelled(gym, seats, null));
     const { error } = await supabase.from('classes').delete().eq('id', classId).eq('gym_id', gym.id);
     if (!error) logAudit({ action: 'class_deleted', table: 'classes', actorId: user.id, gymId: gym.id, recordId: classId });
     revalidatePath('/classes');
     revalidatePath('/classes/[id]', 'page');
-
-    // Now tell them, even if the class itself is still there: their bookings are
-    // gone, and trying again would find nobody to tell. Sliced so a popular class
-    // doesn't fire eighty sends at once and time the action out.
-    try {
-      const spec = MEMBER_TEMPLATES.classCancelled;
-      await inSlices(seats, 5, (seat) => sendGymEmail({
-        gym,
-        to: { email: seat.email, fullName: seat.fullName, wantsEmail: seat.wantsEmail },
-        template: spec.template,
-        category: spec.category,
-        ...classCancelled({
-          gymName: gym.name,
-          firstName: firstName(seat.fullName),
-          className: seat.className,
-          date: fmtDate(seat.date),
-          time: seat.time ? fmt12Hr(seat.time) : '',
-          instructor: seat.instructor,
-          location: seat.location,
-          // The delete form gives staff nowhere to write one, and an invented
-          // reason on a cancellation is worse than none.
-          reason: null,
-          classesUrl: memberAppUrl(gym, '/classes'),
-        }),
-      }));
-    } catch (e) {
-      console.error('[class] members could not be told that a class was cancelled:', redactOperationalText((e as Error).message, 300));
-    }
     if (error) return { ok: false, error: friendlyDbError(error) };
   } catch (e) {
     return { ok: false, error: actionError(e) };

@@ -26,30 +26,26 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   // One-time credentials from the most recent password reset.
   const [resetCreds, setResetCreds] = useState<{ name: string; email: string | null; password: string } | null>(null);
 
-  function changeRole(userId: string, role: string) {
-    setError(null); setBusyId(userId);
-    const fd = new FormData(); fd.set('user_id', userId); fd.set('role', role);
+  function change(userId: string, field: string, value: string, run: (fd: FormData) => Promise<StaffState>) {
+    setError(null); setDone(null); setBusyId(userId);
+    const fd = new FormData(); fd.set('user_id', userId); fd.set(field, value);
     start(async () => {
-      const r = await callAction(() => setStaffRole(INIT, fd));
-      if (!r.ok) setError(r.error); else router.refresh();
+      const r = await run(fd);
+      if (!r.ok) setError(r.error); else { setDone(r.message ?? null); router.refresh(); }
       setBusyId(null);
     });
   }
-  function toggleActive(userId: string, active: boolean) {
-    setError(null); setBusyId(userId);
-    const fd = new FormData(); fd.set('user_id', userId); fd.set('active', active ? 'true' : 'false');
-    start(async () => {
-      const r = await callAction(() => setStaffActive(INIT, fd));
-      if (!r.ok) setError(r.error); else router.refresh();
-      setBusyId(null);
-    });
-  }
+  const changeRole = (userId: string, role: string) =>
+    change(userId, 'role', role, (fd) => callAction(() => setStaffRole(INIT, fd)));
+  const setActive = (userId: string, active: boolean) =>
+    change(userId, 'active', String(active), (fd) => callAction(() => setStaffActive(INIT, fd)));
   function resetPassword(userId: string, name: string) {
-    setError(null); setBusyId(userId);
+    setError(null); setDone(null); setBusyId(userId);
     const fd = new FormData(); fd.set('user_id', userId);
     start(async () => {
       const r = await callAction(() => resetStaffPassword(INIT, fd));
@@ -63,6 +59,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
     <div className="panel">
       <div className="panel-h"><div><h2>Team</h2><div className="sub">Roles &amp; access · change a role, suspend or reset a password</div></div></div>
       {error && <p role="alert" className="act-fb err" style={{ marginBottom: 10 }}>{error}</p>}
+      {done && <p role="status" className="act-fb ok" style={{ marginBottom: 10 }}>{done}</p>}
 
       {resetCreds && (
         <div className="staff-creds" style={{ marginBottom: 12 }}>
@@ -111,7 +108,7 @@ export function StaffManager({ rows, currentUserId, roleLabels }: { rows: StaffR
                           <button type="button" className="gf-btn gf-btn-sm gf-btn-secondary" disabled={pending} onClick={() => resetPassword(r.id, r.name)} title="Generate a new temporary password">
                             <KeyRound size={13} strokeWidth={2} /> Reset password
                           </button>
-                          <button type="button" className={`gf-btn gf-btn-sm ${r.isActive ? 'gf-btn-secondary' : 'gf-btn-primary'}`} disabled={pending} onClick={() => toggleActive(r.id, !r.isActive)}>
+                          <button type="button" className={`gf-btn gf-btn-sm ${r.isActive ? 'gf-btn-secondary' : 'gf-btn-primary'}`} disabled={pending} onClick={() => setActive(r.id, !r.isActive)}>
                             <Power size={13} strokeWidth={2} /> {rowBusy ? '…' : r.isActive ? 'Suspend' : 'Reactivate'}
                           </button>
                         </div>

@@ -7,14 +7,16 @@ import {
 } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
-import { load, loadAll } from '@/lib/load';
+import { loadAll } from '@/lib/load';
 import { fmtNaira, fmtDate, daysLeft, watDateISO, figureFit } from '@/lib/format';
 import { MemberActions } from '@/components/admin/member-actions';
 import { FreezeActions } from '@/components/admin/freeze-actions';
 import { AutoRenewAction } from '@/components/admin/auto-renew-action';
-import { TrainerAssign, type TrainerOption } from '@/components/admin/trainer-assign';
-import { paymentAmounts, paymentStatusLabel, type RefundAwarePayment } from '@/lib/payment-display';
-import { notOverYet } from '@/lib/trainer-package';
+import { TrainerAssign } from '@/components/admin/trainer-assign';
+import { memberSpend } from '@/lib/member-spend';
+import { paymentAmounts, paymentBought, paymentReference, paymentStatusLabel, periodText, type RefundAwarePayment } from '@/lib/payment-display';
+import { soldAs } from '@/lib/plan-addon';
+import { gymTrainers, trainerTime } from '@/lib/trainer-time';
 import { checkInMethodLabel, paymentMethodLabel } from '@/lib/method-labels';
 
 export const metadata = { title: 'Member' };
@@ -68,22 +70,29 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   ]);
   if (!profile || !link) notFound();
 
-  const [{ data: subs }, { data: payments }, { data: checkIns }, { data: plans }, { count: visitCount }, { data: match }] = await loadAll([
+  const [[{ data: subs }, { data: payments, count: paymentCount }, { data: checkIns }, { data: plans }, { count: visitCount }], trainer, spend] = await Promise.all([loadAll([
     // Narrowed from select('*') to the columns consumed below — including the
     // fields handed to FreezeActions/AutoRenewAction (subs) — see each render site.
-    supabase.from('member_subscriptions').select('id, status, start_date, end_date, plan_id, payment_method, auto_debit_enabled, paystack_subscription_code, paused_at, pause_reason, pause_start, pause_end, trainer_addon').eq('gym_id', gym.id).eq('member_id', id).order('end_date', { ascending: false }),
-    supabase.from('payments').select('id, amount, refunded_amount, status, payment_status, payment_date, created_at, paystack_reference, plan_id, payment_method').eq('gym_id', gym.id).eq('member_id', id).order('payment_date', { ascending: false }).limit(100),
+    supabase.from('member_subscriptions').select('id, status, start_date, end_date, plan_id, payment_method, auto_debit_enabled, paystack_subscription_code, paused_at, pause_reason, pause_start, pause_end').eq('gym_id', gym.id).eq('member_id', id).order('end_date', { ascending: false }),
+    supabase.from('payments').select('id, amount, refunded_amount, status, payment_status, payment_date, created_at, paystack_reference, plan_id, payment_method, metadata', { count: 'exact' }).eq('gym_id', gym.id).eq('member_id', id).order('payment_date', { ascending: false }).limit(100),
     supabase.from('check_ins').select('id, status, checked_in_at, checked_out_at, check_in_method').eq('gym_id', gym.id).eq('member_id', id).order('checked_in_at', { ascending: false }).limit(60),
-    supabase.from('membership_plans').select('id, name, price').eq('gym_id', gym.id),
+    // Every plan names an old payment; only the ones still sold can be bought.
+    supabase.from('membership_plans').select('id, name, price, is_active, trainer_addon_enabled, trainer_addon_price').eq('gym_id', gym.id).order('price', { ascending: true }),
     supabase.from('check_ins').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id).eq('member_id', id),
-    // The trainer they are matched with now. The status stays 'active' after the
-    // last day, so the date decides.
-    supabase.from('instructor_subscriptions').select('instructor_id, end_date').eq('gym_id', gym.id).eq('member_id', id).eq('status', 'active')
-      .or(notOverYet()).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-  ]);
+  ]), trainerTime(supabase, gym.id, id),
+  // Of every payment, not only the ones listed below: someone who buys day passes
+  // has more than 100 before the year is over.
+  memberSpend(supabase, id, gym.id)]);
+  // The names are only needed to choose someone.
+  const trainers = trainer ? await gymTrainers(gym.id) : [];
 
   const planById = new Map((plans ?? []).map((p) => [p.id, p]));
+  const onSale = (plans ?? []).filter((p) => p.is_active === true).map((p) => ({
+    id: p.id, name: p.name ?? 'Plan', price: Number(p.price ?? 0),
+    trainer_addon_enabled: p.trainer_addon_enabled, trainer_addon_price: p.trainer_addon_price,
+  }));
   const pays = payments ?? [];
+  const paid = paymentCount ?? pays.length;
   const cins = checkIns ?? [];
   const subList = subs ?? [];
 
@@ -110,24 +119,6 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
     : displayState === 'freeze_pending' ? ['gf-badge-warning', 'Freeze pending']
     : activeSub ? ['gf-badge-danger', 'Expired'] : ['gf-badge', 'No plan'];
 
-  // Private-trainer add-on: only members with trainer time left get the assign
-  // panel, so the roster read is skipped entirely for everyone else. The time
-  // comes with the membership running now, or is still left from the payment
-  // before it. Once both are over there is nothing to match them for.
-  const hasTrainerTime = Boolean(match) || (Boolean(activeSub?.trainer_addon) && displayState !== 'expired');
-  let trainerOptions: TrainerOption[] = [];
-  if (hasTrainerTime) {
-    const { data: coachLinks } = await load(
-      supabase.from('gym_staff_links').select('user_id').eq('gym_id', gym.id).eq('role', 'instructor').eq('is_active', true));
-    const coachIds = (coachLinks ?? []).map((c) => c.user_id).filter(Boolean) as string[];
-    const { data: coachProfiles } = coachIds.length
-      ? await load(supabase.from('profiles').select('id, full_name, email').in('id', coachIds))
-      : { data: [] as { id: string; full_name: string | null; email: string | null }[] };
-    trainerOptions = (coachProfiles ?? []).map((c) => ({ id: c.id, name: c.full_name || c.email || 'Instructor' }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  const totalSpent = pays.filter((p) => PAID.has(String(p.status ?? p.payment_status ?? '').toLowerCase())).reduce((s, p) => s + paymentAmounts(p).net, 0);
   const visits = visitCount ?? cins.length;
   // profiles.member_id is generated from the UUID (32 hex chars), which made a
   // wall of characters in the header. Show the short form; the full ID is in
@@ -136,9 +127,9 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
   const memberNo = `#${memberIdFull.slice(0, 8)}`;
 
   const STATS = [
-    { icon: Wallet, fg: '#11d18b', bg: '#11d18b1f', val: fmtNaira(totalSpent), lbl: 'Net spent' },
+    { icon: Wallet, fg: '#11d18b', bg: '#11d18b1f', val: fmtNaira(spend.total), lbl: 'Net spent' },
     { icon: Activity, fg: '#4080ff', bg: '#4080ff1f', val: String(visits), lbl: 'Total visits' },
-    { icon: CreditCard, fg: '#c6f24e', bg: '#c6f24e24', val: String(pays.length), lbl: 'Payments' },
+    { icon: CreditCard, fg: '#c6f24e', bg: '#c6f24e24', val: String(paid), lbl: 'Payments' },
     { icon: CalendarDays, fg: '#ffb020', bg: '#ffb0201f', val: link.joined_at ? fmtDate(link.joined_at) : '—', lbl: 'Member since' },
   ];
 
@@ -191,7 +182,8 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         memberId={id}
         isActive={Boolean(link.is_active)}
         checkedIn={checkedIn}
-        plans={(plans ?? []).map((p) => ({ id: p.id, name: p.name ?? 'Plan', price: Number(p.price ?? 0) }))}
+        plans={onSale}
+        currentPlan={onSale.find((p) => p.id === activeSub?.plan_id)?.id ?? null}
       />
 
       <FreezeActions
@@ -208,9 +200,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         on={Boolean(activeSub?.auto_debit_enabled && activeSub?.paystack_subscription_code)}
       />
 
-      {hasTrainerTime && (
-        <TrainerAssign memberId={id} instructors={trainerOptions} currentId={match?.instructor_id ?? null} until={match?.end_date ?? null} />
-      )}
+      {trainer && <TrainerAssign memberId={id} time={trainer} trainers={trainers} />}
 
       <div className="md-grid">
         <div className="md-col">
@@ -224,7 +214,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
                 </div>
                 <div className="md-sub-rows">
                   <div><span>Start</span><b>{fmtDate(activeSub.start_date)}</b></div>
-                  <div><span>{activeSub.auto_debit_enabled ? 'Renews' : 'Ends'}</span><b>{fmtDate(activeSub.end_date)}</b></div>
+                  <div><span>{activeSub.auto_debit_enabled && activeSub.status !== 'past_due' ? 'Renews' : 'Ends'}</span><b>{fmtDate(activeSub.end_date)}</b></div>
                   {booked && <div><span>Freeze booked</span><b>{fmtDate(booked.start)} to {fmtDate(booked.end)}</b></div>}
                   <div><span>Payment method</span><b>{paymentMethodLabel(activeSub.payment_method, '—')}</b></div>
                   <div><span>Auto-debit</span><b>{activeSub.auto_debit_enabled ? 'On' : 'Off'}</b></div>
@@ -259,30 +249,34 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
 
         <div className="md-col">
           <div className="panel">
-            <div className="panel-h"><h2>Payment history</h2><span className="sub">{pays.length} payment{pays.length === 1 ? '' : 's'} · {fmtNaira(totalSpent)} net collected</span></div>
+            <div className="panel-h"><h2>Payment history</h2><span className="sub">{paid} payment{paid === 1 ? '' : 's'} · {fmtNaira(spend.total)} net collected</span></div>
             {pays.length ? (
-              // .tbl-scroll: without it the table stretches the page sideways
-              // on phones (same fix as the dashboard Members table).
-              <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
-              <table className="tbl">
-                <thead><tr><th>Date</th><th>Plan</th><th>Method</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
-                <tbody>
-                  {pays.map((p) => {
-                    const badge = payBadge(p);
-                    const amounts = paymentAmounts(p);
-                    return (
-                      <tr key={p.id}>
-                        <td><div className="cell-2"><strong>{fmtDate(p.payment_date ?? p.created_at)}</strong><small title={p.paystack_reference ?? undefined}>{p.paystack_reference ?? '—'}</small></div></td>
-                        <td>{p.plan_id ? planById.get(p.plan_id)?.name ?? '—' : '—'}</td>
-                        <td style={{ color: 'var(--gf-text-secondary)' }}>{paymentMethodLabel(p.payment_method, '—')}</td>
-                        <td><span className={`gf-badge ${badge[0]}`}>{badge[1]}</span></td>
-                        <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2" style={{ alignItems: 'flex-end' }}><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded</small>}</div></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              </div>
+              <ul className="ci-list">
+                {pays.map((p) => {
+                  const badge = payBadge(p);
+                  const amounts = paymentAmounts(p);
+                  const plan = p.plan_id ? planById.get(p.plan_id)?.name : null;
+                  const bought = paymentBought(p.metadata);
+                  const reference = paymentReference(p);
+                  return (
+                    <li className="ci-item" key={p.id}>
+                      <span className="ci-ic"><CreditCard strokeWidth={1.8} size={16} /></span>
+                      <div className="ci-m">
+                        <strong>{plan ? soldAs(plan, bought?.withTrainer ?? false) : 'Payment'}</strong>
+                        <small>{fmtDate(p.payment_date ?? p.created_at)} · {paymentMethodLabel(p.payment_method, 'Method not recorded')}</small>
+                        {bought && amounts.refundState !== 'full' && <small>Covers {periodText(bought.from, bought.until)}</small>}
+                        {reference && <small>Ref: {reference}</small>}
+                      </div>
+                      <div className="ci-sum">
+                        <strong className="naira">{fmtNaira(amounts.net)}</strong>
+                        <span className={`gf-badge ${badge[0]}`}>{badge[1]}</span>
+                        {amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} back</small>}
+                      </div>
+                    </li>
+                  );
+                })}
+                {paid > pays.length && <li className="md-sub-hist">Showing the latest {pays.length} of {paid}</li>}
+              </ul>
             ) : (
               <div className="empty sm"><div className="eic"><CreditCard strokeWidth={1.6} /></div><h2>No payments yet</h2><p>Payments show here once this member is billed.</p></div>
             )}

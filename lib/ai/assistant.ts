@@ -4,6 +4,7 @@ import { chat } from './chat';
 import { isUnavailable, recordUsage, resolveAi } from './settings';
 import type { ChatMessage, ToolSpec } from './types';
 import { gymCanUse } from '@/lib/entitlements';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 import { gymFacts, membershipSnapshot, planOptions, upcomingClasses, visitState } from '@/lib/whatsapp/membership';
 import type { WhatsAppGym, WhatsAppGymSettings } from '@/lib/whatsapp/settings';
 import type { Database } from '@/lib/database.types';
@@ -238,7 +239,9 @@ async function lookUp(
   switch (name) {
     case 'get_membership': {
       if (!params.memberId) return { error: 'Not signed in — no membership is visible.' };
-      const snap = await membershipSnapshot(admin, params.memberId, params.gym.id);
+      const [snap, trainer] = await Promise.all([
+        membershipSnapshot(admin, params.memberId, params.gym.id), trainerTimeExtra(admin, params.gym.id, params.memberId),
+      ]);
       return snap.endDate
         ? {
             active: snap.active,
@@ -249,6 +252,7 @@ async function lookUp(
             in_grace_period: snap.inGracePeriod,
             renews_automatically: snap.autoRenews,
             freeze: snap.freeze && { what: FREEZE_MEANS[snap.freeze.state], from: snap.freeze.from, back_on: snap.freeze.until },
+            private_trainer: trainer && trainerLine(trainer),
           }
         : { active: false, note: 'No membership on record at this gym.' };
     }

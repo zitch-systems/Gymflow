@@ -111,9 +111,8 @@ export function authFailure(error: unknown): Response {
  * Its own code on purpose: the 401s below mean "refresh the token or sign in
  * again" and the other 403s mean "wrong account", but this one is neither —
  * the member and their token are fine, the gym's plan is what's missing, and
- * nothing the member does on the phone changes it. The app has no wall to
- * render (that's app/(member)/layout.tsx's FeatureLockWall, web only); it turns
- * any non-2xx into an ApiError carrying `error` and shows that sentence
+ * nothing the member does on the phone changes it. The app turns any non-2xx
+ * into an ApiError carrying `error` and shows that sentence
  * (mobile/src/api/client.ts), so the copy has to read like something a member
  * can act on — hence memberLockedMessage, not upgradeMessage.
  */
@@ -194,12 +193,9 @@ export async function requireApiMember(
   }
   if (!gym) return { ok: false, res: json({ error: 'Your gym could not be loaded.', code: 'no_gym' }, 403) };
 
-  // Starter is the gym's own admin portal only — the member app is a Growth
-  // surface (lib/entitlements.ts). app/(member)/layout.tsx walls the web PWA,
-  // but a layout is chrome and chrome never runs for a route handler: without
-  // this, every /api/app/* endpoint served the full member experience to a gym
-  // whose own browser PWA shows the lock wall. Same member, same account,
-  // opposite answers depending on the door. This is the one gate they share.
+  // The member app is a Growth surface (lib/entitlements.ts). Members of a gym on
+  // Starter pay and see their receipts on the web; the app itself comes with
+  // Growth. This is the one gate every /api/app/* endpoint shares.
   //
   // gymCanUse, not gymHasFeature: gyms that existed before the repositioning
   // carry legacy_full_access and keep the app whatever tier they're on, so only
@@ -207,10 +203,10 @@ export async function requireApiMember(
   // above embeds GYM_COLUMNS, which includes legacy_full_access, so that column
   // is on the row even though lib/database.types.ts hasn't been regenerated.
   if (!gymCanUse(gym, 'member_app')) {
-    // The lock wall on the gym's own site has a switch for this. Here there is
-    // only the sentence, so it says where to go, if that wall is what they get
-    // there. A suspended gym shows another one, and the site opens the gym they
-    // joined last (requireMember() in lib/auth/dal.ts).
+    // Their profile on the gym's own site has a switch for this. Here there is
+    // only the sentence, so it says where to go, if the site lets them get there: a
+    // suspended gym shows a wall, and the site opens the gym they joined last
+    // (requireMember() in lib/auth/dal.ts).
     try {
       const [charged, newest] = await Promise.all([
         chargedMembership(supabase, user.id, gym.id),

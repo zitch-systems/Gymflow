@@ -15,15 +15,16 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ ...memory.client, auth: { getUser: async () => ({ data: { user: { id: 'ada' } }, error: null }) } }),
 }));
 vi.mock('@/lib/auth/dal', () => ({
-  requireMember: async () => ({ user: { id: 'ada' }, gym: who.gym }),
+  requireMember: async () => ({ user: { id: 'ada' }, gym: who.gym, link: { joined_at: null } }),
+  getProfile: async () => ({ full_name: 'Ada' }),
   requireStaff: async () => ({ user: { id: 'owner' }, gym: who.gym, role: 'gym_owner' }),
   requirePlatformAdmin: async () => ({ id: 'operator' }),
   getGymBillingStatus: async () => who.billing,
 }));
 vi.mock('@/lib/auth/actions', () => ({ signOut: vi.fn() }));
-vi.mock('@/lib/actions/platform-billing', () => ({ startPlatformSubscription: vi.fn(), cancelPlatformSubscription: vi.fn() }));
+vi.mock('@/lib/actions/platform-billing', () => ({ startPlatformSubscription: vi.fn(), cancelPlatformSubscription: vi.fn(), changePlatformCard: vi.fn() }));
 vi.mock('@/lib/actions/platform-gym', () => ({ setGymStatus: vi.fn(), extendGymTrial: vi.fn(), setGymSubscription: vi.fn(), setGymCommission: vi.fn() }));
-vi.mock('@/lib/actions/member-billing', () => ({ cancelAutoRenewSelf: vi.fn() }));
+vi.mock('@/lib/actions/member-billing', () => ({ cancelAutoRenewSelf: vi.fn(), changeAutoRenewCard: vi.fn() }));
 vi.mock('@/lib/actions/onboard', () => ({ provisionGym: vi.fn() }));
 /** The emails GymFlow has sent to owners. */
 const sent = vi.hoisted(() => ({ mails: [] as import('@/lib/email/layout').EmailContent[] }));
@@ -44,10 +45,14 @@ vi.mock('@/lib/use-server-action', async (original) => {
     return [answered.state ?? state, action, pending];
   } };
 });
+vi.mock('next/navigation', async (original) => ({
+  ...await original<typeof import('next/navigation')>(),
+  useRouter: () => ({ refresh() {} }), usePathname: () => '/dashboard/profile',
+}));
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => React.createElement('a', null, children) }));
 
 const AdminBilling = (await import('@/app/(admin)/admin/billing/page')).default;
-const MemberLayout = (await import('@/app/(member)/layout')).default;
+const MemberProfile = (await import('@/app/(member)/dashboard/profile/page')).default;
 const SuperOnboard = (await import('@/app/(superadmin)/superadmin/onboard/page')).default;
 const SuperGymDetail = (await import('@/app/(superadmin)/superadmin/gyms/[id]/page')).default;
 const { BillingWall } = await import('@/components/admin/billing-wall');
@@ -201,16 +206,16 @@ describe('a member whose gym’s trial is over', () => {
     auto_debit_enabled: false, paystack_subscription_code: null, ...more,
   });
   const charged = { auto_debit_enabled: true, paystack_subscription_code: 'SUB_1' };
-  const open = async () => renderToStaticMarkup(await MemberLayout({ children: 'the member app' }));
+  const open = async () => renderToStaticMarkup(await MemberProfile());
 
   beforeEach(() => { who.gym = { id: 'gym', name: 'Iron Temple', status: 'active', subscription_plan: 'starter', legacy_full_access: false }; });
 
-  it('is told to ask the gym, and not that the gym never had the app', async () => {
+  // Paying is on every plan. Check-in and classes went with Growth.
+  it('still reaches their membership and payments, and nothing the plan leaves out', async () => {
     const page = text(await open());
-    expect(page).toContain('The member app isn’t available');
-    expect(page).toContain('contact the gym directly');
-    expect(page).not.toContain('hasn’t turned this on');
-    expect(page).not.toContain('the member app ');
+    expect(page).toContain('Wallet & billing');
+    expect(page).not.toContain('My check-in code');
+    expect(page).not.toContain('Classes & bookings');
   });
 
   // Staff can't do it for them: their console is locked as well.
@@ -243,12 +248,11 @@ describe('a member whose gym’s trial is over', () => {
     memory.tables.member_subscriptions = [row];
     const page = await open();
     expect(text(page)).not.toContain('Auto-renew');
-    expect(page).not.toContain('class="group"');
   });
 
   it('gets "try again" when we can’t tell whether they are being charged', async () => {
     memory.fail('member_subscriptions');
-    await expect(open()).rejects.toThrow('could not read the data');
+    await expect(open()).rejects.toThrow('could not be loaded');
   });
 
   // It has no screen for this: it shows the sentence it is answered with.

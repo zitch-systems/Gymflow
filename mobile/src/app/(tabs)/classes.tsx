@@ -87,6 +87,7 @@ export default function ClassesScreen() {
   if (error && !data) return <Screen refreshing={refreshing} onRefresh={refresh}><ErrorState message={error} onRetry={refresh} /></Screen>;
   if (!data) return <Screen><EmptyState title="No timetable yet" /></Screen>;
 
+  const canBook = data.can_book !== false;
   const daySlots = data.schedule.filter((s) => s.day_of_week === activeDow);
   const bookedDows = new Set(data.schedule
     .filter((slot) => bookingForSlot(slot, data.bookings))
@@ -97,7 +98,9 @@ export default function ClassesScreen() {
     <Screen refreshing={refreshing} onRefresh={refresh}>
       {stale ? <StaleDataNotice lastRefreshedAt={lastRefreshedAt} offline={offline} onRetry={refresh} refreshing={refreshing} /> : null}
       <Title>Classes</Title>
-      <Body tone="secondary" style={{ marginTop: space.sm }}>Choose a day to see its next available classes.</Body>
+      <Body tone="secondary" style={{ marginTop: space.sm }}>
+        {canBook ? 'Choose a day to see its next available classes.' : 'Choose a day to see its classes. To join one, ask at the front desk.'}
+      </Body>
 
       <View style={styles.tabs}>
         <TabButton label="Schedule" active={tab === 'schedule'} onPress={() => setTab('schedule')} />
@@ -145,13 +148,15 @@ export default function ClassesScreen() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Body weight="700" numberOfLines={1}>{s.name}</Body>
                     <Body tone="secondary" size={12} numberOfLines={1}>
-                      {s.instructor ?? 'TBA'}{s.room ? ` · ${s.room}` : ''}{s.duration_minutes ? ` · ${s.duration_minutes}m` : ''}
+                      {[s.instructor, s.room, s.duration_minutes && `${s.duration_minutes}m`].filter(Boolean).join(' · ')}
                     </Body>
                     <Body tone="brand" size={12} style={{ marginTop: 4 }}>Next: {shortDate(s.next_date)}</Body>
                   </View>
                   {booking
                     ? <Badge label={booking.status === 'waitlisted' ? 'Waitlist' : 'Booked'} tone={booking.status === 'waitlisted' ? 'warning' : 'success'} />
-                    : <Button label="Book" size="sm" onPress={() => void book(s.id)} loading={pending === s.id} disabled={pending !== null} style={{ paddingHorizontal: space.md }} />}
+                    : canBook
+                      ? <Button label="Book" size="sm" onPress={() => void book(s.id)} loading={pending === s.id} disabled={pending !== null} style={{ paddingHorizontal: space.md }} />
+                      : null}
                 </Card>
               );
             })
@@ -161,8 +166,8 @@ export default function ClassesScreen() {
         data.bookings.length === 0 ? (
           <EmptyState
             title="No bookings yet"
-            message="Browse the schedule and reserve your spot."
-            action={<Button label="Browse classes" onPress={() => setTab('schedule')} />}
+            message={canBook ? 'Browse the schedule and reserve your spot.' : 'To join a class, ask at the front desk.'}
+            action={<Button label={canBook ? 'Browse classes' : 'See the schedule'} onPress={() => setTab('schedule')} />}
           />
         ) : (
           data.bookings.map((b) => {

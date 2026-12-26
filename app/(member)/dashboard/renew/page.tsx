@@ -38,7 +38,9 @@ export default async function RenewPage() {
         ? `Your ${curPlan ?? 'membership'} is frozen. A payment adds another period after your current term.`
         : displayState === 'freeze_pending'
           ? `Your ${curPlan ?? 'membership'} ends ${endsInPhrase(daysUntilDate(sub!.end_date))}, and the gym is deciding on your freeze. A payment adds another period after that.`
-          : `Pick a plan to start training at ${gym.name}.`;
+          : sub?.end_date
+            ? `Your ${curPlan ?? 'membership'} ended on ${fmtDate(sub.end_date)}. Pick a plan to keep training at ${gym.name}.`
+            : `Pick a plan to start training at ${gym.name}.`;
 
   return (
     <section className="view on" data-v="renew">

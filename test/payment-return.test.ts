@@ -36,6 +36,19 @@ describe('verifyTransaction failure classification', () => {
   });
 });
 
+describe('which plan a verified payment was for', () => {
+  const details = { plan_code: 'PLN_x', amount: 100, interval: 'monthly', currency: 'NGN' };
+  it.each([
+    ['the details next to the code', { plan: 'PLN_x', plan_object: details }, details],
+    ['the code alone', { plan: 'PLN_x', plan_object: {} }, { plan_code: 'PLN_x' }],
+    ['the details in the place of the code', { plan: details }, details],
+    ['no plan', { plan: null, plan_object: {} }, null],
+  ])('is read from %s', async (_what, plan, read) => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: true, data: { status: 'success', reference: 'r', amount: 100, currency: 'NGN', ...plan } })));
+    expect(await verifyTransaction('r')).toMatchObject({ ok: true, memberEventData: { plan: read } });
+  });
+});
+
 describe('unpaidOutcome', () => {
   it('never shows provider error text and never calls an unverifiable payment failed', () => {
     const o = unpaidOutcome({ ok: false, error: 'PAYSTACK_SECRET_KEY is not set', definiteFailure: false }, 'membership');

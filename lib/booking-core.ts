@@ -47,6 +47,10 @@ function one<T>(v: T | T[] | null | undefined): T | null {
   return Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
 }
 
+/** "Spin on 28 Dec 2026 at 6:00 PM", for the notices in the app. */
+const sessionName = (name: string | null | undefined, date: string, start: string | null | undefined) =>
+  `${name ?? 'your class'} on ${fmtDate(date)}${start ? ` at ${fmt12Hr(start)}` : ''}`;
+
 // Which date this slot next runs on. Shared with the class-detail page via
 // lib/class-dates.ts — when the two had their own copies they disagreed about a
 // slot whose time had passed, and a booked member was shown "Book your spot".
@@ -117,9 +121,10 @@ export async function bookClassCore(supabase: Sb, memberId: string, gym: GymRow,
     if (!committed) return { ok: false, error: 'Your booking could not be confirmed. Please try again.' };
     const waitlisted = committed.status === 'waitlisted';
 
+    const session = sessionName(cls?.name, bookingDate, sched.start_time);
     const body = waitlisted
-      ? `This class is full — you’re on the waitlist for ${bookingDate}. We’ll let you know if a spot opens.`
-      : `You're booked in for ${bookingDate}.`;
+      ? `${session} is full, so you’re on the waitlist. We’ll let you know if a spot opens.`
+      : `You’re booked in for ${session}.`;
     const { error: nErr } = await supabase.from('notifications').insert({
       gym_id: gym.id, user_id: memberId, type: 'class', channel: 'in_app',
       title: waitlisted ? 'Added to waitlist' : 'Class booked', body,
@@ -236,9 +241,11 @@ export async function cancelBookingCore(supabase: Sb, memberId: string, bookingI
         }
         if (next) {
           if (casRow?.status === 'booked' && next.member_id) {
+            const sched = one(row.class_schedules);
+            const cls = one(sched?.classes);
             await saveExtra('the notice “A spot opened up”', admin.from('notifications').insert({
               gym_id: row.gym_id, user_id: next.member_id, type: 'class', channel: 'in_app',
-              title: 'A spot opened up', body: `Good news — a spot opened and you’re now booked in for ${row.booking_date}.`,
+              title: 'A spot opened up', body: `Good news: someone cancelled, so you’re now booked in for ${sessionName(cls?.name, row.booking_date, sched?.start_time)}.`,
             }));
             // The most time-critical mail on the platform. This member last heard
             // "you're on the waitlist", has planned their day around not going,
@@ -256,8 +263,6 @@ export async function cancelBookingCore(supabase: Sb, memberId: string, bookingI
                 const gym = one(row.gyms) as unknown as EmailGym | null;
                 const email = (promoted?.email ?? '').trim();
                 if (email && gym) {
-                  const sched = one(row.class_schedules);
-                  const cls = one(sched?.classes);
                   const spec = MEMBER_TEMPLATES.classPromoted;
                   await sendGymEmail({
                     gym,

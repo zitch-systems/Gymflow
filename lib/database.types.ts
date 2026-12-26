@@ -2390,6 +2390,7 @@ export type Database = {
           revoked_at: string | null
           revoked_days: number
           subscription_id: string
+          with_trainer: boolean
         }
         ComputedFields: never
         Insert: {
@@ -2405,6 +2406,7 @@ export type Database = {
           revoked_at?: string | null
           revoked_days?: number
           subscription_id: string
+          with_trainer?: boolean
         }
         Update: {
           amount_kobo?: number
@@ -2419,6 +2421,7 @@ export type Database = {
           revoked_at?: string | null
           revoked_days?: number
           subscription_id?: string
+          with_trainer?: boolean
         }
         Relationships: [
           {
@@ -3462,6 +3465,7 @@ export type Database = {
           plan_id: string | null
           reason: string
           receipt_number: string
+          with_trainer: boolean
         }
         ComputedFields: never
         Insert: {
@@ -3479,6 +3483,7 @@ export type Database = {
           plan_id?: string | null
           reason: string
           receipt_number: string
+          with_trainer?: boolean
         }
         Update: {
           actor_id?: string
@@ -3495,6 +3500,7 @@ export type Database = {
           plan_id?: string | null
           reason?: string
           receipt_number?: string
+          with_trainer?: boolean
         }
         Relationships: [
           {
@@ -4336,6 +4342,21 @@ export type Database = {
       gym_reporting_summary: { Args: { p_gym_id: string }; Returns: Json }
       is_gym_member: { Args: { _gym_id: string }; Returns: boolean }
       is_gym_owner: { Args: { _gym_id: string }; Returns: boolean }
+      match_member_trainer: {
+        Args: { p_gym_id: string; p_instructor_id?: string; p_member_id: string }
+        Returns: Json
+      }
+      member_trainer_time: {
+        Args: { p_gym_id: string; p_member_id?: string }
+        Returns: {
+          ends_on: string
+          matched_until: string
+          member_id: string
+          starts_on: string
+          trainer_id: string
+          trainer_name: string
+        }[]
+      }
       plan_after_trial: { Args: { p_gym_id: string }; Returns: string }
       platform_commission_by_gym: {
         Args: { p_from?: string; p_to?: string }
@@ -4404,6 +4425,7 @@ export type Database = {
           p_plan_id: string
           p_reason: string
           p_receipt: string
+          p_trainer?: boolean
         }
         Returns: Json
       }

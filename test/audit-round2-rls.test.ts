@@ -158,6 +158,57 @@ describe('staff role scoping (audit round 2)', () => {
     });
   });
 
+  // Until 20261226120000 being named on a class was enough, whether or not they still
+  // worked at the gym.
+  describe('whoever teaches a class', () => {
+    const teach = (uid: string) => asSuperuser((c) => c.query(`update public.class_schedules set instructor_id = $2 where id = $1`, [SCHEDULE, uid]));
+    const mark = (c: PoolClient) => writes(c, `update public.class_bookings set status = 'attended' where id = $1`, [BOOKING]);
+    const sees = (c: PoolClient) => count(c, `select 1 from public.class_bookings where id = $1`, [BOOKING]);
+    beforeAll(() => teach(INSTRUCTOR_A));
+    afterAll(() => teach(MANAGER_A));
+
+    it('can mark who came', async () => {
+      await as(INSTRUCTOR_A, async (c) => {
+        expect(await sees(c)).toBe(1);
+        expect(await mark(c)).toBe(1);
+      });
+    });
+
+    it('can’t any more once they have left, even as a member there who works at another gym', async () => {
+      const works = (active: boolean) => asSuperuser((c) => c.query(`update public.gym_staff_links set is_active = $3 where gym_id = $1 and user_id = $2`, [IDS.gymA, INSTRUCTOR_A, active]));
+      await works(false);
+      await asSuperuser(async (c) => {
+        await c.query(`insert into public.gym_member_links (gym_id, user_id, is_active) values ($1, $2, true)`, [IDS.gymA, INSTRUCTOR_A]);
+        await c.query(`insert into public.gym_staff_links (gym_id, user_id, role, is_active) values ($1, $2, 'instructor', true)`, [IDS.gymB, INSTRUCTOR_A]);
+      });
+      try {
+        await as(INSTRUCTOR_A, async (c) => {
+          expect(await count(c, `select 1 from public.class_schedules where id = $1`, [SCHEDULE])).toBe(1);
+          expect(await sees(c)).toBe(0);
+          expect(await mark(c)).toBe(0);
+        });
+      } finally {
+        await asSuperuser(async (c) => {
+          await c.query(`delete from public.gym_member_links where gym_id = $1 and user_id = $2`, [IDS.gymA, INSTRUCTOR_A]);
+          await c.query(`delete from public.gym_staff_links where gym_id = $1 and user_id = $2`, [IDS.gymB, INSTRUCTOR_A]);
+        });
+        await works(true);
+      }
+    });
+
+    it('can have their account erased, which leaves the class without one', async () => {
+      await asSuperuser(async (c) => {
+        await c.query('begin');
+        try {
+          await c.query(`delete from auth.users where id = $1`, [INSTRUCTOR_A]);
+          expect((await c.query(`select instructor_id from public.class_schedules where id = $1`, [SCHEDULE])).rows).toEqual([{ instructor_id: null }]);
+        } finally {
+          await c.query('rollback');
+        }
+      });
+    });
+  });
+
   describe('front desk', () => {
     it('keeps the operations it runs from the console', async () => {
       await as(FRONT_DESK_A, async (c) => {

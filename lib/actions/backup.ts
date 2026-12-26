@@ -82,7 +82,7 @@ export async function runBackupNow(_prev: BackupState, _formData: FormData): Pro
     return {
       ok: true,
       error: null,
-      message: `${res.emailed ? 'Backup created and emailed.' : 'Backup created.'}${problems}`,
+      message: `Backup created.${res.emailed ? ' The gym owner has been told by email.' : ''}${problems}`,
     };
   } catch (e) {
     return { ok: false, error: actionError(e) };

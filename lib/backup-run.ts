@@ -207,8 +207,8 @@ export async function runGymBackup(
     });
   }
 
-  // Email is a notification channel only. These archives contain member PII,
-  // health notes and signatures, so never copy one into a mailbox or an email
+  // Email is a notification channel only. These archives contain member PII
+  // and signatures, so never copy one into a mailbox or an email
   // provider. Owners download from the authenticated console using the existing
   // short-lived signed URL flow.
   let emailed = false;

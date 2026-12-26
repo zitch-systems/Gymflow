@@ -8,6 +8,7 @@ import { isUuid } from '@/lib/uuid';
 import { isOfflineGym } from '@/lib/gym-status';
 import { fmt12Hr } from '@/lib/format';
 import { classIntent } from '@/lib/join-class';
+import { membersCan } from '@/lib/entitlements';
 import { JoinClient, type JoinClass } from './join-client';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -20,18 +21,22 @@ export const maxDuration = 60;
 // behind the form (lib/actions/join.ts) refuses independently — this is the
 // half that stops the page being reachable at all.
 // cache(): generateMetadata and the page share one lookup per request.
-const loadGym = cache(async (slug: string) => {
-  const cols = 'id, name, logo_url, status';
+type JoinableGym = {
+  id: string; name: string; logo_url: string | null; status: string | null;
+  subscription_plan: string | null; legacy_full_access: boolean | null;
+};
+const loadGym = cache(async (slug: string): Promise<JoinableGym | null> => {
+  const cols = 'id, name, logo_url, status, subscription_plan, legacy_full_access';
   // gyms are publicly readable, but prefer the admin client so the page also
   // works if that RLS ever tightens.
   try {
     const admin = createAdminClient();
     const { data } = await load(admin.from('gyms').select(cols).eq('slug', slug).maybeSingle());
-    return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
+    return data ?? null;
   } catch {
     const supabase = await createClient();
     const { data } = await load(supabase.from('gyms').select(cols).eq('slug', slug).maybeSingle());
-    return (data ?? null) as { id: string; name: string; logo_url: string | null; status: string | null } | null;
+    return data ?? null;
   }
 });
 
@@ -78,9 +83,11 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
   // "Book" on the landing page's timetable sends the class along. Same rules as
   // the plan: this gym's active slots only, so a hand-edited id can't surface
   // another gym's timetable. An unknown id is simply dropped — the visitor
-  // still joins, they just land on the dashboard.
+  // still joins, they just land on the dashboard. So is any class at a gym whose
+  // plan has no online booking.
+  const can = membersCan(gym);
   let joinClass: JoinClass | null = null;
-  const classId = classIntent(sp.class);
+  const classId = can.book ? classIntent(sp.class) : null;
   if (admin && classId) {
     const slot = await loadExtra('the chosen class', admin
       .from('class_schedules')
@@ -94,5 +101,5 @@ export default async function JoinPage({ params, searchParams }: { params: Promi
     }
   }
 
-  return <JoinClient slug={slug} gymName={gym.name} logoUrl={gym.logo_url} currentEmail={user?.email ?? null} plan={plan} joinClass={joinClass} />;
+  return <JoinClient slug={slug} gymName={gym.name} logoUrl={gym.logo_url} currentEmail={user?.email ?? null} plan={plan} joinClass={joinClass} can={can} />;
 }

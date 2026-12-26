@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  tierOf, tierHasFeature, gymHasFeature, gymCanUse, featuresFor, requiredTier, upgradeMessage,
+  tierOf, tierHasFeature, gymHasFeature, gymCanUse, membersCan, featuresFor, requiredTier, upgradeMessage,
   memberLockedMessage, type Feature,
 } from '@/lib/entitlements';
 
@@ -122,6 +122,16 @@ describe('gymCanUse — legacy_full_access grandfather', () => {
       expect(gymCanUse(gym, 'member_app')).toBe(true);
       expect(gymCanUse(gym, 'instructor_portal')).toBe(true);
     }
+  });
+});
+
+describe('membersCan', () => {
+  it('says what a gym’s members can do online', () => {
+    expect(membersCan({ subscription_plan: 'growth' })).toEqual({ useApp: true, book: true });
+    expect(membersCan({ subscription_plan: 'starter', legacy_full_access: false })).toEqual({ useApp: false, book: false });
+    // Gyms from before the repositioning keep the app, but never had class booking on Starter.
+    expect(membersCan({ subscription_plan: 'starter', legacy_full_access: true })).toEqual({ useApp: true, book: false });
+    expect(membersCan({})).toEqual({ useApp: false, book: false });
   });
 });
 

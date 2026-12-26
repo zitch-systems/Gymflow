@@ -1,6 +1,8 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { captureServerEvent } from '@/lib/server-error';
+import { finishLater } from '@/lib/finish-later';
+import { tellAboutRefund } from '@/lib/refund-notice';
 
 // A verified refund records its exact amount and event identity atomically.
 // Partial refunds retain access; full reversals revoke only that purchase's
@@ -114,8 +116,14 @@ export async function handleRefundEvent(event: Json, context: RefundContext = {}
       p_full_dispute: lostDispute && suppliedAmount === null,
     } as never);
     if (error) return { ok: false, error: error.message, permanent: error.code === '22023' };
-    const decision = result as unknown as { pending?: boolean; requires_review?: boolean } | null;
+    const decision = result as unknown as {
+      pending?: boolean; requires_review?: boolean; replayed?: boolean; table?: string; payment_id?: string;
+    } | null;
     if (!decision || typeof decision.pending !== 'boolean') return { ok: false, error: 'refund save not confirmed' };
+    // Once, when it is applied: a replay is a refund they have already heard about.
+    if (decision.table === 'payments' && decision.payment_id && !decision.replayed) {
+      finishLater(tellAboutRefund(decision.payment_id, { key: eventKey, amountKobo: suppliedAmount, dispute: lostDispute }));
+    }
     if (decision.requires_review) {
       await captureServerEvent('refund entitlement allocation requires review', { reference, event: name });
       return { ok: false, error: 'Refund recorded; legacy entitlement requires allocation review', permanent: true };

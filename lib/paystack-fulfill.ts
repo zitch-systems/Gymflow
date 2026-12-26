@@ -8,7 +8,9 @@ import { finishLater } from '@/lib/finish-later';
 import { loadAll } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { settledAmountMatches } from '@/lib/paystack-event-state';
-import { planTotalKobo, resolveTrainerOptIn } from '@/lib/plan-addon';
+import { planTotalKobo, resolveTrainerOptIn, soldAs } from '@/lib/plan-addon';
+import { tellAboutRefund } from '@/lib/refund-notice';
+import { askForTrainer } from '@/lib/trainer-time';
 import { confirmWhatsAppPayment } from '@/lib/whatsapp/notify';
 import type { SplitRecord } from '@/lib/paystack-split';
 
@@ -72,7 +74,7 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
   // validation and a price-drift audit; metadata cannot authorize access.
   let planPriceKobo: number | null = null;
   const { data: plan, error: planErr } = await admin.from('membership_plans')
-    .select('duration_days, duration_months, price, trainer_addon_enabled, trainer_addon_price')
+    .select('name, duration_days, duration_months, price, trainer_addon_enabled, trainer_addon_price')
     .eq('id', planId).eq('gym_id', gymId).maybeSingle();
   if (planErr) return { ok: false, created: false, error: planErr.message };
   if (!plan) return { ok: false, created: false, error: 'plan does not belong to gym', permanent: true };
@@ -96,7 +98,11 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
     trainerAddon, method: d.channel ?? 'paystack', split: d.split,
   });
   if (!settled.ok) return { ok: false, created: false, error: settled.error };
-  if (settled.refunded) return { ok: true, created: false };
+  if (settled.refunded) {
+    // The refund was reported first, and waited for its payment.
+    finishLater(tellAboutRefund(settled.paymentId, { key: d.reference }));
+    return { ok: true, created: false };
+  }
   if (!settled.created) return { ok: true, created: false };
   const payRow = { id: settled.paymentId };
   const endIso = settled.endDate!;
@@ -109,6 +115,7 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
   finishLater(confirmWhatsAppPayment(admin, {
     reference: d.reference, amountKobo: d.amountKobo, memberId, gymId, channel: d.channel,
   }));
+  if (settled.withTrainer) finishLater(askForTrainer(gymId, memberId, d.reference));
 
   // The signed checkout snapshot already matched the settled charge. A
   // difference from the plan's CURRENT price therefore normally means staff
@@ -164,7 +171,10 @@ export async function fulfillCharge(d: ChargeData): Promise<FulfillResult> {
         await deliverReceipt(
           gymRow as unknown as NotifyGym,
           { email: contact.email, phone: contact.phone, fullName: contact.full_name },
-          { amountNaira: d.amountKobo / 100, endDate: endIso },
+          {
+            amountNaira: d.amountKobo / 100, endDate: endIso, method: d.channel ?? 'paystack',
+            planName: plan.name && soldAs(plan.name, settled.withTrainer === true), reference: d.reference,
+          },
         );
       }
     }

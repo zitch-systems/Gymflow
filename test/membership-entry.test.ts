@@ -52,6 +52,7 @@ beforeEach(() => {
   db.tables.gym_member_links = [{ id: 'link', gym_id: 'gym', user_id: ADA, member_id: ADA, is_active: true }];
   db.tables.profiles = [{ id: ADA, full_name: 'Ada Obi', email: 'ada@example.com' }];
   db.tables.membership_plans = [{ id: 'monthly', gym_id: 'gym', name: 'Monthly', price: 25_000, duration_months: 1, is_active: true }];
+  db.functions.member_trainer_time = () => [];
 });
 
 describe.each(Object.entries(doors))('a member %s', (door, enter) => {
@@ -110,6 +111,19 @@ describe('the app’s home and plans', () => {
     given(asked);
     expect(await shown()).toMatchObject({ display_state: 'freeze_pending', days_left: 10, progress_pct: 33 });
     expect(await current()).toBe(true);
+  });
+
+  it('says who trains them, and does without when that can’t be read', async () => {
+    given({});
+    const trainer = async () => (await (await home(request())).json()).private_trainer;
+    expect(await trainer()).toBeNull();
+    db.functions.member_trainer_time = () => [{
+      member_id: ADA, starts_on: '2026-12-01', ends_on: '2026-12-31', trainer_id: 'emeka', trainer_name: 'Emeka Obi', matched_until: '2026-12-31',
+    }];
+    expect(await trainer()).toBe('Emeka Obi · until 31 Dec 2026');
+    db.fail('member_trainer_time');
+    expect(await trainer()).toBeNull();
+    expect(await shown()).toMatchObject({ display_state: 'active' });
   });
 
   it('shows an empty bar for one that has ended or hasn’t started', async () => {

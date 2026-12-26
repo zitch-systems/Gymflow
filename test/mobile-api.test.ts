@@ -145,15 +145,10 @@ describe('web and mobile share one implementation of the member rules', () => {
 
 
 // ── The plan gate ───────────────────────────────────────────────────────────
-// Starter is the gym's own admin portal; the member app is a Growth surface
-// (lib/entitlements.ts). The web PWA is walled by app/(member)/layout.tsx — a
-// React layout, and a layout is chrome: it never runs for a route handler and
-// never runs for a Server Action POST.
-//
-// So the gate has to be written out again on both server-side doors, or a gym
-// that signed up as Starter after the repositioning gets the lock wall in its
-// own browser and the full Growth experience on the shipped Android app. Same
-// member, same account, opposite answers depending on the door.
+// The member app is a Growth surface (lib/entitlements.ts). On the web its pages
+// leave out what a gym's plan doesn't have (test/starter-gym.test.ts), but a page
+// is chrome: it never runs for a route handler or a Server Action POST. So the
+// gate is written out on both server-side doors.
 
 // The endpoints that turn a member code into a gym before anyone has a token.
 // requireApiMember cannot cover them — that is the whole reason they are in
@@ -167,13 +162,11 @@ const CODE_ROUTES = [
   'app/api/app/signup/route.ts',
 ];
 
-// The member-facing Server Actions. Web entry points, but the same defect: the
-// only member_app gate on the web is the layout, which an action POST bypasses.
+// The Server Actions behind check-in and class booking. Paying isn't among them:
+// it belongs to every plan.
 const MEMBER_ACTIONS = [
   'lib/actions/checkin.ts',
-  'lib/actions/renew.ts',
   'lib/actions/booking.ts',
-  'lib/member-auto-renew-core.ts',
 ];
 
 describe('member surfaces are gated on the gym plan', () => {
@@ -274,7 +267,7 @@ describe('member surfaces are gated on the gym plan', () => {
     expect(src).not.toContain("gymCanUse(gym, 'class_scheduling')");
   });
 
-  it.each(MEMBER_ACTIONS)('%s carries the gate too — a layout does not run for an action POST', (file) => {
+  it.each(MEMBER_ACTIONS)('%s carries the gate too — a page does not run for an action POST', (file) => {
     const src = read(file);
     expect(src).toContain("gymCanUse(gym, 'member_app')");
     expect(src).toContain('memberLockedMessage(');

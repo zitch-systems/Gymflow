@@ -65,6 +65,11 @@ export function planTotalKobo(
   return Math.round(planTotalPrice(p, withTrainer) * 100);
 }
 
+// What a payment was for, on a receipt or in a list: "Monthly + private trainer".
+export function soldAs(planName: string, withTrainer: boolean): string {
+  return withTrainer ? `${planName} + private trainer` : planName;
+}
+
 // Did the member ask for the trainer, and may they have it? Checkout metadata
 // is attacker-shaped (it round-trips through Paystack), so the plan row decides
 // whether the flag means anything. Shared by both fulfillment paths.

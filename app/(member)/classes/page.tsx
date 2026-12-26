@@ -9,6 +9,8 @@ import { loadMemberBookings } from '@/lib/member-bookings';
 import { isUpcomingMemberBooking, memberScheduleDays, memberSessionKey } from '@/lib/member-schedule';
 import { BookButton, CancelButton } from '@/components/member/class-actions';
 import { AddToCalendar } from '@/components/member/add-to-calendar';
+import { AtTheDesk } from '@/components/member/at-the-desk';
+import { membersCan } from '@/lib/entitlements';
 
 export const metadata = { title: 'Schedule' };
 export const dynamic = 'force-dynamic';
@@ -44,6 +46,13 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     loadMemberBookings(supabase, gym.id, user.id, todayStr),
     loadExtra('the unread count', supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false)),
   ]);
+
+  // Without class booking on the gym's plan, an older timetable is still worth
+  // reading and an older booking can still be cancelled.
+  const { book } = membersCan(gym);
+  if (!book && !schedules?.length && !bookings.length) {
+    return <AtTheDesk title="Schedule" icon={CalendarX} heading="Ask about classes at the front desk">{gym.name} doesn’t take class bookings online.</AtTheDesk>;
+  }
 
   const classMap = new Map((classes ?? []).map((c) => [c.id, c]));
   const schedMap = new Map((schedules ?? []).map((s) => [s.id, s]));
@@ -87,6 +96,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           <div className="day-label">
             {selDow === todayDow ? 'Today · ' : ''}{SHORT[selDow]} {selectedDay.dom}
           </div>
+          {!book && <p style={{ color: 'var(--gf-text-muted)', fontSize: '0.84rem', margin: '0 0 12px' }}>To join a class, ask at the {gym.name} front desk.</p>}
           {selSlots.length === 0 ? (
             <div className="empty"><div className="eic"><Coffee strokeWidth={1.6} /></div><h2>{selDow === todayDow ? 'No more classes today' : 'Rest day'}</h2><p>Choose another day to find your next class.</p></div>
           ) : (
@@ -99,9 +109,9 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
                   <div key={s.id} className="cls-card">
                     <div className="tm"><b>{hm}</b><span>{ap}</span></div>
                     <Link href={`/classes/${s.id}`} className="info" style={{ textDecoration: 'none', color: 'inherit' }}>
-                      <strong>{c?.name ?? 'Class'}</strong><small>{c?.instructor ?? 'TBA'}{s.room ? ` · ${s.room}` : ''}</small>
+                      <strong>{c?.name ?? 'Class'}</strong><small>{[c?.instructor, s.room].filter(Boolean).join(' · ')}</small>
                     </Link>
-                    {booking ? <span className={`gf-badge ${booking.status === 'waitlisted' ? 'gf-badge-warning' : 'gf-badge-success'}`} style={{ padding: '5px 9px' }}>{booking.status === 'waitlisted' ? 'Waitlisted' : 'Booked'}</span> : <BookButton key={memberSessionKey(s.id, selectedDay.date)} scheduleId={s.id} />}
+                    {booking ? <span className={`gf-badge ${booking.status === 'waitlisted' ? 'gf-badge-warning' : 'gf-badge-success'}`} style={{ padding: '5px 9px' }}>{booking.status === 'waitlisted' ? 'Waitlisted' : 'Booked'}</span> : book && <BookButton key={memberSessionKey(s.id, selectedDay.date)} scheduleId={s.id} />}
                   </div>
                 );
               })}
@@ -112,7 +122,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
         myBookings.length === 0 ? (
           <div className="empty">
             <div className="eic"><CalendarX strokeWidth={1.6} /></div>
-            <h2>No upcoming bookings</h2><p>Browse the schedule and reserve your spot.</p>
+            <h2>No upcoming bookings</h2>{book && <p>Browse the schedule and reserve your spot.</p>}
             <Link href="/classes" className="gf-btn gf-btn-primary">Browse classes</Link>
           </div>
         ) : (

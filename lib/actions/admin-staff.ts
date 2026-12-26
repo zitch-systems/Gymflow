@@ -11,7 +11,7 @@ import { createClient } from '@/lib/supabase/server';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName } from '@/lib/format';
 import { logAudit } from '@/lib/audit';
-import { saveExtra } from '@/lib/load';
+import { loadExtra, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { supportAddress, type EmailContent } from '@/lib/email';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
@@ -69,6 +69,16 @@ async function manager(): Promise<{ ok: true; actorId: string; gymId: string; gy
 }
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+// The timetable goes on naming an instructor who has left or changed role, and only
+// a manager knows who takes over. So say where they're still named.
+async function stillTeaches(admin: Admin, gymId: string, userId: string): Promise<string> {
+  const found = await loadExtra('the classes of a former instructor', admin.from('class_schedules')
+    .select('classes(name)').eq('gym_id', gymId).eq('instructor_id', userId));
+  const rows = (found?.data ?? []) as unknown as { classes: { name: string } | null }[];
+  const names = [...new Set(rows.map((r) => r.classes?.name).filter(Boolean))];
+  return names.length ? ` They’re still down to teach ${names.join(', ')}. Choose someone else under Classes.` : '';
+}
 type StaffTo = { email: string | null; fullName: string | null } | null;
 
 // Mail one staff member about their own account. Never throws: the change has
@@ -340,7 +350,7 @@ export async function setStaffActive(_prev: StaffState, formData: FormData): Pro
   }), 'staff_access_changed');
 
   revalidatePath('/admin/instructors');
-  return { ok: true, error: null, message: active ? 'Staff access restored.' : 'Staff access revoked.' };
+  return { ok: true, error: null, message: active ? 'Staff access restored.' : `Staff access revoked.${await stillTeaches(admin, gymId, targetUserId)}` };
 }
 
 // Change a staff member's role (elevate/demote) at the caller's gym. Owner/
@@ -386,7 +396,7 @@ export async function setStaffRole(_prev: StaffState, formData: FormData): Promi
   }), 'staff_role_changed');
 
   revalidatePath('/admin/instructors');
-  return { ok: true, error: null, message: 'Role updated.' };
+  return { ok: true, error: null, message: `Role updated.${role === 'instructor' ? '' : await stillTeaches(admin, gymId, targetUserId)}` };
 }
 
 // Reset a staff member's password (for someone who forgot their login). Mints a
