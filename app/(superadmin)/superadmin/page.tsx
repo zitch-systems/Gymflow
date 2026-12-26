@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { Building2, Repeat, Users, UserPlus, ArrowRight, Banknote } from 'lucide-react';
+import { AlertTriangle, Building2, Repeat, Users, UserPlus, ArrowRight, Banknote } from 'lucide-react';
 import { GymTable } from '@/components/superadmin/gym-table';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
+import { paystackInTestMode } from '@/lib/paystack';
 import { fmtNaira, fmtDate, figureFit } from '@/lib/format';
 import { sa } from '@/lib/superadmin-path';
 import { monthLabel, parseRevenueSummary } from '@/lib/platform-revenue';
@@ -52,6 +53,16 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
         <div><span className="pill-plat">Platform overview</span><h1>{gyms} gym{gyms === 1 ? '' : 's'} running on GymFlow</h1><p>{members ?? 0} member{members === 1 ? '' : 's'} · {activeSubs ?? 0} active subscription{activeSubs === 1 ? '' : 's'} platform-wide</p></div>
         <Link className="gf-btn gf-btn-primary" href={sa('/onboard')}><UserPlus strokeWidth={1.9} size={16} /> Onboard a gym</Link>
       </div>
+
+      {paystackInTestMode() && (
+        <div className="panel" role="note" style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: 16, background: 'var(--gf-warning-soft)' }}>
+          <AlertTriangle strokeWidth={1.9} size={20} style={{ color: 'var(--gf-warning)', flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>Payments are in test mode</strong>
+            <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>No real money moves, a test card buys a membership, and gyms can check only three bank accounts a day between them. To take real payments, put Paystack’s live secret key in Vercel as PAYSTACK_SECRET_KEY and redeploy. <Link className="link" href={sa('/settings')}>Payment settings</Link></p>
+          </div>
+        </div>
+      )}
 
       <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (

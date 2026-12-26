@@ -262,6 +262,7 @@ const action = vi.hoisted(() => ({
   intentCancelError: null as null | { message: string },
   order: [] as string[],
   gymUpdates: [] as Array<Record<string, unknown>>,
+  planUpdates: [] as Array<{ patch: Record<string, unknown>; where: Record<string, unknown> }>,
   events: [] as Array<{ message: string; extra?: Record<string, unknown> }>,
 }));
 
@@ -336,6 +337,14 @@ function fakeActionAdmin() {
       }
       if (table === 'membership_plans') {
         return {
+          update: (patch: Record<string, unknown>) => {
+            const where: Record<string, unknown> = {};
+            const chain = {
+              eq: (column: string, value: unknown) => { where[column] = value; return chain; },
+              then: <T>(resolve: (value: { error: null }) => T) => { action.planUpdates.push({ patch, where }); return Promise.resolve({ error: null }).then(resolve); },
+            };
+            return chain;
+          },
           select: () => ({
             eq: () => ({
               eq: () => ({
@@ -396,6 +405,7 @@ describe('startAutoRenewal reservation ordering', () => {
     action.intentCancelError = null;
     action.order = [];
     action.gymUpdates = [];
+    action.planUpdates = [];
     action.events = [];
     action.initPromise = Promise.resolve({ ok: true, authorization_url: CHECKOUT_URL });
     process.env.PAYSTACK_SECRET_KEY = 'sk_test_member_auto';
@@ -445,6 +455,22 @@ describe('startAutoRenewal reservation ordering', () => {
     // The next 15-minute check reconnects it, and the operators know.
     expect(action.gymUpdates).toEqual([{ paystack_sync_error: expect.any(String) }]);
     expect(action.events).toEqual([expect.objectContaining({ extra: expect.objectContaining({ gymId: IDS.gymA, error: 'Invalid Subaccount code' }) })]);
+  });
+
+  it('forgets a plan code Paystack doesn’t know, so the next try makes a new one', async () => {
+    action.initPromise = Promise.resolve({ ok: false, error: 'Plan not found', definiteFailure: true });
+    expect(await startAutoRenewal(IDS.planA)).toEqual({ ok: false, error: expect.stringContaining('You haven’t been charged') });
+    expect(action.planUpdates).toEqual([{ patch: { paystack_plan_code: null }, where: { id: IDS.planA, paystack_plan_code: 'PLN_member_a' } }]);
+    expect(action.events).toHaveLength(1);
+  });
+
+  it.each([
+    ['Paystack only didn’t answer', { ok: false, error: 'Plan not found' }],
+    ['something else about the plan is wrong', { ok: false, error: 'Plan amount is too low', definiteFailure: true }],
+  ])('keeps the plan code when %s', async (_when, answer) => {
+    action.initPromise = Promise.resolve(answer);
+    expect((await startAutoRenewal(IDS.planA)).ok).toBe(false);
+    expect(action.planUpdates).toEqual([]);
   });
 
   it('does not expose an authorization URL when persisting ready state fails', async () => {

@@ -3,6 +3,7 @@ import { isChargeableKobo, subscriptionInitBody, transactionChargeKobo, type Gym
 import { readSplit, type SplitRecord } from '@/lib/paystack-split';
 import type { BillingInterval } from '@/lib/plan-duration';
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 // Paystack server helpers. Uses PAYSTACK_SECRET_KEY (server-only). All calls
 // are no-throw on missing key at module load — callers check + surface errors.
 
@@ -21,6 +22,10 @@ function secret(): string {
   if (!k) throw new Error('PAYSTACK_SECRET_KEY is not set');
   return k;
 }
+
+/** With a test key no real money moves, anyone can pay with a test card, and
+ *  Paystack checks only three real bank accounts a day. */
+export const paystackInTestMode = (): boolean => (process.env.PAYSTACK_SECRET_KEY ?? '').startsWith('sk_test_');
 
 export type InitResult =
   | { ok: true; authorization_url: string; reference: string }
@@ -479,28 +484,37 @@ export type ResolveResult = { ok: true; accountName: string } | { ok: false; err
 
 const ACCOUNT_NOT_FOUND = 'We couldn’t find that account. Check the number and the bank, then try again.';
 const ACCOUNT_NOT_CHECKED = 'We couldn’t check this account with the bank just now. Please try again in a few minutes.';
+const CHECKS_REFUSED = 'We can’t check bank accounts at the moment. The problem is on our side, not with your details, and GymFlow’s team has been told. Please try again later.';
+
+function notChecked(reason: string, saw: string): ResolveResult {
+  console.error('[paystack] account check failed:', redactOperationalText(reason));
+  reportProblem('a bank account could not be checked', reason, { saw });
+  return { ok: false, error: saw };
+}
 
 // Verify a bank account ("resolve") — returns the real account-holder name for a
 // given account number + bank code, so payouts can't be saved to a typo'd account.
+//
+// An answer is kept for a quarter of an hour, because the form asks twice: once
+// for "Verify account" and once more when the account is saved. Next keeps only
+// good answers, so a refusal is always asked again.
 export async function resolveAccount(accountNumber: string, bankCode: string): Promise<ResolveResult> {
   try {
     const res = await fetch(`${PAYSTACK_BASE}/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`, {
       headers: { Authorization: `Bearer ${secret()}` },
-      cache: 'no-store',
+      next: { revalidate: 900 },
       signal: AbortSignal.timeout(QUICK_TIMEOUT_MS),
     });
     const json = await res.json();
-    if (!res.ok || !json.status || !json.data) {
-      // 400 and 422 are about the details typed in. Anything else (our key, a
-      // limit, an outage) is not something retyping the number would fix.
-      const wrongDetails = res.status === 400 || res.status === 422;
-      console.error(`[paystack] account check refused (${res.status}):`, redactOperationalText(json.message ?? ''));
-      return { ok: false, error: wrongDetails ? ACCOUNT_NOT_FOUND : ACCOUNT_NOT_CHECKED };
-    }
-    return { ok: true, accountName: json.data.account_name };
+    if (res.ok && json.status && json.data) return { ok: true, accountName: json.data.account_name };
+    // 400 and 422 are about the details typed in. Anything else is not something
+    // retyping the number would fix.
+    if (res.status === 400 || res.status === 422) return { ok: false, error: ACCOUNT_NOT_FOUND };
+    // Our key or a limit on it: waiting a few minutes won't help either.
+    const refused = [401, 403, 429].includes(res.status);
+    return notChecked(`Paystack refused (${res.status}): ${json.message ?? ''}`, refused ? CHECKS_REFUSED : ACCOUNT_NOT_CHECKED);
   } catch (e) {
-    console.error('[paystack] account check failed:', redactOperationalText(e));
-    return { ok: false, error: ACCOUNT_NOT_CHECKED };
+    return notChecked((e as Error).message, ACCOUNT_NOT_CHECKED);
   }
 }
 

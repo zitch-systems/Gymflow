@@ -288,13 +288,20 @@ Supabase dashboard:
 1. Dashboard → Settings → Webhooks → set to
    `https://<site>/api/paystack/webhook`. The handler verifies HMAC-SHA512
    with `PAYSTACK_SECRET_KEY`, so the key in Vercel must match the account.
+   Use the exact host the site answers on (`www`), not one that redirects:
+   Paystack may not follow the redirect. The console's Settings page shows the
+   address and when the last notification arrived.
 2. Paystack objects survive independently of our infrastructure: Plans
    (platform tiers + per-membership-plan auto-renew plans), gym subaccounts,
    member/gym subscriptions, and transfer recipients all keep working. Their
    codes are cached in DB columns (`gyms.paystack_*`,
    `membership_plans.paystack_plan_code`,
    `member_subscriptions.paystack_*`, `instructor_payouts.paystack_*`) — a
-   data restore (§2) recovers the linkage. If data is lost but Paystack
+   data restore (§2) recovers the linkage. They belong to one mode, though:
+   after changing between test and live keys, set new `PAYSTACK_PLAN_*` codes
+   and the webhook address for that mode. Gyms' subaccounts and auto-renew plans
+   are made again by the app the first time Paystack refuses the old code.
+   If data is lost but Paystack
    isn't, subscriptions re-link on the next webhook event (the fulfillment
    code falls back to `customer_code` lookup).
 3. Missed webhooks during the outage: Paystack retries failed deliveries for
