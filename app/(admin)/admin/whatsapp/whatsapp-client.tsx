@@ -74,6 +74,8 @@ export type AiProviderRow = {
   models: string[];
   defaultModel: string | null;
   docsUrl: string | null;
+  /** GymFlow has a key for it, so a gym doesn't need one of its own. */
+  gymflowKey: boolean;
 };
 
 export type WhatsAppSettingsData = {
@@ -92,8 +94,12 @@ export type AiSettingsData = {
   temperature: number;
   maxTokens: number;
   enabled: boolean;
+  /** Why members get no answers although it is on. */
+  problem: string | null;
   monthlyTokenCap: number;
-  tokensUsedThisMonth: number;
+  /** This month so far, and the cap that really applies to it (0 for none):
+   *  `ceiling` is the most any gym can use on GymFlow's key, null on its own. */
+  usage: { tokens: number; cap: number; ceiling: number | null };
 };
 
 export type WhatsAppKpis = { totalContacts: number; linkedContacts: number; messages7d: number; pendingIntents: number };
@@ -387,14 +393,16 @@ function SettingsTab({ gymPhone, initial }: { gymPhone: string | null; initial: 
 }
 
 // ── AI assistant ─────────────────────────────────────────────────────────────
-function AiTab({ initial, providers, hasGymKey, secretsReady }: {
+export function AiTab({ initial, providers, hasGymKey, secretsReady }: {
   initial: AiSettingsData; providers: AiProviderRow[]; hasGymKey: boolean; secretsReady: boolean;
 }) {
   const [state, action, pending] = useServerAction(saveAiSettings, INIT);
   const keep = useKeepFormValues(state);
   const [clearState, clearAction, clearPending] = useServerAction(clearAiKey, INIT);
 
-  const initialProviderSlug = initial.providerSlug ?? providers[0]?.slug ?? '';
+  // Empty until the gym chooses: GymFlow picks. Starting on a named provider would
+  // tie the gym to it on the first save, whether or not it ever gets a key.
+  const initialProviderSlug = initial.providerSlug ?? '';
   const initialProvider = providers.find((p) => p.slug === initialProviderSlug) ?? null;
   const initialModelInList = !!(initial.model && initialProvider?.models.includes(initial.model));
 
@@ -416,7 +424,11 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
     setModelCustom('');
   }
 
-  const usagePct = initial.monthlyTokenCap > 0 ? Math.min(100, Math.round((initial.tokensUsedThisMonth / initial.monthlyTokenCap) * 100)) : 0;
+  // The stored key is for the provider it was saved with, and goes when that changes.
+  const keyStays = hasGymKey && providerSlug === initialProviderSlug;
+
+  const { tokens, cap, ceiling } = initial.usage;
+  const inWords = (n: number) => n.toLocaleString('en-NG');
 
   return (
     <section className="sec on">
@@ -428,12 +440,17 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
           <div className="m"><strong>Assistant enabled</strong><small>Off keeps the deterministic numbered menu only — the safe default.</small></div>
           <input type="checkbox" name="enabled" defaultChecked={initial.enabled} style={{ width: 20, height: 20, accentColor: 'var(--gf-brand)', cursor: 'pointer', flexShrink: 0 }} />
         </label>
+        {initial.problem && (
+          <p role="status" style={{ margin: '10px 0 0', fontSize: '0.84rem', fontWeight: 600, color: 'var(--gf-warning)' }}>
+            It’s on, but it can’t answer members right now. {initial.problem}
+          </p>
+        )}
 
         <div className="frow" style={{ marginTop: 14 }}>
           <div className="gf-form-group">
             <label className="gf-form-label" htmlFor="wa-provider-slug">Provider</label>
             <HeldSelect id="wa-provider-slug" className="gf-select" name="provider_slug" value={providerSlug} onChange={(e) => onProviderChange(e.target.value)}>
-              {providers.length === 0 && <option value="">No providers configured</option>}
+              <option value="">GymFlow’s choice</option>
               {providers.map((p) => {
                 const usable = providerUsable(p.slug);
                 return <option key={p.slug} value={p.slug} disabled={!usable}>{p.name}{usable ? '' : ' (needs configuration)'}</option>;
@@ -444,36 +461,55 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
                 {dialectFor(selectedProvider.slug).unsupportedReason}
               </small>
             )}
+            {!selectedProvider && (
+              <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
+                {providers.some((p) => p.gymflowKey)
+                  ? 'Uses GymFlow’s key. To use your own, choose a provider.'
+                  : 'GymFlow has no provider ready yet. To start now, choose one and paste your own key.'}
+              </small>
+            )}
+            {hasGymKey && !keyStays && (
+              <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-warning)' }}>
+                Your saved key is for {initialProvider?.name ?? 'another provider'}, so it’s removed when you save.
+              </small>
+            )}
           </div>
           <div className="gf-form-group">
             <label className="gf-form-label" htmlFor="wa-model">Model</label>
             <HeldSelect id="wa-model" className="gf-select" name="model" value={modelValue} onChange={(e) => setModelValue(e.target.value)} disabled={!(selectedProvider?.models.length)}>
-              {(selectedProvider?.models ?? []).length === 0 && <option value="">No known models — use the override below</option>}
+              {(selectedProvider?.models ?? []).length === 0 && <option value="">{selectedProvider ? 'No known models — use the override below' : 'GymFlow’s choice'}</option>}
               {(selectedProvider?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
             </HeldSelect>
           </div>
         </div>
 
-        <div className="gf-form-group">
-          <label className="gf-form-label" htmlFor="wa-model-custom">Or use a specific model id</label>
-          <input id="wa-model-custom" className="gf-input" name="model_custom" value={modelCustom} onChange={(e) => setModelCustom(e.target.value)} placeholder="Overrides the dropdown above when set" />
-        </div>
+        {selectedProvider && (
+          <>
+            <div className="gf-form-group">
+              <label className="gf-form-label" htmlFor="wa-model-custom">Or use a specific model id</label>
+              <input id="wa-model-custom" className="gf-input" name="model_custom" value={modelCustom} onChange={(e) => setModelCustom(e.target.value)} placeholder="Overrides the dropdown above when set" />
+            </div>
 
-        <div className="gf-form-group">
-          <label className="gf-form-label" htmlFor="wa-api-key">Provider API key</label>
-          <input id="wa-api-key"
-            className="gf-input" type="password" name="api_key" autoComplete="new-password"
-            disabled={!secretsReady}
-            placeholder={!secretsReady ? 'Server not configured to store keys' : hasGymKey ? 'A key is installed — leave blank to keep it' : "Using GymFlow's key — paste one to use your own"}
-          />
-          <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
-            {!secretsReady
-              ? 'Set SECRETS_ENCRYPTION_KEY on the server before storing provider keys.'
-              : hasGymKey
-                ? 'A key is installed. Never shown again once saved — paste a new one to replace it.'
-                : "Using GymFlow's key. Paste your own vendor key to use it instead."}
-          </small>
-        </div>
+            <div className="gf-form-group">
+              <label className="gf-form-label" htmlFor="wa-api-key">Provider API key</label>
+              <input id="wa-api-key"
+                className="gf-input" type="password" name="api_key" autoComplete="new-password"
+                disabled={!secretsReady}
+                placeholder={!secretsReady ? 'Server not configured to store keys' : keyStays ? 'A key is installed — leave blank to keep it'
+                  : selectedProvider.gymflowKey ? "Using GymFlow's key — paste one to use your own" : 'Paste your own vendor key'}
+              />
+              <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
+                {!secretsReady
+                  ? 'Set SECRETS_ENCRYPTION_KEY on the server before storing provider keys.'
+                  : keyStays
+                    ? 'A key is installed. Never shown again once saved — paste a new one to replace it.'
+                    : selectedProvider.gymflowKey
+                      ? "Using GymFlow's key. Paste your own vendor key to use it instead."
+                      : 'GymFlow has no key for this provider. Paste your own vendor key to use it.'}
+              </small>
+            </div>
+          </>
+        )}
 
         <div className="gf-form-group">
           <label className="gf-form-label" htmlFor="wa-system-prompt">Extra instructions for your gym (optional)</label>
@@ -498,7 +534,9 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
           <label className="gf-form-label" htmlFor="wa-monthly-token-cap">Monthly token cap</label>
           <input id="wa-monthly-token-cap" className="gf-input" type="number" name="monthly_token_cap" step="1" min="0" defaultValue={initial.monthlyTokenCap} />
           <small className="gf-form-hint" style={{ display: 'block', marginTop: 6, color: 'var(--gf-text-muted)' }}>
-            {initial.tokensUsedThisMonth.toLocaleString('en-NG')} / {initial.monthlyTokenCap.toLocaleString('en-NG')} tokens used this month ({usagePct}%). The assistant falls back to the numbered menu once the cap is reached.
+            {cap > 0
+              ? <>{inWords(tokens)} of {inWords(cap)} tokens used this month ({Math.min(100, Math.round((tokens / cap) * 100))}%).{cap === ceiling && ' That is the most a gym can use on GymFlow’s key.'} The assistant falls back to the numbered menu once the cap is reached.</>
+              : <>{inWords(tokens)} tokens used this month. There is no cap on your own key.</>}
           </small>
         </div>
 
@@ -512,7 +550,11 @@ function AiTab({ initial, providers, hasGymKey, secretsReady }: {
       {secretsReady && hasGymKey && (
         <form className="panel" action={clearAction} style={{ marginTop: 16 }}>
           <div className="panel-title">Remove gym key</div>
-          <div className="panel-desc">Falls back to GymFlow&apos;s own key for this provider.</div>
+          <div className="panel-desc">
+            {initialProvider?.gymflowKey
+              ? `GymFlow’s key for ${initialProvider.name} is used instead.`
+              : `GymFlow has no key for ${initialProvider?.name ?? 'this provider'}, so the assistant stops answering until you add another.`}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <button type="submit" className="gf-btn gf-btn-secondary" disabled={clearPending}>{clearPending ? 'Removing…' : 'Remove key'}</button>
             {clearState.ok && <span role="status" style={{ color: 'var(--gf-success)', fontSize: '0.84rem', fontWeight: 600 }}>Removed ✓</span>}

@@ -159,7 +159,7 @@ describe('platform console pages', () => {
     // opposite of what its members experience.
     const src = read('app/(superadmin)/superadmin/whatsapp/page.tsx');
     expect(src).toContain('enabled: s?.enabled ?? true');
-    expect(src).toContain('aiEnabled: s?.ai_enabled ?? false');
+    expect(src).toContain('aiEnabled: withAssistant.has(g.id)');
   });
 
   it('the channel toggle upserts, so a gym with no row can still be changed', () => {

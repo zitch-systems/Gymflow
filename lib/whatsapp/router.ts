@@ -1072,21 +1072,19 @@ async function freeText(
   memberId: string,
   text: string,
 ): Promise<void> {
-  if (settings.aiEnabled) {
-    const res = await askAssistant(ctx.admin, {
-      gym,
-      settings,
-      memberId,
-      memberName: await memberName(ctx, memberId),
-      message: text,
-    }).catch((e: Error) => {
-      console.error('[whatsapp/router] assistant failed:', e.message);
-      return null;
-    });
-    if (res?.ok) {
-      await ctx.say(res.text, { kind: 'text', authoredBy: 'ai' });
-      return;
-    }
+  const res = await askAssistant(ctx.admin, {
+    gym,
+    settings,
+    memberId,
+    memberName: () => memberName(ctx, memberId),
+    message: text,
+  }).catch((e: Error) => {
+    console.error('[whatsapp/router] assistant failed:', e.message);
+    return null;
+  });
+  if (res?.ok) {
+    await ctx.say(res.text, { kind: 'text', authoredBy: 'ai' });
+    return;
   }
   await mainMenu(ctx, gym, settings, memberId);
 }

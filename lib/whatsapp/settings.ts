@@ -33,7 +33,6 @@ export type WhatsAppGymSettings = {
   supportPhone: string | null;
   appHomeUrl: string;
   welcomeMessage: string | null;
-  aiEnabled: boolean;
   qrCheckinEnabled: boolean;
   /** Only the live, time-limited door QR is accepted (checkin.ts). */
   qrRotating: boolean;
@@ -61,7 +60,8 @@ export function gymHomeUrl(gym: Pick<WhatsAppGym, 'slug'>): string {
  *
  * The AI is the one exception and defaults OFF, because an assistant nobody has
  * reviewed the prompt for should not be answering a stranger's questions about
- * a business.
+ * a business. Its switch is gym_ai_settings.enabled, and lib/ai/settings.ts
+ * reads it. This table's own ai_enabled is an older copy that nothing uses.
  *
  * A gym with no row gets the defaults. A row that can't be read throws: that gym
  * may have switched the channel off, or stopped accepting its old printed QR.
@@ -69,13 +69,13 @@ export function gymHomeUrl(gym: Pick<WhatsAppGym, 'slug'>): string {
 export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): Promise<WhatsAppGymSettings> {
   const { data } = await load(admin
     .from('gym_whatsapp_settings')
-    .select('enabled, support_phone, app_home_url, welcome_message, ai_enabled, qr_checkin_enabled, qr_rotating')
+    .select('enabled, support_phone, app_home_url, welcome_message, qr_checkin_enabled, qr_rotating')
     .eq('gym_id', gym.id)
     .maybeSingle());
 
   const row = data as {
     enabled: boolean; support_phone: string | null; app_home_url: string | null;
-    welcome_message: string | null; ai_enabled: boolean; qr_checkin_enabled: boolean;
+    welcome_message: string | null; qr_checkin_enabled: boolean;
     qr_rotating: boolean;
   } | null;
 
@@ -88,7 +88,6 @@ export async function loadGymWhatsAppSettings(admin: Admin, gym: WhatsAppGym): P
     supportPhone: dialLink(row?.support_phone ?? null) ?? dialLink(gym.phone),
     appHomeUrl: (row?.app_home_url ?? '').trim() || gymHomeUrl(gym),
     welcomeMessage: row?.welcome_message ?? null,
-    aiEnabled: row?.ai_enabled ?? false,
     qrCheckinEnabled: row?.qr_checkin_enabled ?? true,
     qrRotating: row?.qr_rotating ?? false,
   };

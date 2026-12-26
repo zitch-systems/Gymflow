@@ -1,6 +1,9 @@
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { gymCanUse } from '@/lib/entitlements';
 import { loadAll } from '@/lib/load';
+import { readBoundedPages } from '@/lib/paged-query';
+import { platformProviders } from '@/lib/ai/settings';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { AiConsole, type ProviderCard } from './ai-client';
 
@@ -23,11 +26,14 @@ export default async function SuperAi() {
   // column-level grant, and this page needs to know whether a key exists (never
   // what it is — the boolean below is all that leaves the server).
   const db = createAdminClient();
-  const [{ data: providerRows }, { data: gymAi }] = await loadAll([
+  const [{ data: providerRows }, { data: gymAi }, gymPlans, [ourChoice]] = await loadAll([
     db.from('ai_providers')
       .select('slug, name, base_url, default_model, models, enabled, docs_url, api_key_encrypted, updated_at')
       .order('sort_order', { ascending: true }),
     db.from('gym_ai_settings').select('gym_id, provider_slug, enabled'),
+    readBoundedPages<{ id: string; subscription_plan: string | null; legacy_full_access: boolean | null }>((from, to) => db.from('gyms')
+      .select('id, subscription_plan, legacy_full_access').order('id').range(from, to), 20_000),
+    platformProviders(db),
   ]);
 
   type Row = {
@@ -36,15 +42,26 @@ export default async function SuperAi() {
     api_key_encrypted: string | null; updated_at: string | null;
   };
 
-  // How many gyms have picked each provider, so disabling one shows its blast
-  // radius rather than quietly breaking somebody's assistant.
+  // How many gyms get their answers from each provider, so disabling one shows its
+  // blast radius rather than quietly breaking somebody's assistant. A gym that left
+  // the choice to GymFlow counts under the one it gets, or is waiting for one. A
+  // gym whose plan has no assistant isn't answering, whatever its switch says.
+  const entitled = new Set(gymPlans.rows.filter((g) => gymCanUse(g, 'ai_assistant')).map((g) => g.id));
   const uses = new Map<string, { total: number; live: number }>();
-  for (const g of ((gymAi ?? []) as { provider_slug: string | null; enabled: boolean }[])) {
-    if (!g.provider_slug) continue;
-    const u = uses.get(g.provider_slug) ?? { total: 0, live: 0 };
+  const gyms = { total: 0, live: 0, waiting: 0 };
+  for (const g of ((gymAi ?? []) as { gym_id: string; provider_slug: string | null; enabled: boolean }[])) {
+    const live = g.enabled && entitled.has(g.gym_id);
+    gyms.total += 1;
+    if (live) gyms.live += 1;
+    const slug = g.provider_slug ?? ourChoice;
+    if (!slug) {
+      if (live) gyms.waiting += 1;
+      continue;
+    }
+    const u = uses.get(slug) ?? { total: 0, live: 0 };
     u.total += 1;
-    if (g.enabled) u.live += 1;
-    uses.set(g.provider_slug, u);
+    if (live) u.live += 1;
+    uses.set(slug, u);
   }
 
   const providers: ProviderCard[] = ((providerRows ?? []) as unknown as Row[]).map((p) => ({
@@ -61,5 +78,5 @@ export default async function SuperAi() {
     gymsLive: uses.get(p.slug)?.live ?? 0,
   }));
 
-  return <AiConsole providers={providers} secretsReady={secretsConfigured()} />;
+  return <AiConsole providers={providers} gyms={gyms} secretsReady={secretsConfigured()} />;
 }

@@ -2,7 +2,8 @@ import { requireStaff, MANAGER_ROLES } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
-import { hasGymAiKey } from '@/lib/actions/whatsapp';
+import { assistantStatus, hasGymAiKey } from '@/lib/actions/whatsapp';
+import { currentPeriodStart, effectiveTokenCap } from '@/lib/ai/settings';
 import { gymCanUse } from '@/lib/entitlements';
 import { FeatureLockWall } from '@/components/admin/feature-lock-wall';
 import { WhatsAppClient, type ContactRow, type AiProviderRow } from './whatsapp-client';
@@ -52,6 +53,7 @@ export default async function AdminWhatsApp() {
     { data: aiSettingsRow },
     { data: providerRows },
     hasGymKey,
+    assistant,
   ] = await loadAll([
     // Scoped by whatsapp_contact_gyms — every contact that has talked to this
     // gym — not by active_gym_id, which follows the member to whichever gym
@@ -80,6 +82,7 @@ export default async function AdminWhatsApp() {
       .maybeSingle(),
     supabase.from('ai_providers').select('slug, name, models, default_model, docs_url').order('sort_order', { ascending: true }),
     hasGymAiKey(),
+    assistantStatus(),
   ]);
 
   type RawContact = {
@@ -110,13 +113,16 @@ export default async function AdminWhatsApp() {
   const ai = aiSettingsRow as {
     provider_slug: string | null; model: string | null; system_prompt: string | null;
     temperature: number; max_tokens: number; enabled: boolean;
-    monthly_token_cap: number; tokens_used_this_month: number;
+    monthly_token_cap: number; tokens_used_this_month: number; usage_period_start: string | null;
   } | null;
+  // A key only counts with the provider it was entered for.
+  const keyOwner = hasGymKey && ai?.provider_slug ? 'gym' : 'platform';
 
   const providers: AiProviderRow[] = ((providerRows ?? []) as unknown as {
     slug: string; name: string; models: string[] | null; default_model: string | null; docs_url: string | null;
   }[]).map((p) => ({
     slug: p.slug, name: p.name, models: p.models ?? [], defaultModel: p.default_model, docsUrl: p.docs_url,
+    gymflowKey: assistant.gymflowProviders.includes(p.slug),
   }));
 
   return (
@@ -146,8 +152,13 @@ export default async function AdminWhatsApp() {
         temperature: ai?.temperature ?? 0.3,
         maxTokens: ai?.max_tokens ?? 600,
         enabled: ai?.enabled ?? false,
+        problem: assistant.problem,
         monthlyTokenCap: ai?.monthly_token_cap ?? 200000,
-        tokensUsedThisMonth: ai?.tokens_used_this_month ?? 0,
+        usage: {
+          tokens: ai?.usage_period_start === currentPeriodStart() ? ai.tokens_used_this_month : 0,
+          cap: effectiveTokenCap(ai?.monthly_token_cap ?? 0, keyOwner),
+          ceiling: keyOwner === 'platform' ? effectiveTokenCap(0, 'platform') : null,
+        },
       }}
       providers={providers}
       hasGymKey={hasGymKey}

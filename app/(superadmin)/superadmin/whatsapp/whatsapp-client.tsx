@@ -82,7 +82,7 @@ export function WhatsAppConsole({ gyms, env, businessNumber, totals, tooManyToCo
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
         <Kpi label="Gyms live" value={`${liveGyms}/${gyms.length}`} sub="Members can reach them here" />
-        <Kpi label="Assistant on" value={String(aiGyms)} sub="Answering free text, not just the menu" />
+        <Kpi label="Assistant on" value={String(aiGyms)} sub="Switched on to answer free text" />
         <Kpi label="Contacts" value={totals.contacts.toLocaleString('en-NG')} sub={`${totals.linkedContacts.toLocaleString('en-NG')} linked to an account`} />
         <Kpi label="Messages" value={totals.messagesAllTime.toLocaleString('en-NG')} sub={`${totals.inbound7d.toLocaleString('en-NG')} inbound in 7 days`} />
       </div>
@@ -137,7 +137,7 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub: string 
 function GymRow({ g }: { g: GymChannelRow }) {
   const [state, action, pending] = useServerAction(setGymChannelFlag, INIT);
 
-  const flag = (name: 'enabled' | 'ai_enabled' | 'qr_checkin_enabled', on: boolean, label: string, Icon: typeof Power) => (
+  const flag = (name: 'enabled' | 'assistant' | 'qr_checkin_enabled', on: boolean, label: string, Icon: typeof Power) => (
     <form action={action} style={{ display: 'inline' }}>
       <input type="hidden" name="gym_id" value={g.id} />
       <input type="hidden" name="flag" value={name} />
@@ -167,7 +167,7 @@ function GymRow({ g }: { g: GymChannelRow }) {
           </div>
         </div>
         {flag('enabled', g.enabled, 'Channel', Power)}
-        {flag('ai_enabled', g.aiEnabled, 'Assistant', Bot)}
+        {flag('assistant', g.aiEnabled, 'Assistant', Bot)}
         {flag('qr_checkin_enabled', g.qrCheckinEnabled, 'QR check-in', QrCode)}
       </div>
 
@@ -176,7 +176,12 @@ function GymRow({ g }: { g: GymChannelRow }) {
         <Link href={`https://${g.slug}.${ROOT_DOMAIN}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--gf-brand)', display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 24 }}>
           <Users size={12} strokeWidth={2} /> Member site
         </Link>
-        {state.ok && <span role="status" style={{ color: 'var(--gf-success)', fontWeight: 600 }}>{state.message}</span>}
+        {state.ok && (
+          <span role="status" style={{ fontWeight: 600 }}>
+            <span style={{ color: 'var(--gf-success)' }}>{state.message}</span>
+            {state.warning && <span style={{ color: 'var(--gf-warning)' }}> {state.warning}</span>}
+          </span>
+        )}
         {state.error && <span role="alert" style={{ color: 'var(--gf-danger)', fontWeight: 600 }}>{state.error}</span>}
       </div>
     </div>
