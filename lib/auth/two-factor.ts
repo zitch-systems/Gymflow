@@ -15,7 +15,7 @@ import {
   deviceLabel, generateCode, generateDeviceToken,
   hashCode, hashDeviceToken, verdictMessage,
 } from '@/lib/two-factor';
-import { reportProblem } from '@/lib/user-problem';
+import { lockedOut, reportProblem } from '@/lib/user-problem';
 
 // Server half of email two-factor for gym staff. The rules live in
 // lib/two-factor.ts (pure, unit-tested); this file is the row access, the
@@ -135,9 +135,8 @@ export async function issueChallenge(target: { userId: string; email: string }):
     rateLimit(`2fa:ip:${ip}`, 20, 3600),
   ]);
   if (!userOk || !ipOk) {
-    const error = 'Too many codes requested. Please wait a while and try again.';
-    reportProblem('someone is locked out of signing in', 'They asked for too many codes. It clears within an hour.', { who: 'gym staff', userId: target.userId, saw: error });
-    return { ok: false, error };
+    return { ok: false, error: lockedOut('signing in', 'They asked for too many codes. It clears within an hour.',
+      'Too many codes requested. Please wait a while and try again.', { who: 'gym staff', userId: target.userId }) };
   }
 
   const code = generateCode();

@@ -18,7 +18,7 @@ import { redactOperationalText } from '@/lib/operational-core';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { classIntent, launchWithClass, memberLanding } from '@/lib/join-class';
 import { membersCan } from '@/lib/entitlements';
-import { reportProblem } from '@/lib/user-problem';
+import { lockedOut, reportProblem } from '@/lib/user-problem';
 
 export type JoinState = { error: string | null };
 
@@ -110,7 +110,8 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
     rateLimit(`member-join:email:${email.toLowerCase()}`, 3, 3600),
   ]);
   if (!ipOk || !emailOk) {
-    return { error: 'Too many join attempts. Please wait an hour and try again.' };
+    return { error: lockedOut('signing up', 'Too many sign-ups with this email or from this internet connection. It clears within an hour.',
+      'Too many join attempts. Please wait an hour and try again.') };
   }
 
   let gym: JoinGym | null;

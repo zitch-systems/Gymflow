@@ -17,7 +17,7 @@ import { load, loadAll, loadExtra, saveExtra } from '@/lib/load';
 import { loadGymSettlement } from '@/lib/gym-settlement';
 import { readSplit, type SplitRecord } from '@/lib/paystack-split';
 import type { Database } from '@/lib/database.types';
-import { reportProblem } from '@/lib/user-problem';
+import { AUTOMATIC_PAYMENT, reportProblem } from '@/lib/user-problem';
 
 // Fulfillment for the MEMBER auto-billing flow (member → gym recurring
 // charges via Paystack Subscriptions). Separate from lib/paystack-fulfill.ts
@@ -454,7 +454,7 @@ async function onPaymentFailed(admin: Admin, data: Json): Promise<Result> {
   }).eq('id', sub.id).in('status', ['active', 'past_due']);
   if (statusErr) return { ok: false, handled: true, error: statusErr.message };
 
-  reportProblem('a member’s automatic payment failed', 'Their card was declined. They have been told and can pay another way.',
+  reportProblem(AUTOMATIC_PAYMENT.member, 'Paystack couldn’t charge their card. Their dashboard says so, and they can pay another way.',
     { who: 'a member', gymId: sub.gym_id, reference: subCode });
 
   const endDate = sub.end_date && fmtDate(sub.end_date);

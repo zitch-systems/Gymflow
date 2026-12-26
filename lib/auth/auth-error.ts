@@ -40,6 +40,10 @@ const BY_CODE: Record<string, string> = {
   user_not_found: SIGN_IN_EXPIRED,
 };
 
+/** Our settings or the service's own limit, not something this person did: the
+ *  next one gets the same answer. */
+const OURS = new Set(['over_request_rate_limit', 'signup_disabled', 'email_provider_disabled', 'email_address_not_authorized']);
+
 /** The refusal's code. The two that matter most are recognised by their text as
  *  well, so an answer without a code still reads as "wrong password". */
 export function authErrorCode(error: AuthFailure): string | null {
@@ -54,7 +58,10 @@ export function authErrorCode(error: AuthFailure): string | null {
 /** The sentence to show. `fallback` says what could not be done and what to try. */
 export function friendlyAuthError(error: AuthFailure, fallback: string): string {
   const code = authErrorCode(error);
-  if (code && Object.hasOwn(BY_CODE, code)) return BY_CODE[code];
+  if (code && Object.hasOwn(BY_CODE, code)) {
+    if (OURS.has(code)) reportProblem('the sign-in service is turning people away', error, { saw: BY_CODE[code] });
+    return BY_CODE[code];
+  }
   console.error('[auth-error]', JSON.stringify({
     code, status: error?.status ?? null, message: redactOperationalText(error?.message ?? '', 300),
   }));

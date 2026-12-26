@@ -16,7 +16,9 @@ import { GET } from '@/app/api/cron/alerts/route';
 import { platformBrand } from '@/lib/email/brand';
 import { renderEmail, type Block } from '@/lib/email/layout';
 import { OPERATIONAL_JOB_SCHEDULES } from '@/lib/operations-status';
+import { ACCOUNT_PROBLEM, ACCOUNT_UNAVAILABLE } from '@/lib/auth/unreachable';
 import { checkAlertsStillRun, sendProblemAlerts } from '@/lib/problem-alerts';
+import { AUTOMATIC_PAYMENT } from '@/lib/user-problem';
 
 const NOW = Date.parse('2026-12-26T12:00:00Z');
 const GYM = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -103,6 +105,48 @@ describe('what is mailed', () => {
     healthy(NOW + 7 * HOUR);
     await sendProblemAlerts(); // a declined payment is mailed once
     expect(mails.sent).toHaveLength(1);
+  });
+
+  describe('a charge Paystack made by itself', () => {
+    const charge = (over = {}) => ({ reference: 'auto1', status: 'failed', amount: 1500000, created_at: ago(HOUR), plan: 'PLN_1', ...over });
+    const list = (...data: object[]) => {
+      vi.stubEnv('PAYSTACK_SECRET_KEY', 'sk_test_x');
+      vi.stubGlobal('fetch', async () => Response.json({ status: true, data }));
+    };
+    const told = (kind = AUTOMATIC_PAYMENT.member) => incident({ kind, reference: 'SUB_1' });
+
+    it('is one line once Paystack’s event has named the gym', async () => {
+      db.tables.operational_incidents = [told()];
+      list(charge(), charge({ reference: 'auto2', metadata: { gym_id: GYM } }));
+      expect(await sendProblemAlerts()).toMatchObject({ mailed: 1 });
+      expect(text()).toContain('A member’s automatic payment failed · Iron Hall');
+    });
+
+    it('is still mailed when that event never came, without guessing whose it was', async () => {
+      list(charge(), charge({ reference: 'other', plan: {} }));
+      expect(await sendProblemAlerts()).toMatchObject({ mailed: 2 });
+      expect(text()).toContain('An automatic payment was declined');
+      expect(text()).toContain('A payment was declined');
+      expect(text()).not.toContain('member');
+    });
+
+    it('doesn’t hide a member whose own checkout was declined', async () => {
+      db.tables.operational_incidents = [told()];
+      list(charge({ reference: 'GYM-1', metadata: { gym_id: GYM } }));
+      expect(await sendProblemAlerts()).toMatchObject({ mailed: 2 });
+    });
+  });
+
+  it('gives an account that wouldn’t load one line, with the cause', async () => {
+    const crashed = crash(`GET ${ACCOUNT_UNAVAILABLE}`);
+    db.tables.client_errors = [crashed];
+    db.tables.operational_incidents = [incident({ kind: ACCOUNT_PROBLEM, error: 'fetch failed' })];
+    expect(await sendProblemAlerts()).toMatchObject({ mailed: 1 });
+    expect(text()).toContain('fetch failed');
+
+    db.tables.operational_incidents = [];
+    vi.setSystemTime(NOW + MINUTE);
+    expect(await sendProblemAlerts()).toMatchObject({ mailed: 1 }); // the cause wasn't written down: the crash is all there is
   });
 
   it('closes one person’s trouble after a quiet week, and never a payment', async () => {

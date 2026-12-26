@@ -31,7 +31,7 @@ import { load, loadAll } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { afterLoginPath, rememberAfterLogin, takeAfterLogin } from '@/lib/auth/after-login';
-import { reportProblem } from '@/lib/user-problem';
+import { lockedOut } from '@/lib/user-problem';
 
 // `code` lets the client react to specific failures (e.g. offer a resend
 // button when the email is unconfirmed) without string-matching messages.
@@ -85,9 +85,8 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
     rateLimit(`login:email:${email.toLowerCase()}`, 10, 900),
   ]);
   if (!ipOk || !emailOk) {
-    const error = 'Too many sign-in attempts. Please wait a few minutes and try again.';
-    reportProblem('someone is locked out of signing in', 'They tried to sign in too many times. It clears within 15 minutes.', { saw: error });
-    return { error };
+    return { error: lockedOut('signing in', 'They tried to sign in too many times. It clears within 15 minutes.',
+      'Too many sign-in attempts. Please wait a few minutes and try again.') };
   }
 
   // Does this account need a second factor? Asked BEFORE the password is
@@ -228,9 +227,8 @@ export async function verifyTwoFactor(_prev: TwoFactorState, formData: FormData)
   // challenges to keep guessing.
   const ip = await clientIp();
   if (!(await rateLimit(`2fa-verify:ip:${ip}`, 30, 900))) {
-    const error = 'Too many attempts. Please wait a few minutes and try again.';
-    reportProblem('someone is locked out of signing in', 'They entered too many codes. It clears within 15 minutes.', { who: 'gym staff', saw: error });
-    return { error };
+    return { error: lockedOut('signing in', 'They entered too many codes. It clears within 15 minutes.',
+      'Too many attempts. Please wait a few minutes and try again.', { who: 'gym staff' }) };
   }
 
   const result = await verifyPendingCode(code);
@@ -299,7 +297,10 @@ export async function signUp(_prev: AuthState, formData: FormData): Promise<Auth
     rateLimit(`signup:ip:${ip}`, 5, 3600),
     rateLimit(`signup:email:${email.toLowerCase()}`, 3, 3600),
   ]);
-  if (!ipOk || !emailOk) return { error: 'Too many sign-up attempts. Please wait an hour and try again.' };
+  if (!ipOk || !emailOk) {
+    return { error: lockedOut('signing up', 'Too many sign-ups with this email or from this internet connection. It clears within an hour.',
+      'Too many sign-up attempts. Please wait an hour and try again.') };
+  }
 
   let details: SignupDetails;
   try {
@@ -365,7 +366,10 @@ export async function resendConfirmation(_prev: AuthState, formData: FormData): 
     rateLimit(`resend:ip:${ip}`, 5, 3600),
     rateLimit(`resend:email:${email.toLowerCase()}`, 3, 3600),
   ]);
-  if (!ipOk || !emailOk) return { error: 'Too many requests. Please wait a while and try again.' };
+  if (!ipOk || !emailOk) {
+    return { error: lockedOut('signing up', 'They asked for the confirmation email too many times. It clears within an hour.',
+      'Too many requests. Please wait a while and try again.') };
+  }
   const supabase = await createClient();
   const { error } = await supabase.auth.resend({
     type: 'signup',
@@ -462,7 +466,10 @@ export async function requestPasswordReset(_prev: AuthState, formData: FormData)
     rateLimit(`pwreset:ip:${ip}`, 8, 3600),
     rateLimit(`pwreset:email:${email.toLowerCase()}`, 3, 3600),
   ]);
-  if (!ipOk || !emailOk) return { error: 'Too many reset requests. Please wait an hour and try again.' };
+  if (!ipOk || !emailOk) {
+    return { error: lockedOut('resetting a password', 'They asked for too many reset emails. It clears within an hour.',
+      'Too many reset requests. Please wait an hour and try again.') };
+  }
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/auth/confirm?next=/reset-password`,

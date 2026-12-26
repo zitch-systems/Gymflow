@@ -22,6 +22,7 @@ export async function POST(req: NextRequest) {
 
   const ip = await clientIp();
   if (!(await rateLimit(`browser-problem:ip:${ip}`, 5, 600)) || !(await rateLimit('browser-problem:all', 60, 3600))) return done();
-  reportProblem(kind, body.message.slice(0, 300));
+  // Anybody can send this, and the operators read it: no links to click.
+  reportProblem(kind, body.message.slice(0, 300).replace(/\b(?:https?:\/\/|www\.)[^\s/]+/gi, '…'));
   return done();
 }

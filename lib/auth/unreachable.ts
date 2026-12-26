@@ -35,11 +35,15 @@ function worthRepeating(answer: { error: unknown; status?: unknown }): boolean {
   return authUnreachable(answer.error);
 }
 
+export const ACCOUNT_UNAVAILABLE = 'We couldn’t load your account. Please try again.';
+/** Holds the cause. A page that stops on this error is written down as a crash too. */
+export const ACCOUNT_PROBLEM = 'an account could not be loaded';
+
 /** Log what failed, and build the error a page's "Try again" screen or an
  *  action's message shows for it. */
 export function accountUnavailable(what: string, error: unknown): UserError {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   console.error(`[auth] ${what} failed:`, redactOperationalText([code, message].filter(Boolean).join(' ') || error));
-  reportProblem('an account could not be loaded', error);
-  return new UserError('We couldn’t load your account. Please try again.');
+  reportProblem(ACCOUNT_PROBLEM, error);
+  return new UserError(ACCOUNT_UNAVAILABLE);
 }

@@ -8,6 +8,8 @@ import { normalizeNgPhone } from '@/lib/format';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { readJson, dataUnavailable, json, corsPreflight, sessionPayload, planLocked } from '@/lib/api-app';
 import { gymCanUse } from '@/lib/entitlements';
+import { PHONE_APP } from '@/lib/request-person';
+import { lockedOut } from '@/lib/user-problem';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -52,7 +54,10 @@ export async function POST(req: Request) {
     rateLimit(`app-signup:ip:${ip}`, 8, 3600),
     rateLimit(`app-signup:email:${email}`, 4, 3600),
   ]);
-  if (!ipOk || !emailOk) return json({ error: 'Too many sign-up attempts. Please wait an hour and try again.' }, 429);
+  if (!ipOk || !emailOk) {
+    return json({ error: lockedOut('signing up', 'Too many sign-ups with this email or from this internet connection. It clears within an hour.',
+      'Too many sign-up attempts. Please wait an hour and try again.', { who: 'a visitor', page: PHONE_APP }) }, 429);
+  }
 
   try {
     const gym = await resolveGymByCode(code);

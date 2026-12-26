@@ -17,7 +17,7 @@ import { rateLimit } from '@/lib/rate-limit';
 import { authErrorCode, friendlyAuthError } from '@/lib/auth/auth-error';
 import { PASSWORD_MAX_BYTES, passwordTooLong } from '@/lib/auth/password';
 import type { Database } from '@/lib/database.types';
-import { reportProblem } from '@/lib/user-problem';
+import { lockedOut, reportProblem } from '@/lib/user-problem';
 
 type Admin = SupabaseClient<Database>;
 
@@ -102,6 +102,8 @@ function freshDecoy(): DecoyChallenge {
 
 // One copy of every code-screen message, shared by the real and decoy paths so
 // they cannot drift apart.
+const ON_WHATSAPP = { who: 'a visitor', page: 'WhatsApp' } as const;
+
 const MSG = {
   badFormat: 'Enter the 6-digit code from your email.',
   expired: 'That code has expired. Tap “Send a new code”.',
@@ -156,7 +158,8 @@ export async function mayResendCode(params: { waId: string; email: string }): Pr
     rateLimit(`wa-resend:wa:${params.waId}`, 5, 3600),
     rateLimit(`wa-resend:email:${params.email.toLowerCase()}`, 5, 3600),
   ]);
-  return numberOk && emailOk ? { ok: true } : { ok: false, error: MSG.tooManyCodes };
+  if (numberOk && emailOk) return { ok: true };
+  return { ok: false, error: lockedOut('signing up', 'They asked for too many codes. It clears within an hour.', MSG.tooManyCodes, ON_WHATSAPP) };
 }
 
 export type SignupOutcome =
@@ -216,7 +219,8 @@ export async function beginSignup(params: {
     rateLimit(`wa-signup:email:${email}`, 5, 3600),
   ]);
   if (!numberOk || !emailOk) {
-    return { ok: false, error: 'Too many attempts. Please wait an hour and try again.' };
+    return { ok: false, error: lockedOut('signing up', 'They tried to sign up too many times. It clears within an hour.',
+      'Too many attempts. Please wait an hour and try again.', ON_WHATSAPP) };
   }
 
   const admin = createAdminClient();
@@ -412,7 +416,7 @@ export async function verifyEmailOtp(params: {
   });
   if (consumeError) {
     console.error('[whatsapp/auth] code could not be checked:', redactOperationalText(consumeError.message, 300));
-    reportProblem('a sign-up code could not be checked', consumeError, { who: 'a visitor', page: 'WhatsApp' });
+    reportProblem('a sign-up code could not be checked', consumeError, ON_WHATSAPP);
     return { ok: false, error: 'We couldn’t check that code. Please try again.' };
   }
   const otp = data?.[0];
@@ -427,7 +431,7 @@ export async function verifyEmailOtp(params: {
 
   const stuck = (what: string, reason: string): AuthOutcome => {
     console.error(`[whatsapp/auth] sign-up not finished, ${what}:`, redactOperationalText(reason, 300));
-    reportProblem('someone could not sign up', `${what}: ${reason}`, { who: 'a visitor', page: 'WhatsApp', gymId: otp.gym_id ?? undefined });
+    reportProblem('someone could not sign up', `${what}: ${reason}`, { ...ON_WHATSAPP, gymId: otp.gym_id ?? undefined });
     return { ok: false, error: MSG.cantFinish };
   };
 
@@ -503,7 +507,8 @@ export async function signinWithPassword(params: {
     rateLimit(`wa-signin:email:${email}`, 10, 900),
   ]);
   if (!numberOk || !emailOk) {
-    return { ok: false, error: 'Too many sign-in attempts. Please wait a few minutes and try again.' };
+    return { ok: false, error: lockedOut('signing in', 'They tried to sign in too many times. It clears within 15 minutes.',
+      'Too many sign-in attempts. Please wait a few minutes and try again.', ON_WHATSAPP) };
   }
 
   const auth = createApiAuthClient();

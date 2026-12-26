@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash } from 'crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { ACCOUNT_PROBLEM, ACCOUNT_UNAVAILABLE } from '@/lib/auth/unreachable';
 import { problemAlertRecipients } from '@/lib/email';
 import { platformAppUrl, sendPlatformEmail } from '@/lib/email/send';
 import { alertsStopped, databaseUnreachable, problemsFound, type ProblemLine } from '@/lib/email/templates/platform';
@@ -12,7 +13,7 @@ import { jobDisplayStatus, OPERATIONAL_JOB_SCHEDULES, type OperationalJobName } 
 import { listTransactionsPage, type PaystackTxn } from '@/lib/paystack';
 import { personOn } from '@/lib/request-person';
 import { sa } from '@/lib/superadmin-path';
-import { BROWSER_PROBLEMS } from '@/lib/user-problem';
+import { AUTOMATIC_PAYMENT, BROWSER_PROBLEMS } from '@/lib/user-problem';
 
 // Emails GymFlow's operators when something goes wrong.
 //
@@ -101,6 +102,18 @@ async function declinedPayments(now: number): Promise<PaystackTxn[]> {
 
 const metaOf = (txn: PaystackTxn) => (txn.memberEventData.metadata ?? {}) as { gym_id?: unknown; kind?: unknown };
 
+/** Made by Paystack for a subscription, not by someone at our checkout
+ *  (lib/member-checkout.ts names those GYM-…). */
+const isAutomatic = (txn: PaystackTxn) =>
+  Boolean((txn.memberEventData.plan as { plan_code?: unknown } | null)?.plan_code) && !txn.reference.startsWith('GYM-');
+
+function declinedTitle(txn: PaystackTxn): string {
+  const { kind, gym_id } = metaOf(txn);
+  if (kind === 'platform_subscription') return 'a gym’s payment for GymFlow was declined';
+  if (gym_id) return 'a member’s payment was declined';
+  return isAutomatic(txn) ? 'an automatic payment was declined' : 'a payment was declined';
+}
+
 /** "A member, on /dashboard/renew, " */
 const askedBy = ({ who, page }: { who?: unknown; page?: unknown }) => {
   const said = [who, page && `on ${page}`].filter(Boolean).join(', ');
@@ -109,7 +122,7 @@ const askedBy = ({ who, page }: { who?: unknown; page?: unknown }) => {
 
 async function findProblems(admin: Admin, now: number): Promise<Problem[]> {
   const since = new Date(now - LOOK_BACK_MS).toISOString();
-  const [declined, jobs, incidents, crashes, stuck] = await loadAll([
+  const [refused, jobs, incidents, crashes, stuck] = await loadAll([
     declinedPayments(now),
     admin.from('operational_job_state').select('job_name, last_succeeded_at, last_error, consecutive_failures'),
     admin.from('operational_incidents')
@@ -122,7 +135,11 @@ async function findProblems(admin: Admin, now: number): Promise<Problem[]> {
   ]);
 
   const open = (incidents.data ?? []) as unknown as Incident[];
-  const crashed = (crashes.data ?? []) as unknown as Crash[];
+  // Two faults are written down twice. The incident says more, so it is the one we keep.
+  const declined = refused.filter((t) => !(isAutomatic(t) && open.some((i) =>
+    (Object.values(AUTOMATIC_PAYMENT) as string[]).includes(i.kind) && [undefined, i.context?.gymId].includes(metaOf(t).gym_id))));
+  const causeKnown = open.some((i) => i.kind === ACCOUNT_PROBLEM);
+  const crashed = ((crashes.data ?? []) as unknown as Crash[]).filter((c) => !(causeKnown && c.message?.endsWith(ACCOUNT_UNAVAILABLE)));
   const gymIds = [...new Set([...declined.map((t) => metaOf(t).gym_id), ...open.map((i) => i.context?.gymId), ...crashed.map((c) => c.gym_id)]
     .filter((id): id is string => typeof id === 'string' && UUID.test(id)))];
   const gyms = gymIds.length
@@ -154,7 +171,7 @@ async function findProblems(admin: Admin, now: number): Promise<Problem[]> {
       const at = t.createdAt && !Number.isNaN(Date.parse(t.createdAt)) ? t.createdAt : null;
       return {
         key: keyOf('declined', t.reference), lastSeen: at ? Date.parse(at) : 0, // mailed once
-        title: [metaOf(t).kind === 'platform_subscription' ? 'a gym’s payment for GymFlow was declined' : 'a member’s payment was declined',
+        title: [declinedTitle(t),
           gymName.get(String(metaOf(t).gym_id ?? ''))].filter(Boolean).join(' · '),
         detail: `${fmtNaira(t.amountKobo / 100)}: ${redactOperationalText(t.reason ?? 'no reason given', 200)}`,
         when: `${t.reference}${at ? `, ${fmtDateTime(at)}` : ''}`,

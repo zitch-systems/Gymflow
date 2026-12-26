@@ -15,7 +15,7 @@ import { logAudit } from '@/lib/audit';
 import { loadAll, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
-import { reportProblem } from '@/lib/user-problem';
+import { AUTOMATIC_PAYMENT, reportProblem } from '@/lib/user-problem';
 
 type GymUpdate = Database['public']['Tables']['gyms']['Update'];
 
@@ -142,18 +142,20 @@ async function mailOwners(
   build: (gym: BillingGym) => EmailContent,
   template: string,
   idempotencyKey?: string,
-): Promise<void> {
-  if (!process.env.RESEND_API_KEY) return;
+): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false;
   try {
     const [{ data: gym }, owners] = await loadAll([
       admin.from('gyms').select('name, subscription_plan, subscription_billing_cycle, subscription_current_period_end').eq('id', gymId).maybeSingle(),
       getGymOwnerEmails(admin, gymId),
     ]);
-    if (!gym || owners.length === 0) return;
-    await sendPlatformEmail({ to: owners, ...build(gym as BillingGym), template, idempotencyKey });
+    if (!gym || owners.length === 0) return false;
+    const mail = await sendPlatformEmail({ to: owners, ...build(gym as BillingGym), template, idempotencyKey });
+    return mail.ok || Boolean(mail.error?.startsWith('Resend 409')); // 409: they already have this one
   } catch (e) {
     // The payment is already settled: a missing email never undoes that.
     console.error(`[platform-billing] ${template} email for gym ${gymId} not sent:`, redactOperationalText((e as Error).message, 300));
+    return false;
   }
 }
 
@@ -398,8 +400,6 @@ async function setStatusBySubscription(admin: Admin, data: Json, status: 'past_d
   // Both states lock the console at a date the owner has no other way of
   // learning — the console itself is what stops opening.
   if (status === 'past_due') {
-    reportProblem('a gym’s payment for GymFlow failed', 'Its card was declined. The owner has been told.',
-      { who: 'gym staff', gymId, reference: subscriptionCode });
     const amountKobo = Number(data.amount ?? 0);
     // Keyed per subscription per DAY, not per event. Paystack dunning fires a
     // separate invoice.payment_failed for each retry, and the owner should hear
@@ -407,7 +407,7 @@ async function setStatusBySubscription(admin: Admin, data: Json, status: 'past_d
     // stamp lets tomorrow's attempt through while collapsing a same-day retry
     // (and any webhook redelivery that slips past the replay ledger).
     const stamp = new Date().toISOString().slice(0, 10);
-    await mailOwners(admin, gymId, (gym) => subscriptionPastDue({
+    const told = await mailOwners(admin, gymId, (gym) => subscriptionPastDue({
       gymName: gym.name ?? 'your gym',
       amountNaira: (amountKobo > 0 ? amountKobo : planKobo(gym.subscription_plan, gym.subscription_billing_cycle)) / 100,
       tier: planLabel(gym.subscription_plan),
@@ -415,6 +415,8 @@ async function setStatusBySubscription(admin: Admin, data: Json, status: 'past_d
       graceEndDate: accessUntil(gym.subscription_current_period_end),
       billingUrl: platformAppUrl('/admin/billing'),
     }), 'subscription_past_due', `platform-pastdue-${subscriptionCode ?? gymId}:${stamp}`);
+    reportProblem(AUTOMATIC_PAYMENT.gym, `Paystack couldn’t charge its card. ${told ? 'We emailed the owner.' : 'The owner doesn’t know: our email to them didn’t go out.'}`,
+      { who: 'gym staff', gymId, reference: subscriptionCode });
   } else {
     // Keyed on the subscription so this and the owner-initiated cancel in
     // lib/actions/platform-billing.ts — which fire seconds apart for the same

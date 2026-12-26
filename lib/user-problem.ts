@@ -26,6 +26,13 @@ export const BROWSER_PROBLEMS: Readonly<Record<string, string>> = {
   action: 'a button or form got no usable answer',
 };
 
+/** Charges Paystack makes by itself. lib/problem-alerts.ts leaves the same charge
+ *  out of its list of declined payments. */
+export const AUTOMATIC_PAYMENT = {
+  member: 'a member’s automatic payment failed',
+  gym: 'a gym’s payment for GymFlow failed',
+} as const;
+
 const textOf = (reason: unknown): string => {
   if (typeof reason === 'string') return reason;
   const { code, message } = (reason ?? {}) as { code?: unknown; message?: unknown };
@@ -50,6 +57,13 @@ async function record(what: string, reason: unknown, { reference, saw, ...known 
     // These close by themselves after a quiet week. A payment stays open until someone has looked.
     ...(reference ? { reference } : { trigger: 'person' }),
   });
+}
+
+/** Our own limits turned someone away. Often that is a real person: a gym's whole
+ *  floor can share one internet address. Answers with the sentence they read. */
+export function lockedOut(doing: 'signing in' | 'signing up' | 'resetting a password', why: string, saw: string, details: ProblemDetails = {}): string {
+  reportProblem(`someone is locked out of ${doing}`, why, { ...details, saw });
+  return saw;
 }
 
 /** After checkout: Paystack couldn't say whether the money moved. Payments that

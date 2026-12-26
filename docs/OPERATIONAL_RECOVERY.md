@@ -107,7 +107,7 @@ that is unset, `PLATFORM_ALERT_EMAILS`) about what is new (`lib/problem-alerts.t
   (each is mailed once);
 - pages and requests that crashed (`client_errors`);
 - anything a gym's staff, a coach or a member was told had failed: an action, a
-  save, part of a page, a sign-in lock-out, an error only their browser saw
+  save, part of a page, being locked out of signing in or up, an error only their browser saw
   (`lib/user-problem.ts`);
 - open incidents (`operational_incidents`), which is where every handled failure
   goes that is reported with `captureServerEvent()`;

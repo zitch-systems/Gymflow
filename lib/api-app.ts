@@ -102,10 +102,10 @@ export function authFailure(error: unknown): Response {
   if (status === 400 || status === 401 || status === 403) {
     return json({ error: 'Your session has expired. Please sign in again.', code: 'expired' }, 401);
   }
+  reportProblem('the sign-in service gave no answer', error, { who: 'a member', page: PHONE_APP });
   if (status === 429) {
     return json({ error: 'Authentication is temporarily unavailable. Please try again.', code: 'retryable' }, 429);
   }
-  reportProblem('the sign-in service gave no answer', error, { who: 'a member', page: PHONE_APP });
   return json({ error: 'Authentication is temporarily unavailable. Please try again.', code: 'retryable' }, 503);
 }
 
