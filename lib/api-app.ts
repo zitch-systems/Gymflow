@@ -11,6 +11,8 @@ import type { Database } from '@/lib/database.types';
 import { GYM_COLUMNS, type Gym } from '@/lib/gym-columns';
 import { chargedMembership } from '@/lib/member-sub-core';
 import { ROOT_DOMAIN } from '@/lib/tenant';
+import { PHONE_APP } from '@/lib/request-person';
+import { reportProblem } from '@/lib/user-problem';
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -31,6 +33,7 @@ export function json(body: unknown, status = 200): Response {
 export function dataUnavailable(reason: unknown): Response {
   const { code, message } = (reason ?? {}) as { code?: unknown; message?: unknown };
   console.error('[api-app] could not load data:', redactOperationalText([code, message].filter(Boolean).join(' ') || reason, 500));
+  reportProblem('the phone app could not load data', reason, { who: 'a member', page: PHONE_APP });
   return json({ error: 'Your gym data could not be loaded. Please try again.', code: 'retryable' }, 503);
 }
 
@@ -99,6 +102,7 @@ export function authFailure(error: unknown): Response {
   if (status === 400 || status === 401 || status === 403) {
     return json({ error: 'Your session has expired. Please sign in again.', code: 'expired' }, 401);
   }
+  reportProblem('the sign-in service gave no answer', error, { who: 'a member', page: PHONE_APP });
   if (status === 429) {
     return json({ error: 'Authentication is temporarily unavailable. Please try again.', code: 'retryable' }, 429);
   }
@@ -152,8 +156,8 @@ export async function requireApiMember(
   let userErr: Awaited<ReturnType<AppSupabase['auth']['getUser']>>['error'];
   try {
     ({ data: userData, error: userErr } = await supabase.auth.getUser(token));
-  } catch {
-    return { ok: false, res: authFailure(null) };
+  } catch (e) {
+    return { ok: false, res: authFailure(e) };
   }
   const user = userData?.user;
   if (userErr) return { ok: false, res: authFailure(userErr) };

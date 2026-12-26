@@ -12,6 +12,7 @@ import { saveExtra } from '@/lib/load';
 import { gymCommission } from '@/lib/paystack-payloads';
 import { flagLostPayoutAccount, payoutAccountRefused } from '@/lib/gym-checkout';
 import { CHECKOUT_NOT_OPENED, PAY_AT_THE_DESK, reportProviderProblem } from '@/lib/provider-problem';
+import { reportProblem } from '@/lib/user-problem';
 
 export type StartResult = { ok: true; url: string; reference?: string } | { ok: false; error: string };
 
@@ -117,6 +118,7 @@ export async function startAutoRenewalCore(
   // cannot see — but the reason belongs in the server log, not on their screen.
   if (liveErr) {
     console.error(`[member-billing] live subscription lookup failed for ${user.id}: ${liveErr.message}`);
+    reportProblem('auto-renew could not be turned on', liveErr, { who: 'a member', gymId: gym.id });
     return { ok: false, error: 'We couldn’t check your current auto-renew settings just now. Please try again in a moment.' };
   }
   if (hasLiveMandate(liveSubs)) {

@@ -3,6 +3,8 @@ import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
 import { unpaidOutcome } from '@/lib/payment-return';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { createNonce, standalonePagePolicy } from '@/lib/csp';
+import { PHONE_APP } from '@/lib/request-person';
+import { reportNotApplied, reportProblem, reportUnverified } from '@/lib/user-problem';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -106,6 +108,7 @@ export async function GET(req: Request) {
     const v = await verifyTransaction(reference);
     if (!v.ok || v.status !== 'success') {
       if (!v.ok) console.error(`[app/pay/callback] verify failed for ${reference}: ${v.error}`);
+      reportUnverified(v, reference, { who: 'a member', page: PHONE_APP });
       const outcome = unpaidOutcome(v, 'membership');
       return handOff(outcome.kind === 'unconfirmed' ? 'pending' : 'failed', reference, outcome.message);
     }
@@ -116,11 +119,13 @@ export async function GET(req: Request) {
     const f = await fulfillVerifiedMemberCharge(v);
     if (!f.ok) {
       console.error(`[app/pay/callback] fulfill failed for ${v.reference}: ${f.error}`);
+      reportNotApplied('a member paid and it wasn’t added to their membership', v, f.error, { who: 'a member', page: PHONE_APP });
       return handOff('success', v.reference, 'Your payment went through. Your membership will update shortly.');
     }
     return handOff('success', v.reference, 'Your membership has been extended. Back to training.');
   } catch (e) {
     console.error(`[app/pay/callback] ${reference}: ${(e as Error).message}`);
+    reportProblem('a payment could not be confirmed', e, { who: 'a member', page: PHONE_APP, reference });
     return handOff('pending', reference, 'We couldn’t confirm this payment. If you were charged, it’ll reflect shortly.');
   }
 }

@@ -10,6 +10,7 @@
 import { redactOperationalText } from '@/lib/operational-core';
 import { authUnreachable } from '@/lib/auth/unreachable';
 import { captureServerEvent } from '@/lib/server-error';
+import { reportProblem } from '@/lib/user-problem';
 
 export type AuthFailure = { message?: string; code?: string; status?: number; name?: string } | null | undefined;
 
@@ -39,6 +40,10 @@ const BY_CODE: Record<string, string> = {
   user_not_found: SIGN_IN_EXPIRED,
 };
 
+/** Our settings or the service's own limit, not something this person did: the
+ *  next one gets the same answer. */
+const OURS = new Set(['over_request_rate_limit', 'signup_disabled', 'email_provider_disabled', 'email_address_not_authorized']);
+
 /** The refusal's code. The two that matter most are recognised by their text as
  *  well, so an answer without a code still reads as "wrong password". */
 export function authErrorCode(error: AuthFailure): string | null {
@@ -53,16 +58,21 @@ export function authErrorCode(error: AuthFailure): string | null {
 /** The sentence to show. `fallback` says what could not be done and what to try. */
 export function friendlyAuthError(error: AuthFailure, fallback: string): string {
   const code = authErrorCode(error);
-  if (code && Object.hasOwn(BY_CODE, code)) return BY_CODE[code];
+  if (code && Object.hasOwn(BY_CODE, code)) {
+    if (OURS.has(code)) reportProblem('the sign-in service is turning people away', error, { saw: BY_CODE[code] });
+    return BY_CODE[code];
+  }
   console.error('[auth-error]', JSON.stringify({
     code, status: error?.status ?? null, message: redactOperationalText(error?.message ?? '', 300),
   }));
+  reportProblem('signing in or an account change failed', error, { saw: fallback });
   return error && authUnreachable(error) ? NO_ANSWER : fallback;
 }
 
 /** What to answer when a sign-up can't go ahead for a reason that isn't theirs. */
 export function signUpUnavailable(source: string, reason: unknown): string {
   console.error(`[${source}] could not go ahead:`, redactOperationalText((reason as Error)?.message ?? reason, 300));
+  reportProblem('someone could not sign up', reason, { saw: CANT_CREATE_ACCOUNT });
   return CANT_CREATE_ACCOUNT;
 }
 

@@ -8,9 +8,11 @@
 //
 // Catching an error also used to hide it: these messages went to one person's
 // screen and nowhere else, so nobody could find out afterwards what had failed.
+// GymFlow's operators now get an email about them (lib/problem-alerts.ts).
 
 import { unstable_rethrow } from 'next/navigation';
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 
 /** Throw this when the message is meant for the person using the app. */
 export class UserError extends Error {
@@ -32,5 +34,6 @@ export function actionError(e: unknown, fallback = GENERIC): string {
   if (e instanceof UserError) return e.message;
   // The stack, because by now the message alone does not say which action failed.
   console.error('[action-error]', redactOperationalText(e instanceof Error ? e.stack ?? e.message : e));
+  reportProblem('an action failed', e, { saw: fallback });
   return fallback;
 }

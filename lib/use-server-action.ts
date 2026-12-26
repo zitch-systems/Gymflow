@@ -1,6 +1,7 @@
 'use client';
 
 import { useActionState, useMemo, useState } from 'react';
+import { reportBrowserProblem } from '@/lib/report-browser-problem';
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from 'next/navigation';
 
 // A server action can fail before it answers: no signal, a gateway timeout, a
@@ -42,7 +43,10 @@ async function attempt<T>(run: () => Promise<T>, options?: ActionOptions): Promi
   try {
     return { answer: await run() };
   } catch (e) {
-    return { failed: unansweredMessage(e, { ...options, wasOffline }) };
+    const failed = unansweredMessage(e, { ...options, wasOffline });
+    // A TypeError is a lost connection, and an old page only needs a refresh.
+    if (!wasOffline && !(e instanceof TypeError) && failed !== UPDATED) reportBrowserProblem('action', e);
+    return { failed };
   }
 }
 

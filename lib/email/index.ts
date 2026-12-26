@@ -147,6 +147,16 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
  * payment webhook.
  */
 export function platformAlertRecipients(): string[] {
-  return (process.env.PLATFORM_ALERT_EMAILS ?? '')
-    .split(',').map((e) => e.trim()).filter((e) => EMAIL_RE.test(e));
+  return addressList(process.env.PLATFORM_ALERT_EMAILS);
+}
+
+/** Who hears about crashes and failed jobs (lib/problem-alerts.ts). Separate from
+ *  the list above, which also gets what visitors write in the contact form. */
+export function problemAlertRecipients(): string[] {
+  const own = addressList(process.env.OPS_ALERT_EMAILS);
+  return own.length ? own : platformAlertRecipients();
+}
+
+function addressList(value: string | undefined): string[] {
+  return (value ?? '').split(',').map((e) => e.trim()).filter((e) => EMAIL_RE.test(e));
 }

@@ -15,6 +15,7 @@ import {
   deviceLabel, generateCode, generateDeviceToken,
   hashCode, hashDeviceToken, verdictMessage,
 } from '@/lib/two-factor';
+import { lockedOut, reportProblem } from '@/lib/user-problem';
 
 // Server half of email two-factor for gym staff. The rules live in
 // lib/two-factor.ts (pure, unit-tested); this file is the row access, the
@@ -108,6 +109,7 @@ export type IssueResult = { ok: boolean; error?: string };
 /** Staff who can't get past this step can't work, so why it failed is logged. */
 function failed(what: string, reason: { code?: unknown; message?: unknown } | null, error: string): { ok: false; error: string } {
   console.error(`[two-factor] ${what}:`, redactOperationalText([reason?.code, reason?.message].filter(Boolean).join(' ') || 'nothing came back', 300));
+  reportProblem('a sign-in code could not be sent', reason, { saw: error });
   return { ok: false, error };
 }
 
@@ -132,7 +134,10 @@ export async function issueChallenge(target: { userId: string; email: string }):
     rateLimit(`2fa:user:${target.userId}`, 6, 3600),
     rateLimit(`2fa:ip:${ip}`, 20, 3600),
   ]);
-  if (!userOk || !ipOk) return { ok: false, error: 'Too many codes requested. Please wait a while and try again.' };
+  if (!userOk || !ipOk) {
+    return { ok: false, error: lockedOut('signing in', 'They asked for too many codes. It clears within an hour.',
+      'Too many codes requested. Please wait a while and try again.', { who: 'gym staff', userId: target.userId }) };
+  }
 
   const code = generateCode();
   const expiresAt = new Date(Date.now() + CODE_TTL_SECONDS * 1000).toISOString();

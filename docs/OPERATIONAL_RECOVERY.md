@@ -98,11 +98,42 @@ locks by date and doesn't wait for the job. Paying, or **Extend trial** on the
 gym's page in the platform console, brings them back. An extended trial runs to
 its date: Paystack retrying or closing the gym's old subscription doesn't end it.
 
+## Problem alerts
+
+`/api/cron/alerts` runs every ten minutes and emails `OPS_ALERT_EMAILS` (or, when
+that is unset, `PLATFORM_ALERT_EMAILS`) about what is new (`lib/problem-alerts.ts`):
+
+- payments Paystack declined in the last 24 hours, read from Paystack's own list
+  (each is mailed once);
+- pages and requests that crashed (`client_errors`);
+- anything a gym's staff, a coach or a member was told had failed: an action, a
+  save, part of a page, being locked out of signing in or up, an error only their browser saw
+  (`lib/user-problem.ts`);
+- open incidents (`operational_incidents`), which is where every handled failure
+  goes that is reported with `captureServerEvent()`;
+- scheduled jobs that keep failing or have stopped;
+- Paystack events waiting for more than 30 minutes.
+
+Each line names the gym and the kind of person, never who it was. The gym comes
+from the site's address or from an unchecked sign-in, so use it to find the
+problem and not as proof. A wrong password, a missing field, something typed
+twice and a closed checkout aren't reported. Nor is a lost connection, or a
+crash inside the phone app itself; the app's requests to GymFlow are covered.
+
+One email lists everything that is new, money first. The same problem is mailed again only if
+it is still happening six hours later. What was sent is remembered in
+`operational_job_state.cursor`. One person's trouble closes by itself after a
+quiet week; an incident about a payment stays open until someone resolves it.
+If the database can't be reached at all, it says
+so by email. The daily job (`/api/cron`) checks that the alerts themselves still
+run. If the whole site or Vercel is down, nothing here runs: only a monitor
+outside GymFlow notices that.
+
 ## Heartbeats and HTTP status
 
 `operational_job_state` records start, heartbeat, success, watermark, last
 error, and consecutive failure count for notifications, backups,
-reconciliation, webhook recovery, membership freezes, and free trials. Missing
+reconciliation, webhook recovery, membership freezes, free trials, and problem alerts. Missing
 service credentials return 503.
 Mandatory job failures return 500 so Vercel records a failed invocation. The
 platform Job health page is guarded by `requirePlatformAdmin()`, which requires

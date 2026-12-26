@@ -8,6 +8,7 @@ import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 import { gymFacts, membershipSnapshot, planOptions, upcomingClasses, visitState } from '@/lib/whatsapp/membership';
 import type { WhatsAppGym, WhatsAppGymSettings } from '@/lib/whatsapp/settings';
 import type { Database } from '@/lib/database.types';
+import { reportProblem } from '@/lib/user-problem';
 
 type Admin = SupabaseClient<Database>;
 
@@ -173,6 +174,7 @@ export async function askAssistant(
     if (!res.ok) {
       if (totalTokens) await recordUsage(admin, params.gym.id, totalTokens);
       console.error(`[ai] ${resolved.slug}/${resolved.model} failed: ${res.error}`);
+      reportProblem('the AI assistant gave no answer', res.error, { gymId: params.gym.id });
       return { ok: false, reason: 'error', detail: res.error };
     }
 

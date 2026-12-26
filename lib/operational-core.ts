@@ -1,8 +1,8 @@
 import { createHash } from 'crypto';
 
 const SAFE_CONTEXT_KEYS = new Set([
-  'attempts', 'count', 'deferred', 'event', 'gymId', 'job', 'reference',
-  'source', 'status', 'trigger',
+  'attempts', 'count', 'deferred', 'event', 'gymId', 'job', 'page', 'reference',
+  'source', 'status', 'trigger', 'who',
 ]);
 
 /** Remove common credentials and personal identifiers before an error reaches
@@ -18,13 +18,19 @@ export function redactOperationalText(value: unknown, max = 2_000): string {
     .slice(0, max);
 }
 
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** One of our own ids says which gym this is about, and names nobody. Some end
+ *  in twelve digits, which would otherwise be taken for an account number. */
+const redactValue = (value: string, max: number) => (UUID.test(value) ? value : redactOperationalText(value, max));
+
 export function safeIncidentContext(extra?: Record<string, unknown>): Record<string, unknown> {
   if (!extra) return {};
   const out: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(extra)) {
     if (!SAFE_CONTEXT_KEYS.has(key) || raw == null) continue;
     if (typeof raw === 'number' || typeof raw === 'boolean') out[key] = raw;
-    else if (typeof raw === 'string') out[key] = redactOperationalText(raw, 300);
+    else if (typeof raw === 'string') out[key] = redactValue(raw, 300);
     else if (Array.isArray(raw)) {
       out[key] = raw.slice(0, 10).filter((v) => typeof v === 'string').map((v) => redactOperationalText(v, 200));
     }
@@ -35,7 +41,7 @@ export function safeIncidentContext(extra?: Record<string, unknown>): Record<str
 export function incidentReference(extra?: Record<string, unknown>): string | null {
   for (const key of ['reference', 'gymId', 'job']) {
     const value = extra?.[key];
-    if (typeof value === 'string' && value) return redactOperationalText(value, 200);
+    if (typeof value === 'string' && value) return redactValue(value, 200);
   }
   return null;
 }

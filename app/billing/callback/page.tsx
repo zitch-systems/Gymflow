@@ -4,6 +4,7 @@ import { requireAdminStaff } from '@/lib/auth/dal';
 import { verifyTransaction } from '@/lib/paystack';
 import { handlePlatformEvent } from '@/lib/platform-fulfill';
 import { NOT_FOUND_MESSAGE, unpaidOutcome } from '@/lib/payment-return';
+import { reportNotApplied, reportUnverified } from '@/lib/user-problem';
 
 export const metadata = { title: 'Billing' };
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,7 @@ export default async function BillingCallback({ searchParams }: { searchParams: 
         },
       });
       if (!f.ok) console.error(`[billing/callback] activate failed for ${v.reference}: ${f.error}`);
+      if (!f.ok) reportNotApplied('a gym paid for GymFlow and its plan wasn’t activated', v, f.error, { who: 'gym staff', gymId: gym.id });
       ok = f.ok;
       msg = f.ok ? 'Your GymFlow subscription is active. Thank you!'
         : `Your payment was received, but your subscription has not been activated yet. Please do not pay again. If it has not updated shortly, contact hello@gymflow.ng with reference ${v.reference}.`;
@@ -55,6 +57,7 @@ export default async function BillingCallback({ searchParams }: { searchParams: 
       msg = outcome.message;
       unconfirmed = outcome.kind === 'unconfirmed';
       if (!v.ok) console.error(`[billing/callback] verify failed for ${reference}: ${v.error}`);
+      reportUnverified(v, reference, { who: 'gym staff', gymId: gym.id });
     }
   }
   const waiting = charged || unconfirmed;

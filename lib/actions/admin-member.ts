@@ -23,6 +23,7 @@ import { MEMBER_TEMPLATES, membershipPaused, membershipResumed, receipt, welcome
 import { soldAs } from '@/lib/plan-addon';
 import { announceTrainer, trainerTimeExtra } from '@/lib/trainer-time';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { reportProblem } from '@/lib/user-problem';
 
 export type ActionState = { ok: boolean; error: string | null; message?: string };
 
@@ -287,6 +288,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
     if (error) {
       console.error('[staff-payment] save not confirmed:', error.code);
       const rejected = ['22023', '42501', '23503'].includes(error.code ?? '');
+      if (!rejected) reportProblem('a payment taken at the desk may not be saved', error, { gymId, reference: receiptReference });
       return { ok: false, error: rejected ? friendlyDbError(error, 'This payment could not be recorded. Check the details and try again.') : 'We could not confirm the save. Retry with the same receipt number; do not take another payment.' };
     }
     const saved = data as unknown as { created: boolean; payment_id: string; end_date: string | null; amount_kobo: number };
@@ -325,6 +327,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
     unstable_rethrow(e);
     if (e instanceof UserError) return { ok: false, error: actionError(e) };
     console.error('[staff-payment] save interrupted:', redactOperationalText((e as Error).message, 300));
+    reportProblem('a payment taken at the desk may not be saved', e, { reference: receiptReference });
     return { ok: false, error: 'We could not confirm the save. Retry with the same receipt number; do not take another payment.' };
   }
 }

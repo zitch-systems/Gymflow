@@ -16,10 +16,16 @@
 // test reads the finished database and fails when a message is in neither.
 
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 
 type DbError = { message?: string | null; code?: string | null } | null | undefined;
 
 const GENERIC = 'That could not be saved. Please try again.';
+
+/** What people cause themselves: something typed twice, badly, or on a page that
+ *  was left open. Any other refusal means a screen offered what the database
+ *  won't take, and the operators hear of it. */
+const THEIR_OWN = new Set(['23505', '23503', '22001', '22P02', '22003', '22007', '22008']);
 
 export const OUR_MESSAGES: Readonly<Record<string, string>> = {
   // Gym settings
@@ -112,12 +118,12 @@ export function friendlyDbError(error: DbError, fallback = GENERIC): string {
 
   const code = error?.code ?? '';
   // Every other refusal is logged, including the ones with a plain sentence
-  // below: an RLS refusal on a screen that should have worked is a bug report,
-  // and this is now the only place its cause is written down.
+  // below: an RLS refusal on a screen that should have worked is a bug report.
   console.error('[db-error]', JSON.stringify({
     code: code || null,
     message: redactOperationalText(error?.message ?? '', 500),
   }));
+  if (!THEIR_OWN.has(code)) reportProblem('the database refused to save or read something', error);
 
   switch (code) {
     case '23505':

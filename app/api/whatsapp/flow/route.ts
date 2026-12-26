@@ -26,6 +26,7 @@ import {
 import { contactByWaId, linkContact } from '@/lib/whatsapp/contacts';
 import { gymById } from '@/lib/whatsapp/settings';
 import { captureServerEvent } from '@/lib/server-error';
+import { reportProblem } from '@/lib/user-problem';
 
 // Meta Flows data-exchange endpoint.
 //
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
       error: typeof report.error === 'string' ? report.error.slice(0, 200) : null,
       error_message: typeof report.error_message === 'string' ? report.error_message.slice(0, 300) : null,
     }));
+    reportProblem('a WhatsApp form broke', [report.error, report.error_message].filter((s) => typeof s === 'string').join(': ').slice(0, 300) || 'no reason given', { who: 'a member', page: 'WhatsApp' });
     return reply({ version: FLOW_DATA_API_VERSION, data: { acknowledged: true } });
   }
 

@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { dateOfBirthError, emergencyPhoneError, parseGender } from '@/lib/profile-validation';
 import { normalizeNgPhone, splitName } from '@/lib/format';
+import { reportProblem } from '@/lib/user-problem';
 
 export type SaveState = { ok: boolean; error: string | null };
 
@@ -45,6 +46,7 @@ export async function updateMemberProfile(_prev: SaveState, formData: FormData):
   const { error } = await supabase.from('profiles').update(patch).eq('id', user.id);
   if (error) {
     console.error(`[profile] member update failed: ${error.message}`);
+    reportProblem('a profile could not be saved', error);
     return { ok: false, error: 'Could not save your details. Please try again.' };
   }
   revalidatePath('/dashboard/profile');
@@ -69,6 +71,7 @@ export async function updateOwnProfile(_prev: SaveState, formData: FormData): Pr
     .eq('id', user.id);
   if (error) {
     console.error(`[profile] own update failed: ${error.message}`);
+    reportProblem('a profile could not be saved', error);
     return { ok: false, error: 'Could not save your profile. Please try again.' };
   }
 

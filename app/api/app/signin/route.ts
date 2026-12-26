@@ -5,6 +5,8 @@ import { gymCanUse } from '@/lib/entitlements';
 import { authErrorCode, friendlyAuthError } from '@/lib/auth/auth-error';
 import { authUnreachable } from '@/lib/auth/unreachable';
 import { twoFactorRequiredForUser } from '@/lib/auth/two-factor';
+import { PHONE_APP } from '@/lib/request-person';
+import { lockedOut } from '@/lib/user-problem';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -37,7 +39,10 @@ export async function POST(req: Request) {
     rateLimit(`app-signin:ip:${ip}`, 30, 900),
     rateLimit(`app-signin:email:${email}`, 10, 900),
   ]);
-  if (!ipOk || !emailOk) return json({ error: 'Too many sign-in attempts. Please wait a few minutes and try again.' }, 429);
+  if (!ipOk || !emailOk) {
+    return json({ error: lockedOut('signing in', 'They tried to sign in too many times. It clears within 15 minutes.',
+      'Too many sign-in attempts. Please wait a few minutes and try again.', { who: 'a member', page: PHONE_APP }) }, 429);
+  }
 
   try {
     const gym = await resolveGymByCode(code);

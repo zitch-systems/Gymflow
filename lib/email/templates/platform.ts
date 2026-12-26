@@ -1091,3 +1091,54 @@ export function gymBackupReady(o: {
     ],
   };
 }
+
+// ── GymFlow's own operators ──────────────────────────────────────────────────
+
+export type ProblemLine = { title: string; detail?: string | null; when: string };
+
+/** What went wrong on GymFlow since the last look (lib/problem-alerts.ts). */
+export function problemsFound(o: { problems: ProblemLine[]; /** Found but not listed. */ more: number; url: string }): EmailContent {
+  const total = o.problems.length + o.more;
+  const title = (x: ProblemLine) => x.title.charAt(0).toUpperCase() + x.title.slice(1);
+  return {
+    subject: line(total === 1 ? `GymFlow problem: ${title(o.problems[0])}` : `GymFlow: ${total} problems to look at`).slice(0, 150),
+    preheader: line(title(o.problems[0])),
+    blocks: [
+      h1(total === 1 ? 'Something went wrong on GymFlow' : `${total} things went wrong on GymFlow`),
+      ...o.problems.flatMap((x) => [
+        p(t`${strong(title(x))}`),
+        ...(x.detail ? [p(t`${line(x.detail).slice(0, 400)}`)] : []),
+        small(t`${x.when}`),
+      ]),
+      ...(o.more ? [p(`And ${o.more} more.`)] : []),
+      button('Open Job health', o.url),
+      small('You hear about the same problem again only if it is still happening six hours later.'),
+    ],
+  };
+}
+
+export function databaseUnreachable(o: { reason: string }): EmailContent {
+  return {
+    subject: 'GymFlow can’t reach its database',
+    preheader: 'Sign-in, check-in and payments are probably not working.',
+    blocks: [
+      h1('GymFlow can’t reach its database'),
+      p('Sign-in, check-in and payments are probably not working. Look at the Supabase project first: is it paused, restarting or out of space?'),
+      small(t`${line(o.reason).slice(0, 400)}`),
+    ],
+  };
+}
+
+export function alertsStopped(o: { since: string | null; reason: string | null; url: string }): EmailContent {
+  return {
+    subject: 'GymFlow’s problem alerts have stopped',
+    preheader: 'Until they run again, nobody is told when something breaks.',
+    blocks: [
+      h1('Problem alerts have stopped'),
+      p(o.since ? t`They last worked on ${strong(o.since)}. Until they run again, nobody is told when something breaks.`
+        : 'They have never worked. Until they do, nobody is told when something breaks.'),
+      ...(o.reason ? [small(t`${line(o.reason).slice(0, 400)}`)] : []),
+      button('Open Job health', o.url),
+    ],
+  };
+}

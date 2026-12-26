@@ -4,6 +4,7 @@ import { UserError } from '@/lib/action-error';
 import { fmtDate, watDateISO } from '@/lib/format';
 import { LIVE_SUB_STATUSES } from '@/lib/member-sub-core';
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Called with the member's own client, the mobile API's and staff's; see
@@ -32,6 +33,7 @@ export async function entryToday(supabase: Sb, gymId: string, memberId: string):
     .order('end_date', { ascending: false }).limit(1).maybeSingle();
   if (error) {
     console.error('[door] a membership could not be read:', redactOperationalText(error.message, 300));
+    reportProblem('the door check could not read a membership', error, { gymId });
     throw new UserError('The membership could not be loaded. Please try again.');
   }
   const sub = data as { status: string; start_date: string | null; end_date: string | null; pause_end: string | null } | null;

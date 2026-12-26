@@ -1,5 +1,6 @@
 import 'server-only';
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 
 // A page that could not read its data has to say so.
 //
@@ -73,6 +74,7 @@ export async function loadExtra<T>(what: string, read: PromiseLike<T>): Promise<
   const result = await read;
   if (!failureOf(result)) return result;
   console.error(`[load] ${what} could not be read:`, causeOf(result));
+  reportProblem(`${what} could not be read`, causeOf(result));
   return null;
 }
 
@@ -92,5 +94,6 @@ export async function saveExtra(what: string, write: PromiseLike<unknown>): Prom
   const result = await write;
   if (!failureOf(result)) return true;
   console.error(`[load] ${what} could not be saved:`, causeOf(result));
+  reportProblem(`${what} could not be saved`, causeOf(result));
   return false;
 }

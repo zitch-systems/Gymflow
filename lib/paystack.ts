@@ -517,6 +517,9 @@ export type PaystackTxn = {
   amountKobo: number;
   paidAt: string | null;
   channel: string | null;
+  createdAt: string | null;
+  /** Why the bank or Paystack said no, in their words. */
+  reason: string | null;
   /** Restricted event-shaped subset used to repair a dropped charge webhook.
    * Authorization tokens and customer contact details are deliberately absent. */
   memberEventData: Record<string, unknown>;
@@ -565,6 +568,8 @@ export async function listTransactionsPage(params: {
         amountKobo: Number(t.amount ?? 0),
         paidAt: t.paid_at ? String(t.paid_at) : null,
         channel: t.channel ? String(t.channel) : null,
+        createdAt: t.created_at ? String(t.created_at) : null,
+        reason: t.gateway_response ? String(t.gateway_response) : null,
         memberEventData: {
           reference: t.reference,
           amount: t.amount,
