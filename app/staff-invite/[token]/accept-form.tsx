@@ -14,7 +14,7 @@ export function AcceptInviteForm({ token, gymName }: { token: string; gymName: s
     <form {...keep} action={action} style={{ display: 'grid', gap: 12 }}>
       <input type="hidden" name="token" value={token} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-        <button className="gf-btn gf-btn-primary" type="submit" disabled={pending}>{pending ? 'Joining…' : `Join ${gymName}`}</button>
+        <button className="gf-btn gf-btn-primary gf-btn-wrap" type="submit" disabled={pending}>{pending ? 'Joining…' : `Join ${gymName}`}</button>
         <Link href="/launch" className="gf-btn gf-btn-secondary">Not now</Link>
       </div>
       {state.error && <p role="alert" className="act-fb err">{state.error}</p>}

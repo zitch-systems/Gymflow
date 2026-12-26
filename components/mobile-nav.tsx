@@ -71,7 +71,8 @@ export function useMobileNav(pathname: string) {
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener('keydown', onKey);
-      opener?.focus();
+      // Without moving the page: in a very short window the burger has scrolled away with the top bar.
+      opener?.focus({ preventScroll: true });
     };
   }, [close, drawerOpen]);
 

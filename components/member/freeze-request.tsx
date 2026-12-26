@@ -67,7 +67,8 @@ export function FreezeRequest({ sub, offered, unavailable }: { sub: Sub | null; 
       </button>
       {open && (
         <form {...keep} action={action} aria-busy={pending} style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          {/* A date picker can't get narrower than about 175px, so on a phone the two go one under the other. */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))', gap: 10 }}>
             <label style={{ display: 'block', fontSize: 12, color: 'var(--gf-muted)' }}>
               Freeze from
               <input name="pauseStart" type="date" defaultValue={defaultStart} min={today} max={maxStart || undefined} required className="gf-input" style={{ marginTop: 4 }} />

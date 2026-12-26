@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Check, AlertCircle, TriangleAlert } from 'lucide-react';
+import { HeldSelect } from '@/components/saved-fields';
 import { setGymCommission, type CommissionState } from '@/lib/actions/platform-gym';
 import { editorMode, type CommissionMode } from '@/lib/commission-settings';
 import { useServerAction } from '@/lib/use-server-action';
@@ -70,14 +71,14 @@ export function CommissionEditor({ gymId, pct, mode = 'percentage', fixed = 0, s
         {/* Named by aria-label rather than a visible <label>: the table cell has
             no room for one, and this repo has no visually-hidden utility to
             borrow. A native select carries its own role and keyboard handling. */}
-        <select
+        <HeldSelect
           className="mode" aria-label="Commission type" title="Commission type"
           value={activeMode} disabled={pending}
           onChange={(e) => setDraftMode(e.target.value as CommissionMode)}
         >
           <option value="percentage">%</option>
           <option value="fixed">₦</option>
-        </select>
+        </HeldSelect>
 
         {activeMode === 'fixed' ? (
           <>

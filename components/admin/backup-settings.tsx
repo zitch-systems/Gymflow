@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { DatabaseBackup, Download, Check, AlertCircle } from 'lucide-react';
+import { HeldTick } from '@/components/saved-fields';
 import { saveBackupSettings, runBackupNow, backupDownloadUrl, type BackupState } from '@/lib/actions/backup';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { callAction, useServerAction } from '@/lib/use-server-action';
@@ -89,7 +90,7 @@ export function BackupSettings({
         <div className="bk-freq" role="radiogroup" aria-label="Backup schedule">
           {FREQUENCIES.map(([value, label, hint]) => (
             <label key={value} className={`bk-opt${freq === value ? ' on' : ''}`}>
-              <input
+              <HeldTick
                 type="radio" name="backup_frequency" value={value}
                 checked={freq === value} onChange={() => setFreq(value)}
               />

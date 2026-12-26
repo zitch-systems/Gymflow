@@ -1,6 +1,7 @@
 'use client';
 
 import { UserRoundCheck, Check, AlertCircle } from 'lucide-react';
+import { SavedSelect } from '@/components/saved-fields';
 import { assignTrainer, type ActionState } from '@/lib/actions/admin-member';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { useServerAction } from '@/lib/use-server-action';
@@ -41,16 +42,13 @@ export function TrainerAssign({ memberId, time, trainers }: { memberId: string; 
         <form {...keep} action={action} aria-busy={pending} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input type="hidden" name="memberId" value={memberId} />
           <label className="gf-form-label" htmlFor="assign-trainer-select" style={{ width: '100%' }}>Trainer</label>
-          {/* A saved form goes back to its first values. Without the key the
-              list said "No trainer assigned" right after someone was, and
-              saving again took them off. */}
-          <select
+          <SavedSelect
             className="gf-select" id="assign-trainer-select" name="instructorId"
-            key={current?.id ?? ''} defaultValue={current?.id ?? ''} style={{ maxWidth: 240 }}
+            saved={current?.id ?? ''} style={{ maxWidth: 240 }}
           >
             <option value="">— No trainer assigned —</option>
             {trainers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          </SavedSelect>
           <button className="gf-btn gf-btn-secondary gf-btn-sm" disabled={pending}>
             <UserRoundCheck strokeWidth={1.9} size={15} /> {pending ? 'Saving…' : 'Save trainer'}
           </button>

@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { load } from '@/lib/load';
 import { fmtNaira } from '@/lib/format';
 import {
-  gymBillingState, PLATFORM_PLANS, isPlanTier, isBillingCycle, planPrice,
+  gymBillingState, PLATFORM_PLANS, TRIAL_PLAN, isPlanTier, isBillingCycle, planPrice,
   CYCLE_LABEL, CYCLE_SUFFIX, type PlanTier, type BillingCycle,
 } from '@/lib/platform-plans';
 import { tierOf, tierHasFeature, requiredTier, type Feature } from '@/lib/entitlements';
@@ -76,8 +76,9 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
   const currentTier: PlanTier | null = isPlanTier(gym.subscription_plan ?? '') ? (gym.subscription_plan as PlanTier) : null;
   // NULL for a gym that subscribed before cycles existed (still billing monthly
   // at Paystack). Left null rather than defaulted so the card shows "—" instead
-  // of quoting a quarterly price the gym isn't actually paying.
-  const currentCycle: BillingCycle | null = isBillingCycle(billing.subscription_billing_cycle ?? '') ? (billing.subscription_billing_cycle as BillingCycle) : null;
+  // of quoting a quarterly price the gym isn't actually paying. The same during a
+  // trial: nobody is charged then, whatever the gym paid before.
+  const currentCycle: BillingCycle | null = state !== 'trial' && isBillingCycle(billing.subscription_billing_cycle ?? '') ? (billing.subscription_billing_cycle as BillingCycle) : null;
   const plan = currentTier ? PLATFORM_PLANS[currentTier] : null;
   const price = currentTier && currentCycle ? planPrice(currentTier, currentCycle) : null;
 
@@ -91,6 +92,9 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
   const badge = STATUS_LABEL[state] ?? STATUS_LABEL.trial;
   const renewLabel = state === 'trial' ? 'Trial ends' : state === 'cancelling' ? 'Access until' : state === 'active' ? 'Renews' : 'Period ends';
   const renewDate = state === 'trial' ? billing.trial_ends_at : billing.subscription_current_period_end ?? billing.trial_ends_at;
+  const included = state === 'trial' && currentTier === TRIAL_PLAN
+    ? `Your free trial includes everything in ${PLATFORM_PLANS[TRIAL_PLAN].name}${billing.trial_ends_at ? ` until ${fmtDate(billing.trial_ends_at)}` : ''}`
+    : `Features on your ${PLATFORM_PLANS[tierOf(gym)].name} plan`;
 
   return (
     <>
@@ -137,7 +141,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           which mirrors the pricing page). Locked rows show the tier that unlocks
           them so owners know what an upgrade buys. */}
       <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-h"><div><h2>What’s included</h2><div className="sub">Features on your {PLATFORM_PLANS[tierOf(gym)].name} plan</div></div></div>
+        <div className="panel-h"><div><h2>What’s included</h2><div className="sub">{included}</div></div></div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '10px 20px', padding: '4px 2px' }}>
           {ALL_FEATURES.map((f) => {
             const has = tierHasFeature(tierOf(gym), f);
@@ -171,15 +175,15 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           {history && history.length ? (
             <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payment history table">
               <table className="tbl" style={{ width: '100%' }}>
-                <thead><tr><th>Date</th><th>Plan</th><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
+                <thead><tr><th>Date</th><th>Plan</th><th>Period</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th><th>Status</th></tr></thead>
                 <tbody>
                   {history.map((h) => {
                     const amounts = paymentAmounts(h);
                     return <tr key={h.id}>
-                      <td>{fmtDate(h.created_at)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(h.created_at)}</td>
                       <td style={{ textTransform: 'capitalize' }}>{h.plan ?? '—'}</td>
                       <td>{fmtDate(h.billing_period_start)} – {fmtDate(h.billing_period_end)}</td>
-                      <td><div className="cell-2"><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded from {fmtNaira(amounts.gross)}</small>}</div></td>
+                      <td className="naira pin" style={{ textAlign: 'right' }}><div className="cell-2"><strong>{fmtNaira(amounts.net)}</strong>{amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded from {fmtNaira(amounts.gross)}</small>}</div></td>
                       <td>{paymentStatusLabel(h)}</td>
                     </tr>;
                   })}

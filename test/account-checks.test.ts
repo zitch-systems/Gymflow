@@ -75,6 +75,7 @@ import { authUnreachable } from '@/lib/auth/unreachable';
 import { provisionOwner } from '@/lib/provision';
 import { provisionMember } from '@/lib/gym-signup';
 import { healJoin } from '@/lib/actions/join';
+import { featuresFor, gymHasFeature } from '@/lib/entitlements';
 import Launch from '@/app/launch/page';
 import type { LaunchNotice } from '@/app/launch/finish-setup';
 
@@ -149,8 +150,10 @@ describe('a failed role read is not "no role"', () => {
     await expect(requireStaff()).rejects.toThrow(UNAVAILABLE);
     expect(mocks.issueChallenge).not.toHaveBeenCalled();
     mocks.rpc = { data: false, error: null };
+    // Nor from a page at all: it can't store the cookie that goes with the code, so
+    // new owners were mailed one on every try and never got in. /verify sends it.
     await expect(requireStaff()).rejects.toThrow('REDIRECT /verify');
-    expect(mocks.issueChallenge).toHaveBeenCalledTimes(1);
+    expect(mocks.issueChallenge).not.toHaveBeenCalled();
   });
 
   it('does not hand the edit form an empty profile', async () => {
@@ -209,6 +212,13 @@ describe('provisionOwner', () => {
     mocks.admin = { gym_staff_links: { error: DOWN } };
     expect(await run()).toEqual({ ok: false, error: 'We couldn’t set up your gym. Please try again.' });
     expect(writes()).toEqual([]);
+  });
+
+  it('starts the gym with everything in Growth', async () => {
+    mocks.admin = { 'gyms:insert': { data: { id: 'g9' } } };
+    expect(await run()).toEqual({ ok: true });
+    const gym = mocks.calls.find((c) => c.table === 'gyms')!.payload as { subscription_plan: string };
+    expect(featuresFor('growth').filter((f) => !gymHasFeature(gym, f))).toEqual([]);
   });
 
   it('takes the gym back when its owner cannot be attached', async () => {

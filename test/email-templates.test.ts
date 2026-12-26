@@ -79,6 +79,7 @@ describe('member templates render safely through the branded pipeline', () => {
       ...base, dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
       setPasswordUrl: 'https://iron-republic.gymflow.ng/reset-password',
       memberCode: 'IRON-42', planName: XSS, endDate: '4 Aug 2026',
+      can: { useApp: true, book: true },
     })],
     ['receipt (panel + money)', member.receipt({
       ...base, amountNaira: 13999, method: 'transfer', reference: XSS,

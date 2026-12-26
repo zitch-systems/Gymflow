@@ -5,7 +5,7 @@ import {
 import { requireStaff, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load, loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, daysLeft, daysUntilDate, endsInPhrase, firstName, watNow } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, daysUntilDate, endsInPhrase, firstName, watNow, figureFit } from '@/lib/format';
 import { parseGymReportingSummary, parseRosterPage, type ReportingRpcClient } from '@/lib/reporting';
 import { checkInMethodLabel } from '@/lib/method-labels';
 import { waitingForTrainer } from '@/lib/trainer-time';
@@ -113,7 +113,7 @@ export default async function AdminDashboard() {
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => {
           const Icon = k.icon;
           return (
@@ -128,7 +128,7 @@ export default async function AdminDashboard() {
         })}
       </section>
 
-      <section className="grid">
+      <section className="grid g-table">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="panel">
             <div className="panel-h">
@@ -157,16 +157,16 @@ export default async function AdminDashboard() {
               // whole document (~276px of body-level horizontal scroll on a
               // 390px phone). Same wrapper the members page uses.
               <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Members table">
-                <table className="mtbl">
-                  <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Ends</th><th style={{ textAlign: 'right' }}>Value</th></tr></thead>
+                <table className="mtbl keep-name">
+                  <thead><tr><th>Member</th><th>Plan</th><th>Status</th><th>Ends</th><th className="pin" style={{ textAlign: 'right' }}>Value</th></tr></thead>
                   <tbody>
                     {memberRows.map((m) => (
                       <tr key={m.id}>
-                        <td><Link href={`/admin/members/${m.id}`} className="who"><span className="gf-avatar gf-avatar-sm">{m.initial}</span><div><strong>{m.name}</strong><small>{m.email}</small></div></Link></td>
-                        <td>{m.plan}</td>
+                        <td><Link href={`/admin/members/${m.id}`} className="who"><span className="gf-avatar gf-avatar-sm">{m.initial}</span><div><strong>{m.name}</strong><small title={m.email}>{m.email}</small></div></Link></td>
+                        <td style={{ whiteSpace: 'normal' }}>{m.plan}</td>
                         <td><span className={`gf-badge ${m.status[0]}`}>{m.status[1]}</span></td>
                         <td>{m.ends}</td>
-                        <td className="naira" style={{ textAlign: 'right' }}>{m.value}</td>
+                        <td className="naira pin" style={{ textAlign: 'right' }}>{m.value}</td>
                       </tr>
                     ))}
                   </tbody>

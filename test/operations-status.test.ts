@@ -32,6 +32,9 @@ describe('operations job display status', () => {
     expect(jobDisplayStatus('membership_freezes', {
       last_succeeded_at: '2026-10-03T11:29:59Z', consecutive_failures: 0,
     }, now).label).toBe('Overdue');
+    expect(jobDisplayStatus('free_trials', {
+      last_succeeded_at: '2026-10-03T11:29:59Z', consecutive_failures: 0,
+    }, now).label).toBe('Overdue');
   });
 
   it('rejects malformed success timestamps', () => {

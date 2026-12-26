@@ -94,7 +94,7 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, 
                   <AlertCircle size={15} strokeWidth={2} style={{ flexShrink: 0 }} /> {curState.error}
                 </p>
               )}
-              <button className="gf-btn gf-btn-primary gf-btn-lg gf-btn-full" type="submit" disabled={curPending}>
+              <button className="gf-btn gf-btn-primary gf-btn-lg gf-btn-full gf-btn-wrap" type="submit" disabled={curPending}>
                 {curPending ? 'Joining…' : `Join ${gymName}`} <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
               </button>
             </form>

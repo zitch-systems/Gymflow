@@ -9,7 +9,7 @@ import { loadAll, loadExtra } from '@/lib/load';
 import { loadGymSettlement } from '@/lib/gym-settlement';
 import { gymHasFeature } from '@/lib/entitlements';
 import { ExportButton } from '@/components/admin/export-button';
-import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO } from '@/lib/format';
+import { fmtNaira, fmtDate, watDayStartUtc, watMonthStartISO, figureFit } from '@/lib/format';
 import { paymentAmounts, paymentBought, paymentStatusLabel } from '@/lib/payment-display';
 import { soldAs } from '@/lib/plan-addon';
 import { paymentMethodLabel } from '@/lib/method-labels';
@@ -103,7 +103,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
       <div className="wtop">
         <div className="balance">
           <small>Net collected this month</small>
-          <div className="amt">{fmtNaira(collected)}</div>
+          <div className="amt" style={figureFit(fmtNaira(collected))}>{fmtNaira(collected)}</div>
           <div className="sub">{monthRows.length} payment{monthRows.length === 1 ? '' : 's'} this month{refundedThisMonth > 0 ? ` · ${fmtNaira(refundedThisMonth)} refunded` : ''}</div>
           {/* Nothing is claimed when the routing couldn't be read. */}
           {settlement && (
@@ -173,7 +173,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
                   scrolls horizontally, and the old order hid the one column a
                   payments list exists for. The Method column is dropped — it
                   duplicated the sub-label under every description. */}
-              <thead><tr><th>Description</th><th style={{ textAlign: 'right' }}>Amount</th><th>Date</th><th>Status</th></tr></thead>
+              <thead><tr><th>Description</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th><th>Date</th><th>Status</th></tr></thead>
               <tbody>
                 {(rows ?? []).map((p) => {
                   const amounts = paymentAmounts(p);
@@ -183,7 +183,7 @@ export default async function AdminWallet({ searchParams }: { searchParams: Prom
                   return (
                     <tr key={p.id}>
                       <td><div className="who"><span className="gf-avatar gf-avatar-sm" style={{ background: 'var(--gf-success-soft)', color: 'var(--gf-success)', border: 'none' }}><CreditCard strokeWidth={1.9} size={15} /></span><div><strong>{plan ? soldAs(plan, paymentBought(p.metadata)?.withTrainer ?? false) : 'Payment'} · {p.member_id ? nameById.get(p.member_id) : '—'}</strong><small>{paymentMethodLabel(p.payment_method)}</small></div></div></td>
-                      <td className={`naira tx-amt ${ok ? 'in' : 'out'}`} style={{ textAlign: 'right' }}>
+                      <td className={`naira pin tx-amt ${ok ? 'in' : 'out'}`} style={{ textAlign: 'right' }}>
                         <div className="cell-2" style={{ alignItems: 'flex-end' }}>
                           <strong>{ok ? '+' : ''}{fmtNaira(ok || amounts.refundState !== 'none' ? amounts.net : amounts.gross)}</strong>
                           {amounts.refunded > 0 && <small>{fmtNaira(amounts.refunded)} refunded from {fmtNaira(amounts.gross)}</small>}

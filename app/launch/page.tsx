@@ -58,12 +58,12 @@ export default async function Launch({ searchParams }: { searchParams: Promise<R
   // The console's URL is configured per deployment, so this is the one place a
   // platform admin learns it — and only after they've proved they are one.
   if (pa) {
-    await requirePrivilegedSession(user);
+    await requirePrivilegedSession();
     redirect(sa());
   }
   const staffRoles = staffLinks.filter((l) => l.is_active === true).map((l) => l.role as string | null);
   if (staffRoles.length > 0) {
-    await requirePrivilegedSession(user);
+    await requirePrivilegedSession();
     redirect(staffRoles.some((r) => r && r !== 'instructor') ? '/admin' : '/coach');
   }
 

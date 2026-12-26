@@ -4,7 +4,7 @@ import { GymTable } from '@/components/superadmin/gym-table';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate } from '@/lib/format';
+import { fmtNaira, fmtDate, figureFit } from '@/lib/format';
 import { sa } from '@/lib/superadmin-path';
 import { monthLabel, parseRevenueSummary } from '@/lib/platform-revenue';
 import { parsePlatformGymSummary, type ReportingRpcClient } from '@/lib/reporting';
@@ -53,7 +53,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
         <Link className="gf-btn gf-btn-primary" href={sa('/onboard')}><UserPlus strokeWidth={1.9} size={16} /> Onboard a gym</Link>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}>
             <div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div>
@@ -85,7 +85,7 @@ export default async function SuperOverview({ searchParams }: { searchParams: Pr
       <div className="panel">
         <div className="panel-h">
           <div><h2>Gyms</h2><div className="sub">{gyms} total · {trial} on trial · {pastDue} past due</div></div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="chips">
             {GYM_FILTERS.map(([k, label]) => (
               <Link key={k} href={k === 'all' ? sa() : sa(`?f=${k}`)} className={gymFilter === k ? 'gf-chip active' : 'gf-chip'} style={{ textDecoration: 'none' }}>{label}</Link>
             ))}

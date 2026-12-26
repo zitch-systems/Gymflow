@@ -45,7 +45,7 @@ const goodDatabase = (): DatabaseSnapshot => ({
 const goodHttp = (): HttpSnapshot => ({
   publicPage: { status: 200, html: true, gymFlowMarker: true },
   unsignedWebhook: { status: 401 },
-  crons: [{ name: 'webhook recovery', status: 200 }, { name: 'Paystack reconciliation', status: 200 }, { name: 'membership freezes', status: 200 }],
+  crons: [{ name: 'webhook recovery', status: 200 }, { name: 'Paystack reconciliation', status: 200 }, { name: 'membership freezes', status: 200 }, { name: 'free trials', status: 200 }],
   serviceSettings: { available: true, authStatus: 200, platformStatus: 200, platformRows: 1 },
 });
 
@@ -120,6 +120,7 @@ describe('production HTTP origin', () => {
       .mockResolvedValueOnce(new Response('{}', { status: 401 }))
       .mockResolvedValueOnce(new Response('{}', { status: 200 }))
       .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
       .mockResolvedValueOnce(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetch);
 
@@ -130,6 +131,7 @@ describe('production HTTP origin', () => {
     expect(fetch.mock.calls.slice(1).map(([url]) => url.href)).toEqual([
       'https://www.gymflow.ng/api/paystack/webhook', 'https://www.gymflow.ng/api/cron/webhook-recovery',
       'https://www.gymflow.ng/api/cron/reconcile', 'https://www.gymflow.ng/api/cron/freezes',
+      'https://www.gymflow.ng/api/cron/trials',
     ]);
     for (const [, init] of fetch.mock.calls.slice(2)) {
       expect(init).toMatchObject({ redirect: 'error', headers: { authorization: 'Bearer test-cron-credential' } });
@@ -160,12 +162,13 @@ describe('production HTTP origin', () => {
       .mockResolvedValueOnce(new Response('{}', { status: 200 }))
       .mockResolvedValueOnce(new Response('{}', { status: 200 }))
       .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
       .mockResolvedValueOnce(Response.json({ disable_signup: false }))
       .mockResolvedValueOnce(Response.json([{ default_commission_pct: 5, default_trial_days: 14 }]));
     vi.stubGlobal('fetch', fetch);
     const snapshot = await httpSnapshot(new URL('https://gymflow.ng'), 'test-cron-credential');
     expect(validateHttpSnapshot(snapshot)).toEqual([]);
-    for (const [, init] of fetch.mock.calls.slice(5)) {
+    for (const [, init] of fetch.mock.calls.slice(6)) {
       expect(init).toMatchObject({ redirect: 'error', headers: { apikey: 'sb_secret_test-never-print' } });
       expect(init.headers.authorization).toBeUndefined();
     }

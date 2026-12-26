@@ -4,6 +4,7 @@ import { Check, AlertCircle, PauseCircle, PlayCircle, Hourglass, Repeat } from '
 import {
   setGymStatus, extendGymTrial, setGymSubscription, type CommissionState,
 } from '@/lib/actions/platform-gym';
+import { SavedSelect } from '@/components/saved-fields';
 import { PLATFORM_PLANS, PLAN_TIERS } from '@/lib/platform-plans';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { useServerAction } from '@/lib/use-server-action';
@@ -101,25 +102,25 @@ export function GymControls({
         <div className="af-grid">
           <label>
             Plan
-            <select name="plan" defaultValue={plan ?? ''} className="gf-input" disabled={subPending}>
+            <SavedSelect name="plan" saved={plan ?? ''} className="gf-input" disabled={subPending}>
               <option value="">No plan</option>
               {PLAN_TIERS.map((t) => <option key={t} value={t}>{PLATFORM_PLANS[t].name}</option>)}
-            </select>
+            </SavedSelect>
           </label>
           <label>
             Subscription status
-            <select name="status" defaultValue={subscriptionStatus} className="gf-input" disabled={subPending}>
+            <SavedSelect name="status" saved={subscriptionStatus} className="gf-input" disabled={subPending}>
               <option value="trial">Trial</option>
               <option value="active">Active</option>
               <option value="past_due">Past due</option>
               <option value="cancelled">Cancelled</option>
-            </select>
+            </SavedSelect>
           </label>
         </div>
         <input type="hidden" name="gymId" value={gymId} />
         <p className="addmember-note">
           Manual override for comping a gym or repairing a missed webhook. Paystack is not called — the gym’s
-          subscription codes are left alone so a later webhook still reconciles.
+          subscription codes are left alone so a later webhook still reconciles. A gym on a trial always has Growth.
         </p>
         <button type="submit" className="gf-btn gf-btn-secondary gf-btn-sm" disabled={subPending}>
           <Repeat size={15} strokeWidth={1.9} /> Save subscription

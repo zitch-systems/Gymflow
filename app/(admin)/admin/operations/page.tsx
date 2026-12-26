@@ -5,7 +5,7 @@ import { LayoutGrid, Dumbbell, Wrench, Receipt, AlertTriangle, Check, Plus, Penc
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, watDateISO } from '@/lib/format';
+import { fmtNaira, fmtDate, watDateISO, figureFit } from '@/lib/format';
 import { ExpenseForm } from '@/components/admin/expense-form';
 
 export const metadata = { title: 'Facility' };
@@ -48,7 +48,7 @@ export default async function AdminFacility() {
         <Link href="/admin/operations/equipment/new" className="gf-btn gf-btn-primary" style={{ textDecoration: 'none' }}><Plus strokeWidth={2} size={16} /> Add equipment</Link>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}

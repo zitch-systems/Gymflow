@@ -403,26 +403,38 @@ export function subscriptionCancelled(o: {
   };
 }
 
-/** Trial running out. The keep/lose split is the whole message — a vague "your
- *  trial is ending" gets ignored until the console locks. */
+/** Trial running out. What each plan keeps is the whole message: the trial has
+ *  everything in Growth, so an owner who picks Starter has to know what goes. */
 export function trialEnding(o: {
   gymName: string;
   daysLeft: number;
   /** Formatted date the trial ends. */
   trialEndDate: string;
+  /** Its members can still use their app if no plan is picked. */
+  keepsMemberApp: boolean;
+  /** It joined early enough for its Starter plan to include the member app
+   *  (gyms.legacy_full_access). */
+  earlyGym: boolean;
   billingUrl: string;
 }): EmailContent {
   const when = inDays(o.daysLeft);
   return {
     subject: line(`Your GymFlow trial for ${o.gymName} ends ${when}`),
-    preheader: 'Pick a plan and nothing stops — same gym, same data, same day.',
+    preheader: 'Pick a plan to keep your gym running on GymFlow.',
     blocks: [
       h1(t`Your trial ends ${when}`),
-      p(t`The free trial on ${strong(o.gymName)} runs to ${strong(o.trialEndDate)}. Pick a plan before then and nothing about your gym changes.`),
-      h2(t`What happens on ${o.trialEndDate}`),
+      p(t`The free trial on ${strong(o.gymName)} runs to ${strong(o.trialEndDate)}. Until then you have everything in Growth.`),
+      h2('What each plan keeps'),
       bullets([
-        t`${strong('You keep')} every member, check-in, class booking and payment record. Nothing is deleted, ever.`,
-        t`${strong('You lose')} the admin console, QR check-in, automated reminders and Paystack renewals until you’re on a plan.`,
+        t`${strong('Growth')} keeps everything you have now.`,
+        t`${strong('Starter')} keeps the admin console, unlimited members, Paystack subscriptions${o.earlyGym
+          ? ', email reminders, the member app, check-in, the instructor portal, WhatsApp and the AI assistant'
+          : ' and email reminders'}.`,
+      ]),
+      h2(t`If you haven’t picked one by ${o.trialEndDate}`),
+      bullets([
+        t`The admin console locks${o.keepsMemberApp ? '' : ', and your members can’t use their app'}.`,
+        t`Every member, check-in, class booking and payment record stays. Nothing is deleted, ever.`,
       ]),
       button('Choose your plan', o.billingUrl),
       small('Every plan is month to month. Change tier or stop whenever your gym does.'),
@@ -436,16 +448,19 @@ export function trialEnded(o: {
   gymName: string;
   /** Formatted date the trial ended. Optional — recency is what matters. */
   trialEndDate?: string | null;
+  /** As in trialEnding. */
+  keepsMemberApp: boolean;
   billingUrl: string;
 }): EmailContent {
+  const locked = `The admin console is locked until you’re on a plan${o.keepsMemberApp ? '' : ', and your members can’t use their app'}.`;
   return {
     subject: line(`Your GymFlow trial for ${o.gymName} has ended`),
     preheader: 'Your data is untouched. Pick a plan to open the console again.',
     blocks: [
       h1('Your trial has ended'),
       p(o.trialEndDate
-        ? t`The free trial on ${strong(o.gymName)} finished on ${strong(o.trialEndDate)}. The admin console is locked until you’re on a plan.`
-        : t`The free trial on ${strong(o.gymName)} has finished. The admin console is locked until you’re on a plan.`),
+        ? t`The free trial on ${strong(o.gymName)} finished on ${strong(o.trialEndDate)}. ${locked}`
+        : t`The free trial on ${strong(o.gymName)} has finished. ${locked}`),
       p('Nothing has been deleted. Your members, check-in history, plans and payments are exactly where you left them, and they come straight back the moment you pick a plan.'),
       button('Choose your plan', o.billingUrl),
       small('Not sure which tier fits? Reply to this email with your member count and get a straight recommendation.'),

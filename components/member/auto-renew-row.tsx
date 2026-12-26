@@ -14,7 +14,8 @@ const INIT: ActionState = { ok: false, error: null };
 export function AutoRenewRow({ subId }: { subId: string | null }) {
   const [state, action, pending] = useServerAction(cancelAutoRenewSelf, INIT);
 
-  if (!subId) return null;
+  // Before the check for a subscription: the page is refreshed along with the
+  // answer, and by then there is none to show.
   if (state.ok) {
     return (
       <div className="row" aria-live="polite">
@@ -23,6 +24,7 @@ export function AutoRenewRow({ subId }: { subId: string | null }) {
       </div>
     );
   }
+  if (!subId) return null;
 
   return (
     <>

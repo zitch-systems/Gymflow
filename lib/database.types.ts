@@ -4357,6 +4357,7 @@ export type Database = {
           trainer_name: string
         }[]
       }
+      plan_after_trial: { Args: { p_gym_id: string }; Returns: string }
       platform_commission_by_gym: {
         Args: { p_from?: string; p_to?: string }
         Returns: {
@@ -4516,6 +4517,7 @@ export type Database = {
         Returns: Json
       }
       start_due_member_freezes: { Args: never; Returns: number }
+      sync_trial_plans: { Args: never; Returns: number }
       use_payout_account: {
         Args: { p_account_id?: string; p_gym_id: string; p_remove_id?: string }
         Returns: undefined

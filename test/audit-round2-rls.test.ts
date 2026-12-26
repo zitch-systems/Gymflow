@@ -158,7 +158,7 @@ describe('staff role scoping (audit round 2)', () => {
     });
   });
 
-  // Until 20261223120000 being named on a class was enough, whether or not they still
+  // Until 20261226120000 being named on a class was enough, whether or not they still
   // worked at the gym.
   describe('whoever teaches a class', () => {
     const teach = (uid: string) => asSuperuser((c) => c.query(`update public.class_schedules set instructor_id = $2 where id = $1`, [SCHEDULE, uid]));

@@ -301,6 +301,7 @@ body {
 }
 .gf-btn:active { transform: scale(0.97); }
 .gf-btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+.gf-btn[aria-pressed="true"]:disabled { opacity: 1; } /* a choice already made, such as Attended: nothing to press, but it has to be read */
 .gf-btn-primary {
   background: linear-gradient(135deg, var(--gf-brand-light), var(--gf-brand) 55%, var(--gf-brand-dark));
   color: var(--gf-on-brand);
@@ -325,6 +326,7 @@ body {
 .gf-btn-lg { font-size: 1.0625rem; padding: 14px 28px; border-radius: var(--gf-radius); }
 .gf-btn-xl { font-size: 1.125rem; padding: 18px 36px; border-radius: var(--gf-radius); }
 .gf-btn-full { width: 100%; }
+.gf-btn-wrap { white-space: normal; line-height: 1.2; } /* for a label with a gym's name in it, which can be longer than a phone is wide */
 .gf-btn-icon { width: 40px; height: 40px; padding: 0; border-radius: var(--gf-radius-xs); flex-shrink: 0; }
 .gf-btn-icon-sm { width: 32px; height: 32px; padding: 0; border-radius: 8px; flex-shrink: 0; }
 .gf-btn-icon-lg { width: 48px; height: 48px; padding: 0; border-radius: var(--gf-radius-sm); flex-shrink: 0; }
@@ -910,14 +912,16 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
 /* ── App shell (sidebar + main) ── */
 .app { display: grid; grid-template-columns: var(--gf-sidebar-w) 1fr; min-height: 100vh; }
 /* Freeze the sidebar to the viewport. The grid's first column keeps reserving
-   var(--gf-sidebar-w), so the out-of-flow fixed sidebar sits exactly over it
-   and the main column stays offset. position:fixed (not sticky) so no ancestor
-   overflow/transform can defeat it — the sidebar never scrolls with the page. */
+   var(--gf-sidebar-w), so the out-of-flow fixed sidebar sits exactly over it;
+   .main asks for the last column, or it would slide into that empty first one.
+   position:fixed (not sticky) so no ancestor's overflow can defeat it — the
+   sidebar never scrolls with the page. */
 .gf-sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: var(--gf-sidebar-w); z-index: 40; }
-.main { display: flex; flex-direction: column; min-width: 0; }
+.main { display: flex; flex-direction: column; min-width: 0; grid-column-end: -1; }
 .top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; padding: 14px 28px;
-       background: color-mix(in srgb, var(--gf-bg) 82%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+       background: color-mix(in srgb, var(--gf-bg) 82%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
        border-bottom: 1px solid var(--gf-border); }
+.top-spacer { margin-left: auto; } /* what follows it sits at the far end of the bar */
 .content { padding: 26px 28px 90px; max-width: 1340px; width: 100%; margin: 0 auto; }
 
 /* Generic icon button */
@@ -967,6 +971,21 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
 .delta.up { color: var(--gf-success); background: var(--gf-success-soft); }
 .delta.down { color: var(--gf-danger); background: var(--gf-danger-soft); }
 .delta :is(i, svg) { width: 13px; height: 13px; }
+
+/* Frozen, the sidebar has only the window's height for up to 14 links. On a
+   laptop they move closer together before the list has to scroll, and an edge
+   with more beyond it is shaded, here and in the phone drawer. */
+@media (min-width: 861px) {
+  .gf-sidebar-nav .gf-nav-item { flex: 0 1 2.35rem; padding-block: 3px; }
+}
+.gf-sidebar-nav {
+  --edge: color-mix(in srgb, var(--gf-text) 16%, transparent);
+  background:
+    linear-gradient(var(--gf-surface) 30%, transparent) top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--gf-surface) 70%) bottom / 100% 40px no-repeat local,
+    linear-gradient(var(--edge), transparent) top / 100% 12px no-repeat scroll,
+    linear-gradient(transparent, var(--edge)) bottom / 100% 12px no-repeat scroll;
+}
 
 /* App shell responsive — on phones the sidebar becomes a slide-in drawer
    opened by the topbar burger (was: display:none, which left admin/coach/
@@ -1031,10 +1050,32 @@ body { font-family: var(--gf-font-body); background: var(--gf-bg); color: var(--
     box-shadow: 0 6px 18px var(--gf-brand-glow);
   }
   .console-tabbar .center .fab svg { width: 24px; height: 24px; color: #fff; }
-  /* content must not end underneath the fixed bar (+ FAB overhang) */
+  /* Room for the fixed bar and its raised button: at the end of the page, below
+     a field that Tab or the keyboard's Next moves to, and under a message. */
   .app .content { padding: 18px 16px calc(100px + env(safe-area-inset-bottom, 0px)); }
+  html:has(.console-tabbar) { scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+  html:has(.console-tabbar) .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .top { padding-inline: 16px; }
 }
-@media print { .console-tabbar { display: none !important; } }
+/* The same room below the sticky top bar. Set on what the page holds, not on
+   html: there it would also count for the bar's own buttons, and the page would
+   jump each time one of them is focused. */
+.app .content, .app .content :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-top: 84px; }
+/* In a date or time box the part being typed in is what has to be seen. */
+.app .content ::-webkit-datetime-edit-day-field, .app .content ::-webkit-datetime-edit-month-field,
+.app .content ::-webkit-datetime-edit-year-field, .app .content ::-webkit-datetime-edit-hour-field,
+.app .content ::-webkit-datetime-edit-minute-field, .app .content ::-webkit-datetime-edit-ampm-field,
+.app .content ::-webkit-calendar-picker-indicator { scroll-margin-top: 84px; }
+/* Too short for two bars (a laptop zoomed to 300%, a small phone held sideways):
+   the top one scrolls away with the page and the menu stays. */
+@media (max-width: 860px) and (max-height: 340px) {
+  .top { position: static; }
+}
+/* On paper there is nothing to press, and the page gets the full width. */
+@media print {
+  .console-tabbar, .gf-sidebar, .app .top, .skip-link { display: none !important; }
+  .app { grid-template-columns: 1fr; }
+}
 
 /* Offset pager (components/pagination.tsx) — sits under a list/table. */
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
@@ -1094,12 +1135,15 @@ body { position: relative; }
     radial-gradient(1100px 620px at 84% -8%, rgba(var(--gf-brand-rgb), 0.10), transparent 60%),
     radial-gradient(900px 560px at -6% 102%, rgba(var(--gf-brand-rgb), 0.06), transparent 62%);
 }
-.app > * { position: relative; z-index: 1; }
+/* Lifts the shell above that wash. In :where() so it yields to a child that
+   places itself: the frozen sidebar and the phone tab bar. */
+:where(.app > *) { position: relative; z-index: 1; }
 
 /* Topbar: deeper blur + faint bottom shadow for separation */
 .top {
   background: color-mix(in srgb, var(--gf-bg) 76%, transparent);
-  backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  /* prefixed first: the other way round the build keeps only that one, and Chrome doesn't know it */
+  -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3);
   box-shadow: 0 1px 0 var(--gf-border), 0 6px 24px -16px rgba(0,0,0,0.6);
 }
 
@@ -1293,6 +1337,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 
 /* Form panel (right) */
 .formside { display: flex; align-items: center; justify-content: center; padding: 44px; }
+@media (max-width: 22rem) { .formside { padding-inline: 24px; } } /* "Create account & join" needs the room */
 /* Text-safe brand shade for the form column. Only set on a gym's own sign-in
    page (login-client.tsx), where --gf-brand is the gym's raw accent; on the
    GymFlow sign-in the fallback is the theme's own --gf-brand, already text-safe. */
@@ -1477,6 +1522,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-member .qr { width: 236px; height: 236px; margin: 0 auto; background: #fff; border-radius: var(--gf-radius-lg); padding: 18px; box-shadow: var(--gf-shadow); display: grid; place-items: center; }
 .ds-member .qr svg { width: 100%; height: 100%; }
 .ds-member .ci-btn { margin: 26px auto 0; }
+@media (max-width: 380px) { .ds-member .ci-btn.gf-btn-secondary { padding-inline: 14px; white-space: normal; line-height: 1.2; text-wrap: balance; } } /* "Get front-desk check-out code" is wider than a small phone */
 .ds-member .ci-ok { display: none; flex-direction: column; align-items: center; gap: 14px; padding-top: 48px; text-align: center; }
 .ds-member .ci-ok.on { display: flex; }
 .ds-member .ci-ok .ring { width: 116px; height: 116px; border-radius: 50%; background: var(--gf-brand-soft); display: grid; place-items: center; border: 2px solid var(--gf-brand-glow); animation: ci-pop .5s var(--gf-ease-spring); }
@@ -1837,7 +1883,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .scan .door-qr { width:200px; height:200px; background:#fff; border-radius:var(--gf-radius); padding:12px; margin:0 auto 16px; box-shadow:var(--gf-shadow-sm); display:grid; place-items:center; }
 .ds-admin .scan .door-qr img { width:100%; height:100%; display:block; }
 /* Member QR codes grid (admin/invite) */
-.ds-admin .qr-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px; }
+.ds-admin .qr-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 266px), 1fr)); gap:16px; }
 .ds-admin .qr-card { display:flex; flex-direction:column; gap:14px; }
 .ds-admin .qr-card-h { display:flex; align-items:center; gap:11px; text-align:left; }
 .ds-admin .qr-card-h .ic { width:40px; height:40px; border-radius:var(--gf-radius-xs); display:grid; place-items:center; flex-shrink:0; }
@@ -1940,7 +1986,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .plan .amt small { font-size:0.85rem; color:var(--gf-text-muted); font-weight:500; white-space:nowrap; display:inline-block; overflow-wrap:normal; }
 .ds-admin .plan .desc { color:var(--gf-text-muted); font-size:0.84rem; margin:6px 0 0; }
 .ds-admin .plan-addon { display:flex; align-items:center; gap:6px; margin:10px 0 0; padding:6px 9px; border-radius:var(--gf-radius-sm); background:var(--gf-brand-soft); color:var(--gf-brand); font-size:0.78rem; font-weight:600; }
-.ds-admin .plan .stat { display:flex; gap:18px; margin:18px 0; padding:14px 0; border-top:1px solid var(--gf-border); border-bottom:1px solid var(--gf-border); }
+.ds-admin .plan .stat { display:flex; flex-wrap:wrap; gap:18px; margin:18px 0; padding:14px 0; border-top:1px solid var(--gf-border); border-bottom:1px solid var(--gf-border); }
 .ds-admin .plan .stat .v { font-family:var(--gf-font-display); font-weight:800; font-size:1.2rem; }
 .ds-admin .plan .stat .l { font-size:0.7rem; color:var(--gf-text-muted); text-transform:uppercase; letter-spacing:0.05em; margin-top:2px; }
 .ds-admin .plan ul { list-style:none; padding:0; margin:0 0 20px; display:flex; flex-direction:column; gap:9px; }
@@ -1986,13 +2032,14 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .panel-desc { color:var(--gf-text-muted); font-size:0.82rem; margin:0 0 18px; }
 .ds-admin .frow { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; }
 .ds-admin .sec > .panel > .gf-form-group { margin-bottom:14px; }
-.ds-admin .integ { display:flex; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--gf-border); }
+.ds-admin .integ { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:14px 0; border-top:1px solid var(--gf-border); }
 .ds-admin .integ:first-child { border-top:none; }
 .ds-admin .integ .ig { width:42px; height:42px; border-radius:12px; display:grid; place-items:center; flex-shrink:0; }
 .ds-admin .integ .ig :is(i, svg) { width:20px; height:20px; }
-.ds-admin .integ .m { flex:1; min-width:0; }
+.ds-admin .integ .m { flex:1 1 6rem; min-width:0; overflow-wrap:anywhere; }
 .ds-admin .integ .m strong { font-family:var(--gf-font-display); font-size:0.92rem; font-weight:600; display:block; }
 .ds-admin .integ .m small { color:var(--gf-text-muted); font-size:0.8rem; }
+.ds-admin .integ > :last-child { margin-left:auto; } /* a badge and a button that don't fit beside the name go under it */
 .ds-admin .hours { display:flex; flex-direction:column; }
 .ds-admin .hrow { display:flex; align-items:center; gap:16px; padding:12px 0; border-top:1px solid var(--gf-border); }
 .ds-admin .hrow:first-child { border-top:none; }
@@ -2061,7 +2108,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .grid2 {grid-template-columns:1fr}
 }
 .ds-admin .wtop { display:grid; grid-template-columns:1.1fr 1fr; gap:16px; margin-bottom:16px; align-items:stretch; }
-.ds-admin .balance { background:linear-gradient(150deg,var(--gf-brand),var(--gf-brand-dark)); border-radius:var(--gf-radius-lg); padding:26px; color:#fff; position:relative; overflow:hidden; }
+.ds-admin .balance { background:linear-gradient(150deg,var(--gf-brand),var(--gf-brand-dark)); border-radius:var(--gf-radius-lg); padding:26px; color:var(--gf-on-brand); position:relative; overflow:hidden; }
 .ds-admin .balance::after { content:''; position:absolute; right:-40px; top:-40px; width:180px; height:180px; background:radial-gradient(circle,rgba(255,255,255,0.16),transparent 70%); }
 .ds-admin .balance small { font-size:0.78rem; opacity:0.9; text-transform:uppercase; letter-spacing:0.06em; font-weight:600; }
 .ds-admin .balance .amt { font-family:var(--gf-font-display); font-size:2.8rem; font-weight:800; letter-spacing:-0.03em; margin:8px 0 4px; }
@@ -2114,7 +2161,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .link :is(i, svg) { width: 14px; height: 14px; }
 .ds-admin .chart { display: flex; align-items: flex-end; gap: 10px; height: 180px; padding-top: 10px; }
 .ds-admin .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; justify-content: flex-end; }
-.ds-admin .bar { width: 100%; max-width: 38px; border-radius: 8px 8px 4px 4px; background: linear-gradient(180deg, var(--gf-brand-light), var(--gf-brand-dark)); position: relative; transition: height 0.6s var(--gf-ease-out); cursor: pointer; }
+.ds-admin .bar { width: 100%; max-width: 38px; border-radius: 8px 8px 4px 4px; background: linear-gradient(180deg, var(--gf-brand-light), var(--gf-brand-dark)); position: relative; transition: height 0.6s var(--gf-ease-out); cursor: pointer; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .ds-admin .bar.muted { background: var(--gf-elevated); }
 .ds-admin .bar:hover::after { content: attr(data-v); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: var(--gf-text); color: var(--gf-bg); font-family: var(--gf-font-display); font-weight: 700; font-size: 0.7rem; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
 .ds-admin .bar-lbl { font-size: 0.7rem; color: var(--gf-text-muted); font-weight: 600; }
@@ -2209,7 +2256,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .grid2 {grid-template-columns:1fr}
 }
 .ds-admin .wtop { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
-.ds-admin .balance { background:linear-gradient(150deg,var(--gf-brand),var(--gf-brand-dark)); border-radius:var(--gf-radius-lg); padding:24px; color:#fff; position:relative; overflow:hidden; }
+.ds-admin .balance { background:linear-gradient(150deg,var(--gf-brand),var(--gf-brand-dark)); border-radius:var(--gf-radius-lg); padding:24px; color:var(--gf-on-brand); position:relative; overflow:hidden; }
 .ds-admin .balance::after { content:''; position:absolute; right:-40px; top:-40px; width:170px; height:170px; background:radial-gradient(circle,rgba(255,255,255,0.16),transparent 70%); }
 .ds-admin .balance small { font-size:0.74rem; opacity:0.9; text-transform:uppercase; letter-spacing:0.06em; font-weight:600; }
 .ds-admin .balance .amt { font-family:var(--gf-font-display); font-size:2.4rem; font-weight:800; letter-spacing:-0.03em; margin:8px 0 2px; }
@@ -2441,6 +2488,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .sb-role small { color:var(--gf-text-muted); font-size:0.66rem; display:block; }
 .ds-admin .sb-role strong { font-family:var(--gf-font-display); font-size:0.85rem; }
 .ds-admin .pill-plat { display:inline-flex; align-items:center; gap:6px; font-family:var(--gf-font-display); font-weight:700; font-size:0.66rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--gf-info); background:var(--gf-info-soft); border:1px solid rgba(64,128,255,0.25); padding:3px 9px; border-radius:var(--gf-radius-pill); }
+@media (max-width: 22rem) { .ds-admin .top .pill-plat { display:none; } } /* no room for it beside the title */
 .ds-admin .hdr { margin-bottom:22px; display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .ds-admin .hdr h1 { font-family:var(--gf-font-display); font-size:clamp(1.5rem,2.4vw,2rem); font-weight:800; letter-spacing:-0.03em; line-height:1.15; margin:8px 0 0; }
 .ds-admin .hdr p { margin:8px 0 0; color:var(--gf-text-secondary); font-size:0.9rem; }
@@ -2582,6 +2630,7 @@ body.auth { display: grid; grid-template-columns: 1.05fr 1fr; min-height: 100vh;
 .ds-admin .act-fb { display:flex; align-items:center; gap:7px; margin:14px 0 0; font-size:0.84rem; font-weight:600; }
 .ds-admin .act-fb.ok { color:var(--gf-success); }
 .ds-admin .act-fb.err { color:var(--gf-danger); }
+.ds-admin .balance .act-fb { color:inherit; } /* green or red cannot be read on the green card */
 
 /* Add member form */
 .ds-admin .addmember { display:flex; flex-direction:column; gap:8px; }
@@ -3276,6 +3325,9 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
    below, so no inline style is needed at the call sites. */
 .ds-admin .grid2.g-side { grid-template-columns: 1fr 340px; }
 .ds-admin .grid2.g-even { grid-template-columns: 1fr 1fr; }
+/* Overview: the wide column holds the members table, which needs 500px. */
+.ds-admin .grid.g-table { grid-template-columns: minmax(500px, 1.55fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .ds-admin .grid.g-table { grid-template-columns: 1fr; } }
 .ds-admin .kpis.k3 { grid-template-columns: repeat(3, 1fr); }
 @media (max-width: 1000px) {
   .ds-admin .grid2.g-side, .ds-admin .grid2.g-even { grid-template-columns: 1fr; }
@@ -3396,9 +3448,105 @@ a.gl-fact:hover { border-color: var(--gf-brand-glow); transform: translateY(-2px
   .ds-admin .kpis:has(> :nth-child(5):last-child) { grid-template-columns: 1fr 1fr; }
   .ds-admin .kpis > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+/* ═══════════════ Figures fit their card ═══════════════
+   Headline figures were sized by the window, but the room they have is the card,
+   and that also depends on the side menu and the number of columns: on an iPad
+   "₦1,445,000" ran under the edge of its card, and on small phones it broke
+   mid-number. The card is now the query container, so 100cqi is the room inside
+   it, and figureFit() in lib/format.ts gives the width of the row's longest
+   figure in ems, rounded up a little. Figures are their usual size, or smaller
+   when that figure would need more room than the card has. Browsers without
+   container queries keep the rules above. */
+@supports (container-type: inline-size) {
+  .ds-admin :is(.kpi, .balance, .payout, .plan) { container-type: inline-size; }
+  .ds-admin .kpi-val, .ds-admin .balance .amt, .ds-admin .payout .amt, .ds-admin .plan .amt {
+    font-size: min(var(--figure-max), 100cqi / var(--figure-em, 1));
+  }
+  .ds-admin .kpi-val, .ds-admin .payout .amt { --figure-max: 2rem; }
+  .ds-admin .balance .amt { --figure-max: clamp(1.7rem, 8.5vw, 2.8rem); }
+  .ds-admin .plan .amt { --figure-max: clamp(1.8rem, 2.6vw, 2.4rem); }
+  @media (max-width: 700px) {
+    .ds-admin .kpi-val { --figure-max: clamp(1.05rem, 7vw, 1.4rem); }
+  }
+  /* The odd card that spans a two-up row has twice the room, but its figure stays
+     the size of the others. Half its width, less 26px (18px padding, 1px border
+     and half of the 14px gap), is the room in the cards above it. */
+  @media (max-width: 1100px) {
+    .ds-admin .kpis > .kpi:last-child:nth-child(odd) .kpi-val {
+      font-size: min(var(--figure-max), (50cqi - 26px) / var(--figure-em, 1));
+    }
+  }
+}
 /* Dates in tables broke across three lines on tablets. */
 .ds-admin :is(.tbl, .mtbl, .gt) td { white-space: nowrap; }
 .ds-admin :is(.tbl, .mtbl, .gt) td:first-child { white-space: normal; }
+/* ═══════════════ Amounts in tables stay whole ═══════════════
+   A table wider than its panel scrolls sideways, and the panel's edge cut through
+   the amounts: "₦25,000" read as "₦25,00". What made the tables that wide was the
+   small print in the first column: an email address, which can't wrap, or a
+   payment reference, which broke over up to five lines. It now keeps to one line,
+   shows as much as there is room for and ends in an ellipsis. Columns also sit
+   closer in a narrow panel. .pin marks the column with the amounts. */
+@supports (container-type: inline-size) {
+  .ds-admin .tbl-scroll:has(.pin) { container-type: inline-size; }
+  .ds-admin .tbl-scroll:has(.pin) > table { min-width: 0; }
+  .ds-admin .tbl-scroll:has(.pin) :is(th, td) { padding-inline: clamp(8px, 1.9cqi, 14px); }
+  .ds-admin .tbl-scroll:has(.pin) td:first-child small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; word-break: break-all; }
+  .ds-admin .tbl-scroll:has(.pin) td.pin small { display: block; contain: inline-size; white-space: normal; text-wrap: balance; }
+  .ds-admin .tbl-scroll:has(.pin) td.pin .cell-2:has(small) { min-width: 102px; }
+  .ds-admin .tbl-scroll:has(.pin) .cell-2 strong { white-space: nowrap; }
+  .ds-admin .tbl-scroll:has(.pin) .who strong { max-width: none; white-space: normal; }
+  .ds-admin .tbl-scroll:has(.pin) .who > div { flex: 1; min-width: 0; }
+  /* The smallest phones, 320px wide: the name needs the room the initials take. */
+  @container (max-width: 270px) {
+    .ds-admin .tbl-scroll .who .gf-avatar { display: none; }
+  }
+  /* The arrow at the end of a row opens what the name does. */
+  @container (max-width: 760px) {
+    .ds-admin .keep-name .pin + :is(th, td) { display: none; }
+  }
+}
+/* Long plan names, seven-figure prices or a narrow window can still make a table
+   wider than its panel. The amount column then stays at the edge, and the others
+   scroll underneath it and fade out. While any are hidden the edge casts a shadow,
+   in browsers that can tell. Without :has() the first column can't be let go on
+   phones (below), so browsers that lack it keep the old scrolling. */
+@supports selector(:has(a)) {
+  .ds-admin .tbl-scroll .pin { --pin: var(--gf-surface); position: sticky; left: 0; right: 0; z-index: 1; background: var(--pin); transition: background var(--gf-t); }
+  .ds-admin .tbl-scroll tbody tr:hover .pin { --pin: var(--gf-elevated); }
+  .ds-admin .tbl-scroll .pin::before, .ds-admin .tbl-scroll .pin::after { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; pointer-events: none; }
+  .ds-admin .tbl-scroll .pin::before { background: linear-gradient(90deg, transparent, var(--pin)); }
+  .ds-admin .tbl-scroll .pin::after { border-right: 1px solid var(--gf-border-light); background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.12)); opacity: 0; }
+  @supports (animation-timeline: scroll()) {
+    .ds-admin .tbl-scroll :is(.pin:last-child, .keep-name .pin)::after { animation: pin-shadow linear; animation-timeline: scroll(nearest inline); }
+  }
+}
+@keyframes pin-shadow { 0%, 99% { opacity: 1; } }
+/* A small screen has no room for two pinned columns. A list of payments keeps the
+   amount in view; a list of people (.keep-name) keeps the name, and from 481px the
+   amount as well, so there a name takes half the width at most. */
+@media (max-width: 700px) {
+  .ds-admin .tbl-scroll:has(.pin):not(:has(.keep-name)) :is(th, td):first-child { position: static; }
+}
+@media (min-width: 481px) and (max-width: 700px) {
+  .ds-admin .tbl-scroll .keep-name .who strong { max-width: 50cqi; overflow-wrap: break-word; }
+}
+/* On a phone the first column takes what the amount, or the second column of a
+   list of people, leaves of the screen, so nothing is cut at the edge. The slot
+   it leaves holds nine digits. */
+.ds-admin .tbl-scroll { --slot: min(7.375rem, 55cqi); }
+@media (max-width: 480px) {
+  .ds-admin .keep-name .pin { position: static; }
+  .ds-admin .keep-name .pin::before, .ds-admin .keep-name .pin::after { content: none; }
+  .ds-admin .tbl-scroll:has(.pin):has(.keep-name, td:first-child :is(.cell-2, .who) small) :is(th, td):first-child { min-width: calc(100cqi - var(--slot)); overflow-wrap: anywhere; }
+  .ds-admin .keep-name :is(th, td):nth-child(2), .ds-admin .tbl-scroll:has(td:first-child :is(.cell-2, .who) small) .pin { min-width: var(--slot); }
+}
+/* GymFlow's commission by gym has amounts in the columns before the total too, so
+   a panel they don't fit in shows the gym and its total until it is scrolled. */
+@container (max-width: 35rem) {
+  .ds-admin .gt:has(.pin) :is(th, td):first-child { min-width: calc(100cqi - var(--slot)); overflow-wrap: anywhere; }
+  .ds-admin .gt .pin { min-width: var(--slot); }
+}
 /* Console pages that used an undefined two-up wrapper or bare paragraphs. */
 .ds-admin .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin-bottom: 16px; }
 @media (max-width: 1000px) { .ds-admin .grid-2 { grid-template-columns: 1fr; } }

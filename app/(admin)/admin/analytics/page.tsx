@@ -2,7 +2,7 @@ import { Wallet, ScanLine, Users, CreditCard } from 'lucide-react';
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load } from '@/lib/load';
-import { fmtNaira } from '@/lib/format';
+import { fmtNaira, figureFit } from '@/lib/format';
 import { parseGymReportingSummary, type ReportingRpcClient } from '@/lib/reporting';
 
 export const metadata = { title: 'Analytics' };
@@ -79,7 +79,7 @@ export default async function AdminAnalytics() {
         <div><h1>Analytics</h1><p>{gym.name} · trends across revenue, attendance and growth</p></div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...KPIS.map((k) => k.val))}>
         {KPIS.map((k) => { const Icon = k.icon; return (
           <div className="kpi" key={k.lbl}><div className="kpi-top"><div className="kpi-ic" style={{ background: k.bg, color: k.fg }}><Icon strokeWidth={1.9} /></div></div><div className="kpi-val">{k.val}</div><div className="kpi-lbl">{k.lbl}</div></div>
         ); })}

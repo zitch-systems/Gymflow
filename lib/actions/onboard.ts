@@ -14,7 +14,7 @@ import { logAudit } from '@/lib/audit';
 import { saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { getPlatformSettingsOrThrow, trialEndsAt, type PlatformSettings } from '@/lib/platform-settings';
-import { isPlanTier } from '@/lib/platform-plans';
+import { TRIAL_PLAN } from '@/lib/platform-plans';
 import { removeHalfMadeGym } from '@/lib/provision';
 import { gymUrl } from '@/lib/email/brand';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
@@ -52,13 +52,9 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
   const name = field('name');
   const slug = field('slug').toLowerCase().replace(/[^a-z0-9-]/g, '');
   const city = field('city').slice(0, 120) || null;
-  // Checked here rather than left to the gyms_subscription_plan_valid check
-  // constraint, which can't tell the operator which field was wrong.
-  const plan = field('plan') || 'starter';
   const ownerName = field('owner_name').slice(0, 120);
   const ownerEmail = field('owner_email').toLowerCase();
   if (!name || !slug) return FAIL('Gym name and subdomain are required.');
-  if (!isPlanTier(plan)) return FAIL('Unknown plan.');
   if (name.length > GYM_NAME_MAX) return FAIL(`Gym name must be ${GYM_NAME_MAX} characters or fewer.`);
   // A reserved label (admin, app, api, www …) is the platform's own host: the
   // gym would be created at an address that never resolves to it.
@@ -87,7 +83,7 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
     .from('gyms')
     // status 'active' (the value gyms_status_check accepts); the trial window
     // is tracked in trial_ends_at, not status.
-    .insert({ name, slug, city, subscription_plan: plan, status: 'active', platform_commission_pct: defaults.defaultCommissionPct, trial_ends_at: trialEndsAt(defaults.defaultTrialDays) })
+    .insert({ name, slug, city, subscription_plan: TRIAL_PLAN, status: 'active', platform_commission_pct: defaults.defaultCommissionPct, trial_ends_at: trialEndsAt(defaults.defaultTrialDays) })
     .select('id')
     .single();
   if (gymErr?.code === '23505') return FAIL(`Subdomain "${slug}" is taken.`);
@@ -126,7 +122,7 @@ export async function provisionGym(_prev: OnboardState, formData: FormData): Pro
     .insert({ user_id: ownerId, gym_id: gym.id, role: 'gym_owner', is_active: true });
   if (linkErr) return undo(friendlyDbError(linkErr, NOT_CREATED));
 
-  logAudit({ action: 'gym_provisioned', table: 'gyms', actorId: actor.id, gymId: gym.id, recordId: gym.id, values: { name, slug, plan, ownerEmail } });
+  logAudit({ action: 'gym_provisioned', table: 'gyms', actorId: actor.id, gymId: gym.id, recordId: gym.id, values: { name, slug, ownerEmail } });
 
   const live = `${name} is live at ${gymUrl(slug).replace(/^https?:\/\//, '')}.`;
   if (!pwd) {

@@ -2,7 +2,7 @@ import { Banknote } from 'lucide-react';
 import { requireInstructor } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate } from '@/lib/format';
+import { fmtNaira, fmtDate, figureFit } from '@/lib/format';
 import { availableBalance } from '@/lib/payout-balance';
 import { BankCard } from '@/components/coach/bank-card';
 import { RequestPayout } from '@/components/coach/request-payout';
@@ -42,7 +42,7 @@ export default async function CoachPayouts() {
       <div className="wtop">
         <div className="balance">
           <small>Available to withdraw</small>
-          <div className="amt">{fmtNaira(available)}</div>
+          <div className="amt" style={figureFit(fmtNaira(available))}>{fmtNaira(available)}</div>
           <div style={{ fontSize: '0.84rem', opacity: 0.92 }}>
             {pending > 0 ? `${fmtNaira(pending)} in ${inFlight.length} payout${inFlight.length === 1 ? '' : 's'} in progress` : 'Earnings ready for payout'}
           </div>
@@ -62,16 +62,16 @@ export default async function CoachPayouts() {
         ) : (
           <div className="tbl-scroll" tabIndex={0} role="region" aria-label="Payout history table">
             <table className="tbl">
-              <thead><tr><th>Requested</th><th>Notes</th><th>Status</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+              <thead><tr><th>Requested</th><th>Notes</th><th>Status</th><th className="pin" style={{ textAlign: 'right' }}>Amount</th></tr></thead>
               <tbody>
                 {(payouts ?? []).map((p) => {
                   const st = STATUS[p.status] ?? ['gf-badge-neutral', p.status];
                   return (
                     <tr key={p.id}>
-                      <td>{fmtDate(p.requested_at)}</td>
-                      <td style={{ color: 'var(--gf-text-secondary)' }}>{p.notes ?? '—'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(p.requested_at)}</td>
+                      <td style={{ color: 'var(--gf-text-secondary)', whiteSpace: 'normal', minWidth: '24ch' }}>{p.notes ?? '—'}</td>
                       <td><span className={`gf-badge ${st[0]}`}>{st[1]}</span></td>
-                      <td className="naira" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.amount ?? 0))}</td>
+                      <td className="naira pin" style={{ textAlign: 'right' }}>{fmtNaira(Number(p.amount ?? 0))}</td>
                     </tr>
                   );
                 })}

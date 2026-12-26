@@ -11,6 +11,7 @@
     { "path": "/api/cron/backups", "schedule": "5,20,35,50 * * * *" },
     { "path": "/api/cron/reconcile", "schedule": "7,22,37,52 * * * *" },
     { "path": "/api/cron/webhook-recovery", "schedule": "*/5 * * * *" },
-    { "path": "/api/cron/freezes", "schedule": "10,25,40,55 * * * *" }
+    { "path": "/api/cron/freezes", "schedule": "10,25,40,55 * * * *" },
+    { "path": "/api/cron/trials", "schedule": "12,27,42,57 * * * *" }
   ]
 }

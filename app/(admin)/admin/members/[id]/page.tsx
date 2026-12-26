@@ -8,7 +8,7 @@ import {
 import { requireStaff } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { loadAll } from '@/lib/load';
-import { fmtNaira, fmtDate, daysLeft, watDateISO } from '@/lib/format';
+import { fmtNaira, fmtDate, daysLeft, watDateISO, figureFit } from '@/lib/format';
 import { MemberActions } from '@/components/admin/member-actions';
 import { FreezeActions } from '@/components/admin/freeze-actions';
 import { AutoRenewAction } from '@/components/admin/auto-renew-action';
@@ -165,7 +165,7 @@ export default async function MemberDetail({ params }: { params: Promise<{ id: s
         </div>
       </div>
 
-      <section className="kpis">
+      <section className="kpis" style={figureFit(...STATS.map((k) => k.val))}>
         {STATS.map((k) => {
           const Icon = k.icon;
           return (

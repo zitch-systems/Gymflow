@@ -6,6 +6,7 @@ import { AutoRenewRow } from '@/components/member/auto-renew-row';
 import { requireMember, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { freezeUnavailable } from '@/lib/member-freeze-core';
+import { chargedMembership } from '@/lib/member-sub-core';
 import { SignOutForm } from '@/components/ui/sign-out-form';
 import { membersCan } from '@/lib/entitlements';
 
@@ -21,13 +22,13 @@ export default async function ProfilePage() {
   const results = await Promise.all([
     supabase.from('check_ins').select('id', { count: 'exact', head: true }).eq('member_id', user.id).eq('gym_id', gym.id),
     supabase.from('class_bookings').select('id', { count: 'exact', head: true }).eq('member_id', user.id).eq('gym_id', gym.id).eq('status', 'attended'),
-    supabase.from('member_subscriptions').select('id, status, start_date, end_date, pause_start, pause_end, auto_debit_enabled, paystack_subscription_code').eq('member_id', user.id).eq('gym_id', gym.id)
+    supabase.from('member_subscriptions').select('id, status, start_date, end_date, pause_start, pause_end').eq('member_id', user.id).eq('gym_id', gym.id)
       .in('status', ['active', 'pause_requested', 'paused', 'past_due']).order('end_date', { ascending: false }).limit(1).maybeSingle(),
     supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_read', false),
+    chargedMembership(supabase, user.id, gym.id),
   ]);
   if (results.some((result) => result.error)) throw new Error('Your profile could not be loaded. Please try again.');
-  const [{ count: visits }, { count: classes }, { data: sub }, { count: unread }] = results;
-  const autoRenewSubId = sub && sub.auto_debit_enabled && sub.paystack_subscription_code ? sub.id : null;
+  const [{ count: visits }, { count: classes }, { data: sub }, { count: unread }, { data: charged }] = results;
   const whatsappUrl = `https://wa.me/${(process.env.WHATSAPP_BUSINESS_NUMBER ?? '2349169582776').replace(/\D/g, '')}?text=${encodeURIComponent(gym.member_code)}`;
 
   const name = profile?.full_name || [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.email || 'Member';
@@ -78,7 +79,7 @@ export default async function ProfilePage() {
       </div>
 
       <div className="group">
-        <AutoRenewRow subId={autoRenewSubId} />
+        <AutoRenewRow subId={charged?.id ?? null} />
         <FreezeRequest sub={sub} offered={gym.member_freeze_enabled !== false} unavailable={freezeUnavailable(sub, gym)} />
       </div>
 

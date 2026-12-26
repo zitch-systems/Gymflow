@@ -77,6 +77,10 @@ export const viewport: Viewport = {
   themeColor: '#0a0a12',
   width: 'device-width',
   initialScale: 1,
+  // When something on a page is wider than the phone, browsers zoom out to show
+  // all of it, and a bar fixed to the bottom then lands below the screen's edge.
+  // This stops the zooming out only; people can still zoom in.
+  minimumScale: 1,
   // Let the app paint under the iOS home indicator / notch so the fixed
   // bottom tab bars can pad with env(safe-area-inset-bottom) instead of
   // sitting on an opaque letterbox strip.
