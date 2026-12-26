@@ -1,8 +1,11 @@
 import Link from 'next/link';
-import { CreditCard, MessageCircle, Mail, BarChart3, ShieldCheck, Bot, KeyRound } from 'lucide-react';
+import { CreditCard, MessageCircle, Mail, BarChart3, ShieldCheck, Bot, KeyRound, BellRing } from 'lucide-react';
 import { requirePlatformAdmin } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { loadAll } from '@/lib/load';
+import { loadAll, loadExtra } from '@/lib/load';
+import { paystackInTestMode } from '@/lib/paystack';
+import { platformAppUrl } from '@/lib/email/send';
+import { fmtDateTime } from '@/lib/format';
 import { getPlatformSettingsOrThrow } from '@/lib/platform-settings';
 import { secretsConfigured } from '@/lib/crypto/secret-box';
 import { arrangementLabel, isDefaultArrangement } from '@/lib/commission-breakdown';
@@ -25,7 +28,7 @@ export default async function SuperSettings() {
   // RLS-scoped client would show "1 active" no matter how many admins exist.
   // Safe here because the page is already gated by requirePlatformAdmin().
   const supabase = createAdminClient();
-  const [{ data: admins }, defaults, { data: gymRates }] = await loadAll([
+  const [{ data: admins }, defaults, { data: gymRates }, notified] = await loadAll([
     supabase.from('platform_admins').select('name, email, is_active').eq('is_active', true),
     getPlatformSettingsOrThrow(supabase),
     // What every live gym is ACTUALLY on. The default above only decides what a
@@ -38,10 +41,15 @@ export default async function SuperSettings() {
     supabase.from('gyms').select('id, name, platform_commission_pct, platform_commission_mode, platform_commission_fixed_amount, status')
       .not('status', 'in', '("terminated")')
       .order('name', { ascending: true }),
+    // Finished ones are erased after 30 days (app/api/cron/webhook-recovery).
+    loadExtra('Paystack’s last payment notification', supabase.from('payment_webhook_jobs')
+      .select('received_at').eq('source', 'webhook').order('received_at', { ascending: false }).limit(1).maybeSingle()),
   ]);
 
   // Integration status reflects whether the env key is actually set.
-  const status = (key: string) => (process.env[key] ? ['gf-badge-success', 'Live'] : ['gf-badge-neutral', 'Not set']);
+  const status = (key: string) => (!process.env[key] ? ['gf-badge-neutral', 'Not set']
+    : key === 'PAYSTACK_SECRET_KEY' && paystackInTestMode() ? ['gf-badge-warning', 'Test mode'] : ['gf-badge-success', 'Live']);
+  const lastNotified = notified?.data?.received_at;
 
   const rates = (gymRates ?? []) as {
     id: string; name: string; status: string | null;
@@ -103,6 +111,15 @@ export default async function SuperSettings() {
                 <div className="integ" key={it.name}><div className="ig" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand)' }}><Icon strokeWidth={1.75} /></div><div className="m"><strong>{it.name}</strong><small>{it.sub}</small></div><span className={`gf-badge ${st[0]}`}><span className="gf-dot" />{st[1]}</span></div>
               );
             })}
+            <div className="integ">
+              <div className="ig" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand)' }}><BellRing strokeWidth={1.75} /></div>
+              <div className="m">
+                <strong>Payment notifications</strong>
+                <small>{!notified ? 'Couldn’t be checked just now' : lastNotified ? `Last one from Paystack: ${fmtDateTime(lastNotified)}` : 'None from Paystack in the last 30 days. Without them, some payments are recorded late.'}</small>
+                <small style={{ display: 'block', marginTop: 4 }}>Webhook address to give Paystack: {platformAppUrl('/api/paystack/webhook')}</small>
+              </div>
+              {notified && <span className={`gf-badge ${lastNotified ? 'gf-badge-success' : 'gf-badge-warning'}`}><span className="gf-dot" />{lastNotified ? 'Arriving' : 'None'}</span>}
+            </div>
             <div className="integ">
               <div className="ig" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand)' }}><KeyRound strokeWidth={1.75} /></div>
               <div className="m"><strong>Secrets encryption</strong><small>Encrypts stored provider keys at rest</small></div>

@@ -75,6 +75,18 @@ async function ensurePlanCode(
   return { ok: true, code: res.planCode, amountKobo, trainerAddon, ...period };
 }
 
+/** Paystack says it has no such plan: it was made with other keys (test ones,
+ *  before going live) or removed there. */
+const planUnknown = (error: string): boolean => /\bplan\b/i.test(error) && /not found|invalid|(?:not|n.t) exist|unknown/i.test(error);
+
+/** Kept, a code Paystack doesn't know would turn away every member who picks this
+ *  plan. Without it the next try makes a new one. */
+async function forgetPlanCode(planId: string, { code, trainerAddon }: { code: string; trainerAddon: boolean }): Promise<void> {
+  const column = trainerAddon ? 'paystack_plan_code_trainer' : 'paystack_plan_code';
+  await saveExtra('that Paystack doesn’t know a plan’s auto-renew code', createAdminClient().from('membership_plans')
+    .update(trainerAddon ? { paystack_plan_code_trainer: null } : { paystack_plan_code: null }).eq('id', planId).eq(column, code));
+}
+
 // Start an auto-renewing subscription for the signed-in member. Same shape as
 // startRenewal in renew.ts (returns the Paystack authorization URL to redirect
 // to), but wires Paystack Subscriptions so future charges recur automatically.
@@ -170,6 +182,7 @@ export async function startAutoRenewalCore(
   if (!res.ok || !saved) {
     // Unlike a one-off payment, never fall back to charging without the payout
     // account: every later cycle would miss the gym's bank too.
+    if (!res.ok && res.definiteFailure && planUnknown(res.error)) await forgetPlanCode(planId, codeResult);
     if (!res.ok && payoutAccountRefused(res.error)) await flagLostPayoutAccount(gym.id, 'auto-renew', res.error);
     else await reportProviderProblem('member auto-renew initialization not confirmed', res.ok ? 'the checkout link could not be saved' : res.error, { reference: checkout.reference, source: 'auto-renew' });
     // Paystack said no, so there is no checkout and no mandate to worry about.
