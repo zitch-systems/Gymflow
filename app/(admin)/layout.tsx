@@ -32,7 +32,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // Platform-billing gate: a gym whose free trial has lapsed (or whose GymFlow
   // subscription was cancelled) sees the access wall instead of the console. The
   // wall's checkout reactivates them via the webhook — no lock-out loop. past_due
-  // is not blocked (Paystack retries); the page-level banner warns instead.
+  // is not blocked until the paid period is over; the page-level banner warns instead.
   // The lifecycle columns are not readable on the session's gym row
   // (20261211170300); gym_billing_status answers for admin-console staff of
   // this gym. requireAdminStaff() has already proved exactly that, so a

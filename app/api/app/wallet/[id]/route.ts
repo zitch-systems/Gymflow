@@ -1,5 +1,7 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight } from '@/lib/api-app';
-import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
+import { paymentAmounts, paymentBought, paymentReference, paymentStatusLabel, periodText } from '@/lib/payment-display';
+import { soldAs } from '@/lib/plan-addon';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -26,17 +28,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const { data: p, error } = await supabase
       .from('payments')
-      .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, paystack_reference')
+      .select('id, amount, refunded_amount, payment_status, payment_date, created_at, payment_method, plan_id, paystack_reference, metadata')
       .eq('id', id).eq('member_id', user.id).eq('gym_id', gym.id)
       .maybeSingle();
     if (error) return dataUnavailable(error);
     if (!p) return json({ error: 'Receipt not found.' }, 404);
 
+    const bought = paymentBought(p.metadata);
     let planLabel = 'Membership payment';
     if (p.plan_id) {
       const { data: plan, error: planError } = await supabase.from('membership_plans').select('name').eq('id', p.plan_id).maybeSingle();
       if (planError) return dataUnavailable(planError);
-      if (plan?.name) planLabel = plan.name;
+      if (plan?.name) planLabel = soldAs(plan.name, bought?.withTrainer ?? false);
     }
 
     const amounts = paymentAmounts(p);
@@ -50,9 +53,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         status: p.payment_status,
         status_label: paymentStatusLabel(p),
         date: p.payment_date ?? p.created_at,
-        method: p.payment_method || 'Paystack',
-        reference: p.paystack_reference || p.id,
+        method: paymentMethodLabel(p.payment_method),
+        reference: paymentReference(p) ?? p.id,
         plan: planLabel,
+        covers: bought && amounts.refundState !== 'full' ? periodText(bought.from, bought.until) : null,
         gym: gym.name,
       },
     });

@@ -34,6 +34,7 @@ export default function ReceiptScreen() {
       message: [
         `${r.gym} — payment receipt`,
         `${naira(r.amount)} net · ${r.plan}`,
+        ...(r.covers ? [`Covers: ${r.covers}`] : []),
         `Status: ${r.status_label}`,
         ...(refund ? [`${naira(r.refunded_amount)} refunded from ${naira(r.gross_amount)}`] : []),
         `${shortDate(r.date)} · ${r.method}`,
@@ -71,6 +72,7 @@ export default function ReceiptScreen() {
           {refund ? <Row title="Net paid" right={<Body weight="600">{naira(r.amount)}</Body>} /> : null}
           <Row title="Date" right={<Body weight="600">{shortDate(r.date)}</Body>} />
           <Row title="Method" right={<Body weight="600">{r.method}</Body>} />
+          {r.covers ? <Row title="Covers" right={<Body weight="600">{r.covers}</Body>} /> : null}
           <Row title="Gym" right={<Body weight="600">{r.gym}</Body>} />
           <Row
             title="Reference"

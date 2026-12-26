@@ -1,6 +1,7 @@
 import type { Route } from 'next';
 import Link from 'next/link';
 import Image from 'next/image';
+import { redirect } from 'next/navigation';
 import {
   Bell, CreditCard, ScanLine, CalendarDays, Wallet, QrCode, Flame, Check,
   Activity, CalendarCheck, Timer, Gift, CalendarClock, Snowflake,
@@ -14,7 +15,12 @@ import { nextMemberBooking } from '@/lib/member-schedule';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ShareInvite } from '@/components/member/share-invite';
 import { PaymentSuccess, type PaidReceipt } from '@/components/member/payment-success';
+import { PaymentFailed } from '@/components/member/payment-failed';
 import { checkInMethodLabel } from '@/lib/method-labels';
+import { paymentBought } from '@/lib/payment-display';
+import { soldAs } from '@/lib/plan-addon';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
+import { membersCan } from '@/lib/entitlements';
 
 export const metadata = { title: 'Home' };
 export const dynamic = 'force-dynamic';
@@ -31,6 +37,16 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   // overlaps the membership-link resolution instead of waiting behind it.
   const [{ user, gym }, profile] = await Promise.all([requireMember(), getProfile()]);
   const supabase = await createClient();
+  const can = membersCan(gym);
+
+  // The home screen is part of the member app. On a gym plan without it, members
+  // come here to pay: on to the wallet, or to the receipt for what they just paid.
+  if (!can.useApp) {
+    const { data: paid } = paidRef
+      ? await load(supabase.from('payments').select('id').eq('paystack_reference', paidRef).eq('member_id', user.id).eq('gym_id', gym.id).maybeSingle())
+      : { data: null };
+    redirect(paid ? `/dashboard/wallet/${paid.id}` : '/dashboard/wallet');
+  }
 
   const now = new Date();
   // Anchor all day math to WAT (UTC+1) — the server runs UTC, so a UTC day
@@ -44,7 +60,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   const monthStartIso = watDayStartUtc(`${today.slice(0, 7)}-01`); // UTC instant of WAT month start
   const since = new Date(now.getTime() - 70 * 86_400_000).toISOString();
 
-  const [{ data: sub }, unread, { data: allCheckins }, { count: classesAttended }, { data: futureBookings }] = await loadAll([
+  const [[{ data: sub }, unread, { data: allCheckins }, { count: classesAttended }, { data: futureBookings }], trainer] = await Promise.all([loadAll([
     // Include past_due so the dunning banner renders when Paystack failed the
     // last auto-charge; downstream code treats past_due as "still has access"
     // until the invoice.payment_failed grace window closes.
@@ -57,7 +73,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
     supabase.from('class_bookings').select('booking_date, class_id, status, class_schedule_id, class_schedules(start_time)')
       .eq('member_id', user.id).eq('gym_id', gym.id).gte('booking_date', today).eq('status', 'booked')
       .order('booking_date', { ascending: true }).limit(50),
-  ]);
+  ]), trainerTimeExtra(supabase, gym.id, user.id)]);
   // A class can have several weekly time slots. The booked schedule is the
   // authority for its time, and classes already started today aren't "next".
   const nextBooking = nextMemberBooking(futureBookings ?? [], wnow);
@@ -144,21 +160,22 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
   if (paidRef) {
     const { data: paidRow } = await load(supabase
       .from('payments')
-      .select('id, amount, payment_method, plan_id, payment_status')
+      .select('id, amount, payment_method, plan_id, payment_status, metadata')
       .eq('paystack_reference', paidRef)
       .eq('member_id', user.id)
       .eq('gym_id', gym.id)
       .maybeSingle());
-    const paid = paidRow as { id: string; amount: number | null; payment_method: string | null; plan_id: string | null; payment_status: string | null } | null;
+    const paid = paidRow as { id: string; amount: number | null; payment_method: string | null; plan_id: string | null; payment_status: string | null; metadata: unknown } | null;
     if (paid && paid.payment_status === 'successful') {
       const { data: planRow } = paid.plan_id
         ? await load(supabase.from('membership_plans').select('name').eq('id', paid.plan_id).maybeSingle())
         : { data: null };
+      const planName = (planRow as { name: string } | null)?.name;
       paidReceipt = {
         reference: paidRef,
         amount: fmtNaira(Number(paid.amount ?? 0)),
         method: paid.payment_method,
-        planName: (planRow as { name: string } | null)?.name ?? null,
+        planName: planName ? soldAs(planName, paymentBought(paid.metadata)?.withTrainer ?? false) : null,
         // sub is this member's active subscription, already loaded above — its
         // end_date is exactly what the renewal just moved.
         activeUntil: sub?.end_date ? fmtDate(sub.end_date) : null,
@@ -182,23 +199,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
         </Link>
       </div>
 
-      {isPastDue && (
-        <div
-          role="alert"
-          style={{
-            display: 'flex', alignItems: 'center', gap: 10,
-            background: 'var(--gf-danger-soft)', color: 'var(--gf-danger)',
-            border: '1px solid var(--gf-danger)', borderRadius: 12,
-            padding: '10px 14px', margin: '0 0 12px', fontSize: '0.86rem',
-          }}
-        >
-          <CreditCard strokeWidth={2} style={{ flexShrink: 0 }} />
-          <div style={{ flex: 1 }}>
-            <strong>Auto-renew payment failed.</strong> Update your card to keep training.
-          </div>
-          <Link href="/dashboard/renew" className="gf-btn gf-btn-primary gf-btn-sm">Fix payment</Link>
-        </div>
-      )}
+      {isPastDue && <PaymentFailed />}
 
       {(isFrozen || isPauseRequested || booked) && (
         <div
@@ -228,6 +229,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
             <span className="tag"><span className="gf-dot" style={{ background: '#fff' }} /> {isFrozen ? 'Frozen' : isPauseRequested ? 'Freeze pending' : isScheduled ? 'Scheduled' : isActive ? 'Active' : sub ? 'Expired' : 'No plan'}</span>
             <div className="plan">{planName}</div>
             <div className="meta">{isFrozen ? `Frozen${sub?.pause_end ? ` until ${fmtDate(sub.pause_end)}` : ''}` : isScheduled ? `Starts ${fmtDate(sub!.start_date)}` : isActive ? `${sub!.auto_debit_enabled && !isPastDue ? 'Renews' : 'Ends'} ${fmtDate(sub!.end_date)}` : sub ? 'Renew to keep training' : 'No active membership'}</div>
+            {trainer && <div className="meta">Private trainer: {trainerLine(trainer, today)}</div>}
             <div className="barwrap"><div className="bar" style={{ width: `${progressPct}%` }} /></div>
             <div className="days"><span>{sub?.start_date ? fmtDate(sub.start_date) : '—'}</span><span>{isScheduled ? `Starts ${fmtDate(sub!.start_date)}` : sub ? `${remaining} day${remaining === 1 ? '' : 's'} left` : 'Not subscribed'}</span></div>
             {/* A member who has never subscribed is starting a membership, not
@@ -279,7 +281,7 @@ export default async function MemberHome({ searchParams }: { searchParams: Promi
           ) : (
             <Link href="/classes" className="lc tap">
               <div className="ic"><CalendarDays strokeWidth={1.9} /></div>
-              <div className="m"><strong>No upcoming classes</strong><small>Browse the schedule to book one</small></div>
+              <div className="m"><strong>No upcoming classes</strong><small>{can.book ? 'Browse the schedule to book one' : 'See the schedule'}</small></div>
             </Link>
           )}
 

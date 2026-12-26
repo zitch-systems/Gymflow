@@ -70,7 +70,7 @@ function posterCopy(type: PrintType, gymName: string) {
         label: 'Member sign-in',
         eyebrow: 'Already a member?',
         title: `Sign in to ${gymName}`,
-        description: 'Scan the code to securely access your membership, classes and gym account.',
+        description: 'Scan the code to securely access your membership, payments and gym account.',
       };
     case 'payment':
       return {

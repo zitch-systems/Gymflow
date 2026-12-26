@@ -6,6 +6,7 @@ import { friendlyAuthError } from '@/lib/auth/auth-error';
 import { revalidatePath } from 'next/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireStaff, ADMIN_ROLES } from '@/lib/auth/dal';
+import { membersCan } from '@/lib/entitlements';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
@@ -13,28 +14,20 @@ import { load, loadAll, loadExtra, save, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { findAccountByEmail } from '@/lib/account-lookup';
 import { splitName, normalizeNgPhone, firstName, fmtDate, daysLeft, watDateISO } from '@/lib/format';
-import { ADMITTING_STATUSES, membershipDisplayState } from '@/lib/membership-display';
+import { finishLater } from '@/lib/finish-later';
+import { ADMITTING_STATUSES } from '@/lib/membership-display';
 import { entryToday, untilPhrase } from '@/lib/membership-entry';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { deliverDoorEvent } from '@/lib/notify';
-import {
-  MEMBER_TEMPLATES, membershipPaused, membershipResumed, receipt, welcome,
-  type ReceiptMethod,
-} from '@/lib/email/templates/member';
+import { MEMBER_TEMPLATES, membershipPaused, membershipResumed, receipt, welcome } from '@/lib/email/templates/member';
+import { soldAs } from '@/lib/plan-addon';
+import { announceTrainer, trainerTimeExtra } from '@/lib/trainer-time';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type ActionState = { ok: boolean; error: string | null; message?: string };
 
 const PAYMENT_METHODS = new Set(['card', 'bank_transfer', 'cash', 'crypto']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// payments.payment_method → the spelling the receipt template prints. 'crypto'
-// is the one front-desk option the template has no word for; 'transfer' is the
-// closest true statement (the member moved funds, they didn't present a card)
-// and a receipt with a coarse method beats no receipt for money that was paid.
-const RECEIPT_METHOD: Record<string, ReceiptMethod> = {
-  cash: 'cash', card: 'card', bank_transfer: 'bank_transfer', crypto: 'transfer',
-};
 
 // Resolve the acting staff's gym + a member-scoped client, and verify the
 // target member actually belongs to this gym. RLS (staff_* policies) is the
@@ -275,6 +268,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
   const reason = String(formData.get('reason') ?? '').trim();
   const method = String(formData.get('method') ?? 'cash');
   const extend = renewal || formData.get('extend') === 'on';
+  const withTrainer = extend && formData.get('withTrainer') === 'on';
   const amount = renewal ? null : Number(formData.get('amount'));
   if (!UUID_RE.test(operationId) || !receiptReference || receiptReference.length > 120)
     return { ok: false, error: 'Enter the receipt number or bank reference for this payment.' };
@@ -288,7 +282,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
     const { data, error } = await supabase.rpc('record_staff_payment' as never, {
       p_operation_id: operationId, p_gym_id: gymId, p_member_id: memberId,
       p_receipt: receiptReference, p_amount_kobo: amount === null ? null : Math.round(amount * 100),
-      p_method: method, p_plan_id: planId, p_extend: extend, p_reason: reason,
+      p_method: method, p_plan_id: planId, p_extend: extend, p_reason: reason, p_trainer: withTrainer,
     } as never);
     if (error) {
       console.error('[staff-payment] save not confirmed:', error.code);
@@ -307,6 +301,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
       const { error: notificationError } = await supabase.from('notifications').insert({
         gym_id: gymId, user_id: memberId, type: 'payment', channel: 'in_app',
         title: 'Payment received', body: `₦${paid.toLocaleString('en-NG')} payment recorded. Receipt: ${receiptReference}.`,
+        metadata: { payment_id: saved.payment_id },
       });
       if (notificationError) console.warn('[staff-payment] receipt notification failed:', notificationError.code);
       const to = await mailTarget(supabase, memberId);
@@ -315,7 +310,7 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
         const spec = MEMBER_TEMPLATES.receipt;
         await sendGymEmail({ gym, to, template: spec.template, category: spec.category,
           ...receipt({ gymName: gym.name, firstName: firstName(to.fullName), amountNaira: paid,
-            method: RECEIPT_METHOD[method] ?? 'cash', planName: plan?.name ?? null,
+            method, planName: plan?.name ? soldAs(plan.name, withTrainer) : null,
             paidOn: fmtDate(watDateISO()), endDate: saved.end_date ? fmtDate(saved.end_date) : null,
             reference: receiptReference, dashboardUrl: memberAppUrl(gym) }),
         });
@@ -324,7 +319,8 @@ async function saveStaffPayment(formData: FormData, renewal: boolean): Promise<A
       // Committed money must never be undone by delivery failure.
       console.error('[staff-payment] receipt not sent:', redactOperationalText((e as Error).message, 300));
     }
-    return { ok: true, error: null, message: extend ? 'Payment recorded and membership extended.' : 'Payment recorded.' };
+    const chooseTrainer = withTrainer && (await trainerTimeExtra(supabase, gymId, memberId))?.trainer === null;
+    return { ok: true, error: null, message: `${extend ? 'Payment recorded and membership extended.' : 'Payment recorded.'}${chooseTrainer ? ' Choose their trainer below.' : ''}` };
   } catch (e) {
     unstable_rethrow(e);
     if (e instanceof UserError) return { ok: false, error: actionError(e) };
@@ -486,6 +482,7 @@ export async function addMember(_prev: ActionState, formData: FormData): Promise
             gymName: gym.name,
             firstName: firstName(fullName),
             dashboardUrl: memberAppUrl(gym),
+            can: membersCan(gym),
             memberCode: gym.member_code,
             planName: null,
             endDate: null,
@@ -504,14 +501,11 @@ export async function addMember(_prev: ActionState, formData: FormData): Promise
 // Assign (or clear) the private trainer a member paid for.
 //
 // The add-on is sold at checkout without naming a person — the gym matches them
-// afterwards, which is this action. The pairing lands in instructor_subscriptions,
-// the table that already models member ↔ instructor and feeds the coach's client
-// list, earnings and payouts; nothing new is invented to hold it.
-//
-// Writes go through the service-role client because instructor_subscriptions is
-// deliberately service-role-only (20260801120000_lock_instructor_subscriptions_writes.sql):
-// an instructor who could INSERT their own row could inflate the earnings sum
-// that pays them. Staff authorization is enforced here instead, by ctx().
+// afterwards, which is this action. The pairing lives in instructor_subscriptions,
+// which also feeds the coach's client list and payouts, so nobody can write it
+// directly: a coach who could add their own row could inflate the sum that pays
+// them. public.match_member_trainer checks who is asking, that the member has paid
+// time left and that the coach works here, and takes the dates from the payment.
 export async function assignTrainer(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const memberId = String(formData.get('memberId') ?? '');
   const instructorId = String(formData.get('instructorId') ?? '');
@@ -521,73 +515,20 @@ export async function assignTrainer(_prev: ActionState, formData: FormData): Pro
   if (!clearing && !UUID_RE.test(instructorId)) return { ok: false, error: 'Choose a trainer.' };
   try {
     const { gymId, supabase, actorId } = await ctx(memberId);
-    const today = watDateISO();
-
-    // The membership the trainer time was bought with. Its trainer_addon flag is
-    // the receipt that the member paid for a trainer at all.
-    const { data: sub } = await load(supabase
-      .from('member_subscriptions')
-      .select('id, status, start_date, end_date, trainer_addon')
-      .eq('gym_id', gymId).eq('member_id', memberId)
-      .order('end_date', { ascending: false }).limit(1).maybeSingle());
-
-    const admin = createAdminClient() as unknown as SupabaseClient;
-    let matched: string | null = null;
-    if (!clearing) {
-      const over = !sub || membershipDisplayState({
-        status: sub.status, startDate: sub.start_date, daysRemaining: daysLeft(sub.end_date), today,
-      }) === 'expired';
-      let until = sub?.trainer_addon && !over ? sub.end_date : null;
-      if (!until) {
-        // Renewed without a trainer before the time they had paid for was up:
-        // what is left of it can still move to another coach.
-        const { data: running } = await load(supabase.from('instructor_subscriptions')
-          .select('end_date').eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active').gte('end_date', today)
-          .order('end_date', { ascending: false }).limit(1).maybeSingle());
-        until = running?.end_date ?? null;
-      }
-      if (!until) {
-        return { ok: false, error: sub?.trainer_addon
-          ? 'This membership has ended. You can match them with a trainer once they renew with one.'
-          : 'This member hasn’t paid for the private trainer add-on.' };
-      }
-
-      // Instructors only, active only. A member matched to a coach who no longer
-      // works here is worse than an unmatched one: it looks handled.
-      const { data: staff } = await load(supabase.from('gym_staff_links')
-        .select('user_id').eq('gym_id', gymId).eq('user_id', instructorId)
-        .eq('role', 'instructor').eq('is_active', true).maybeSingle());
-      if (!staff) return { ok: false, error: 'That trainer isn’t an active instructor at this gym.' };
-
-      const { data: added, error: insErr } = await admin.from('instructor_subscriptions').insert({
-        gym_id: gymId, instructor_id: instructorId, member_id: memberId,
-        // From today, not from the day the membership began: this coach wasn't
-        // training them before now.
-        status: 'active', start_date: sub && sub.start_date > today ? sub.start_date : today, end_date: until,
-        // amount_paid drives the coach's payout balance, and this action moves
-        // no money — the member already paid the gym at checkout. Leave it at 0
-        // and let the gym settle with the coach through the payout queue.
-        amount_paid: 0,
-      }).select('id').single();
-      if (insErr) return { ok: false, error: friendlyDbError(insErr) };
-      matched = added.id as string;
-    }
-
-    // One live pairing per member per gym. The new one is saved first: the other
-    // way round, a failure in between left the member with no trainer at all.
-    let previous = admin.from('instructor_subscriptions')
-      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('gym_id', gymId).eq('member_id', memberId).eq('status', 'active');
-    if (matched) previous = previous.neq('id', matched);
-    const { error: clearErr } = await previous;
-    if (clearErr) return { ok: false, error: friendlyDbError(clearErr) };
+    const { data, error } = await supabase.rpc('match_member_trainer', {
+      p_gym_id: gymId, p_member_id: memberId, ...(clearing ? {} : { p_instructor_id: instructorId }),
+    });
+    if (error) return { ok: false, error: friendlyDbError(error) };
+    const match = data as { is_new: boolean; starts_on: string | null; ends_on: string | null };
 
     logAudit({
       action: clearing ? 'member_trainer_unassigned' : 'member_trainer_assigned',
       table: 'instructor_subscriptions',
       actorId, gymId, recordId: memberId,
-      values: { instructor_id: clearing ? null : instructorId, member_subscription_id: sub?.id ?? null },
+      values: { instructor_id: clearing ? null : instructorId, until: match.ends_on },
     });
+    // Saving the same coach again only confirms the dates, so there is nobody to tell.
+    if (match.is_new) finishLater(announceTrainer(gymId, memberId, instructorId, match.starts_on!, match.ends_on!));
 
     revalidatePath(`/admin/members/${memberId}`);
     return { ok: true, error: null, message: clearing ? 'Trainer unassigned.' : 'Trainer assigned.' };

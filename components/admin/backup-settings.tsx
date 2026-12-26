@@ -5,6 +5,7 @@ import { DatabaseBackup, Download, Check, AlertCircle } from 'lucide-react';
 import { saveBackupSettings, runBackupNow, backupDownloadUrl, type BackupState } from '@/lib/actions/backup';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { callAction, useServerAction } from '@/lib/use-server-action';
+import { KEEP_BACKUPS } from '@/lib/backup-plan';
 
 const INIT: BackupState = { ok: false, error: null };
 
@@ -79,10 +80,10 @@ export function BackupSettings({
         </div>
         <div className="panel-desc">
           A copy of your members and their details, subscriptions, payments, check-ins and
-          classes — one spreadsheet per table, in a zip. This runs automatically and is emailed to
-          you; a copy is kept here to download either way. Change the schedule or switch it off
-          below. It is a copy to keep, read or move elsewhere: it holds no passwords, and putting
-          it back into GymFlow is a job for support rather than an upload.
+          classes — one spreadsheet per table, in a zip. This runs automatically, and the
+          {' '}{KEEP_BACKUPS} newest are kept here for you to download. Change the schedule or
+          switch it off below. It is a copy to keep, read or move elsewhere: it holds no passwords,
+          and putting it back into GymFlow is a job for support rather than an upload.
         </div>
 
         <div className="bk-freq" role="radiogroup" aria-label="Backup schedule">
@@ -99,8 +100,8 @@ export function BackupSettings({
 
         <label className="set-row" style={{ cursor: 'pointer', marginTop: 4 }}>
           <div className="m">
-            <strong>Email the backup to me</strong>
-            <small>Sent to the gym owner&rsquo;s address each time one runs. A copy is always kept here either way.</small>
+            <strong>Email the gym owner when a backup is ready</strong>
+            <small>The email links to this page. The file isn&rsquo;t attached, because it holds your members&rsquo; details.</small>
           </div>
           <input
             type="checkbox" name="backup_email" defaultChecked={emailOn}

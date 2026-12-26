@@ -359,7 +359,7 @@ export function subscriptionPastDue(o: {
 }): EmailContent {
   return {
     subject: line(`Your GymFlow payment for ${o.gymName} didn’t go through`),
-    preheader: line(`Sort the card by ${o.graceEndDate} and nothing changes.`),
+    preheader: line(`Pay by ${o.graceEndDate} and nothing changes.`),
     blocks: [
       h1('Your payment failed'),
       p(t`The ${naira(o.amountNaira)} charge for ${strong(o.gymName)} was declined on ${o.attemptedDate}. Usually it’s an expired card or a daily limit, not the money.`),
@@ -370,7 +370,8 @@ export function subscriptionPastDue(o: {
         ['Last tried', t`${o.attemptedDate}`],
       ]),
       callout('warning', t`Your admin console stays open until ${strong(o.graceEndDate)}. After that it locks until a payment goes through. Nothing is deleted, and your members keep their access either way.`),
-      button('Update your card', o.billingUrl),
+      p('The card isn’t tried again before your next billing date. Open Billing, choose your plan and pay, with the same card or another one.'),
+      button('Pay now', o.billingUrl),
       small('Already paid? Ignore this — a charge can take a few minutes to land.'),
     ],
   };
@@ -791,6 +792,106 @@ export function freezeRequested(o: {
   };
 }
 
+/** A member's payment went back to them. Refunds aren't made in GymFlow, so without this
+ *  the gym would only see money leave its account. */
+export function paymentRefunded(o: {
+  gymName: string;
+  memberName: string;
+  /** What went back this time, and what the payment was. */
+  amountNaira: number;
+  paidNaira: number;
+  planName: string;
+  paidOn: string | null;
+  reference: string | null;
+  /** The member's bank took the money back after a dispute. */
+  dispute: boolean;
+  /** What it did to the membership, in one sentence. */
+  membership: string;
+  trainer: string | null;
+  memberUrl: string;
+}): EmailContent {
+  const amount = naira(o.amountNaira);
+  return {
+    subject: line(`Refunded · ${amount.text} to ${o.memberName}`),
+    preheader: line(o.membership),
+    blocks: [
+      h1('A payment was refunded'),
+      o.dispute
+        ? p(t`${strong(o.memberName)} disputed a payment to ${strong(o.gymName)}, and their bank took back ${amount}.`)
+        : p(t`${amount} that ${strong(o.memberName)} paid ${strong(o.gymName)} was refunded to them.`),
+      p(t`${strong(o.membership)}`),
+      panel([
+        ['Member', t`${o.memberName}`],
+        ['Refunded', o.amountNaira < o.paidNaira ? t`${amount} of ${naira(o.paidNaira)}` : amount],
+        ['Plan', t`${o.planName}`],
+        ['Private trainer', t`${o.trainer}`],
+        ['Paid on', t`${o.paidOn}`],
+        ['Reference', t`${o.reference}`],
+      ], 'Refund'),
+      button('See their membership', o.memberUrl),
+    ],
+  };
+}
+
+/** A member paid for a private trainer and nobody trains them yet. The add-on is sold
+ *  without naming a person, so this is how the gym learns there is someone to choose. */
+export function trainerNeeded(o: {
+  gymName: string;
+  memberName: string;
+  /** Formatted first and last day of the time they paid for. */
+  startDate: string;
+  endDate: string;
+  /** The member’s page, where staff choose the trainer. */
+  memberUrl: string;
+}): EmailContent {
+  return {
+    subject: line(`Choose a trainer for ${o.memberName}`),
+    preheader: line(`They paid for a private trainer at ${o.gymName}, until ${o.endDate}.`),
+    blocks: [
+      h1('A member needs a trainer'),
+      p(t`${strong(o.memberName)} paid for a private trainer at ${strong(o.gymName)}, and nobody trains them yet.`),
+      panel([
+        ['Member', t`${o.memberName}`],
+        ['Trainer from', t`${o.startDate}`],
+        ['Until', t`${o.endDate}`],
+        ['Gym', t`${o.gymName}`],
+      ], 'Private trainer'),
+      p('Choose one on their page, and we’ll tell them both.'),
+      button('Choose a trainer', o.memberUrl),
+    ],
+  };
+}
+
+/** A coach was matched with a member who paid for a private trainer. */
+export function newPrivateClient(o: {
+  gymName: string;
+  coachName: string | null;
+  memberName: string;
+  /** Formatted first and last day with this client. */
+  startDate: string;
+  endDate: string;
+  /** The client’s page in the coach’s own area. */
+  clientUrl: string;
+}): EmailContent {
+  return {
+    subject: line(`New client: ${o.memberName}`),
+    preheader: line(`You train them at ${o.gymName} until ${o.endDate}.`),
+    blocks: [
+      h1('You have a new client'),
+      p(t`Hi ${firstName(o.coachName)},`),
+      p(t`${strong(o.gymName)} chose you as the private trainer for ${strong(o.memberName)}.`),
+      panel([
+        ['Client', t`${o.memberName}`],
+        ['From', t`${o.startDate}`],
+        ['Until', t`${o.endDate}`],
+        ['Gym', t`${o.gymName}`],
+      ], 'Private trainer'),
+      p('Their phone number and email are on their page, so you can agree when to train.'),
+      button('See your client', o.clientUrl),
+    ],
+  };
+}
+
 /** Platform commission on member payments changed. Contractual, so it states the
  *  old rate, the new rate and the date the switch happens. */
 export function commissionChanged(o: {
@@ -926,8 +1027,8 @@ export function underpaymentAlert(o: {
 /**
  * A gym's scheduled data backup is ready.
  *
- * Leads with what is in the file and where it lives. The archive carries PII,
- * health notes and signatures, so the email is deliberately only a pointer to
+ * Leads with what is in the file and where it lives. The archive carries PII
+ * and signatures, so the email is deliberately only a pointer to
  * the authenticated console rather than another stored copy of the data.
  *
  * Says plainly that card and bank details are absent. Someone receiving a file

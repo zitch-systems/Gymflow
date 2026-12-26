@@ -9,7 +9,7 @@ import {
 } from '@/lib/platform-plans';
 import { tierOf, tierHasFeature, requiredTier, type Feature } from '@/lib/entitlements';
 import { PlanCards } from '@/components/admin/plan-cards';
-import { CancelSubscription } from './cancel-subscription';
+import { CancelSubscription, ChangeCard } from './cancel-subscription';
 import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
 import { BILLING_UNAVAILABLE } from '@/lib/provider-problem';
 
@@ -115,8 +115,8 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
 
       {state === 'past_due' && (
         <div style={{ padding: '12px 16px', borderRadius: 12, background: '#ffb02016', border: '1px solid #ffb02040', color: 'var(--gf-text)', marginBottom: 18 }}>
-          <strong style={{ color: 'var(--gf-warning)' }}>Last payment failed.</strong> Paystack will retry automatically. Update your card on the
-          next charge or re-subscribe below to avoid losing access.
+          <strong style={{ color: 'var(--gf-warning)' }}>Last payment failed.</strong> The card isn’t tried again before the next billing date.{' '}
+          {isOwner ? 'Choose a plan below and pay' : 'Ask the gym owner to pay here'} to keep the admin console open after {fmtDate(renewDate)}.
         </div>
       )}
 
@@ -129,7 +129,7 @@ export default async function AdminBilling({ searchParams }: { searchParams: Pro
           <div><div style={{ fontSize: '0.72rem', color: 'var(--gf-text-muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>Price</div><div style={{ fontSize: '1.25rem', fontWeight: 700 }}>{price && currentCycle ? <>{fmtNaira(Math.round(price.amountKobo / 100))}<small style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--gf-text-muted)' }}>{CYCLE_SUFFIX[currentCycle]}</small></> : '—'}</div></div>
           <div><div style={{ fontSize: '0.72rem', color: 'var(--gf-text-muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>{renewLabel}</div><div style={{ fontSize: '1.25rem', fontWeight: 700 }}>{fmtDate(renewDate)}</div></div>
         </div>
-        {isOwner && state === 'active' && <CancelSubscription />}
+        {isOwner && state === 'active' && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}><ChangeCard /><CancelSubscription /></div>}
         {!isOwner && <p style={{ fontSize: '0.82rem', color: 'var(--gf-text-muted)', marginTop: 12 }}>Only the gym owner can change the GymFlow plan.</p>}
       </section>
 

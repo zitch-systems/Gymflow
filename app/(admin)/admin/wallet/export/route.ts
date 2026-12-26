@@ -3,25 +3,27 @@ import { createClient } from '@/lib/supabase/server';
 import { gymHasFeature, upgradeMessage } from '@/lib/entitlements';
 import { csvFilename, toCsv } from '@/lib/csv';
 import { chunksOf, readBoundedPages } from '@/lib/paged-query';
-import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentAmounts, paymentBought, paymentReference, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentMethodLabel } from '@/lib/method-labels';
+import { soldAs } from '@/lib/plan-addon';
 import { applyPaymentFilters, readPaymentFilters } from '@/lib/payment-filters';
 import { watDateISO } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-// Nigerian standard VAT rate. The Net/VAT columns assume gross amounts are
-// VAT-inclusive (the common case for consumer pricing) — a VAT-registered gym
-// can lift these straight into a return; others just ignore the two columns.
 // Cap on rows per export. Reached => the CSV carries a truncation notice.
 const EXPORT_LIMIT = 5000;
 
+// Nigerian standard VAT rate. The Net/VAT columns assume gross amounts are
+// VAT-inclusive (the common case for consumer pricing) — a VAT-registered gym
+// can lift these straight into a return; others just ignore the two columns.
 const VAT_RATE = 0.075;
 
 type Payment = {
   id: string; amount: number | null; refunded_amount: number | null; currency: string | null; paystack_reference: string | null;
   payment_method: string | null; payment_date: string | null; created_at: string | null;
-  payment_status: string | null; plan_id: string | null; member_id: string | null;
+  payment_status: string | null; plan_id: string | null; member_id: string | null; metadata: unknown;
 };
 
 // GET /admin/wallet/export — accounting-ready CSV of the gym's payments (staff
@@ -38,7 +40,7 @@ export async function GET(req: Request) {
 
   const page = await readBoundedPages((first, last) => applyPaymentFilters(
     supabase.from('payments')
-      .select('id, amount, refunded_amount, currency, paystack_reference, payment_method, payment_date, created_at, payment_status, plan_id, member_id')
+      .select('id, amount, refunded_amount, currency, paystack_reference, payment_method, payment_date, created_at, payment_status, plan_id, member_id, metadata')
       .eq('gym_id', gym.id),
     filters,
   ).order('payment_date', { ascending: false }).order('id', { ascending: false }).range(first, last), EXPORT_LIMIT);
@@ -73,15 +75,16 @@ export async function GET(req: Request) {
     const exVat = settled ? amounts.net / (1 + VAT_RATE) : null;
     const vat = settled && exVat != null ? amounts.net - exVat : null;
     const paidAt = p.payment_date ?? p.created_at;
+    const plan = p.plan_id ? planById.get(p.plan_id) : null;
     return [
       // The day in Lagos, which is what the date filter means too. A payment
       // just after midnight on the 1st was filed under the month before.
       paidAt ? watDateISO(new Date(paidAt)) : '',
-      p.paystack_reference ?? '',
+      paymentReference(p) ?? '',
       prof?.full_name ?? '',
       prof?.email ?? '',
-      (p.plan_id && planById.get(p.plan_id)) || 'Payment',
-      p.payment_method ?? 'Paystack',
+      plan ? soldAs(plan, paymentBought(p.metadata)?.withTrainer ?? false) : 'Payment',
+      paymentMethodLabel(p.payment_method),
       p.currency ?? 'NGN',
       money(amounts.gross),
       money(amounts.refunded),

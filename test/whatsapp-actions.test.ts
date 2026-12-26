@@ -2,7 +2,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { asSuperuser } from './db';
+import { asSuperuser, withSession } from './db';
+import { pgSupabase } from './pg-supabase';
 import { IDS, seed } from './seed';
 import { fmtDate, watDateISO } from '@/lib/format';
 import { handleInboundMessage } from '@/lib/whatsapp/router';
@@ -578,6 +579,9 @@ describe('audit fixes', () => {
 
 function pgrest(client: PoolClient) {
   return {
+    /** Functions check who is asking, so these run as the server does. */
+    rpc: (name: string, args: Record<string, unknown>) =>
+      withSession({ role: 'service_role', commit: true }, async (c) => pgSupabase(c).rpc(name, args)),
     from(table: string) {
       const where: string[] = [];
       const params: unknown[] = [];
@@ -776,6 +780,29 @@ describe('conversation upgrades', () => {
       await answer({ text: qrText('gym-a', IDS.gymA) });
       expect(await visits()).toHaveLength(1);
     });
+  });
+
+  it('says who trains a member who paid for a private trainer', async () => {
+    await seedContact(IDS.gymA);
+    const status = async (messageId: string) => {
+      await send({ text: 'status', messageId });
+      return (await lastOutboundBody()) ?? '';
+    };
+    expect(await status('wamid.UP-TRAINER-1')).not.toContain('trainer');
+    const last = await asSuperuser(async (c) => (await c.query(
+      `with paid as (
+         insert into public.payments (gym_id, member_id, plan_id, amount, payment_status)
+         values ($1, $2, $3, 15000, 'successful') returning id)
+       insert into public.payment_coverage_allocations
+         (payment_id, gym_id, member_id, subscription_id, coverage_start, coverage_end, amount_kobo, original_start, original_end, with_trainer)
+       select paid.id, $1, $2, s.id, s.start_date, s.end_date, 1500000, s.start_date, s.end_date, true
+         from paid, public.member_subscriptions s where s.member_id = $2 and s.gym_id = $1
+       returning coverage_end::text`, [IDS.gymA, IDS.memberA, IDS.planA])).rows[0].coverage_end as string);
+    try {
+      expect(await status('wamid.UP-TRAINER-2')).toContain(`Private trainer: Your gym is choosing one · until ${fmtDate(last)}`);
+    } finally {
+      await asSuperuser((c) => c.query('delete from public.payment_coverage_allocations'));
+    }
   });
 
   it('still offers the door to a member in good standing', async () => {

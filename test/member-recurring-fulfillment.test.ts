@@ -99,6 +99,24 @@ describe('first recurring payment and mandate repair', () => {
     expect((await paidState())[0].payments).toBe(1);
   });
 
+  // The price was agreed at our own checkout and the database compares it, so an
+  // answer that names the plan without repeating its price is still a payment.
+  it('a first payment counts when the provider names the plan but not its price', async () => {
+    const paid = charge('first-member-initial');
+    const bare = { ...paid, data: { ...paid.data, plan: { plan_code: 'PLN_week' } } };
+    expect(await event(bare)).toMatchObject({ ok: true });
+    expect((await paidState())[0]).toMatchObject({ payments: 1, auto_debit_enabled: true });
+  });
+
+  it.each([
+    ['another amount than the one agreed', { amount: 900_000 }],
+    ['a plan we did not sell', { plan: { plan_code: 'PLN_other' } }],
+  ])('a first payment for %s is refused', async (_what, change) => {
+    const paid = charge('first-member-initial');
+    expect((await event({ ...paid, data: { ...paid.data, plan: { plan_code: 'PLN_week' }, ...change } })).ok).toBe(false);
+    expect(await paidState()).toHaveLength(0);
+  });
+
   it.each(['paused', 'pause_requested', 'cancelled'])('a failed debit and mandate end do not reactivate %s access', async (status) => {
     await event(charge('first-member-initial'));
     await asSuperuser((c) => c.query('update public.member_subscriptions set status=$2 where member_id=$1', [IDS.memberA, status]));

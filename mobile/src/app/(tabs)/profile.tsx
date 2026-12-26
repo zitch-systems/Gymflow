@@ -51,7 +51,7 @@ export default function ProfileScreen() {
     : membership?.display_state;
   const status = statusKey ? STATUS[statusKey] : null;
   const membershipDate = membership?.display_state === 'scheduled' ? membership.start_date : membership?.end_date;
-  const membershipDateLabel = membership?.display_state === 'scheduled' ? 'Starts' : membership?.auto_renew ? 'Renews' : membership?.display_state === 'expired' ? 'Ended' : 'Ends';
+  const membershipDateLabel = membership?.display_state === 'scheduled' ? 'Starts' : membership?.auto_renew && membership.status !== 'past_due' ? 'Renews' : membership?.display_state === 'expired' ? 'Ended' : 'Ends';
 
   return (
     <Screen refreshing={refreshing} onRefresh={refresh}>

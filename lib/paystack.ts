@@ -240,6 +240,22 @@ export async function disableSubscription(code: string, emailToken: string): Pro
   }
 }
 
+// A link to Paystack's page where the customer can change the card (or cancel).
+export async function subscriptionCardPage(code: string): Promise<{ ok: true; url: string } | { ok: false; error: string; status?: number }> {
+  try {
+    const res = await fetch(`${PAYSTACK_BASE}/subscription/${encodeURIComponent(code)}/manage/link`, {
+      headers: { Authorization: `Bearer ${secret()}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.status || !json.data?.link) return { ok: false, error: json.message ?? 'Card page not available', status: res.status };
+    return { ok: true, url: json.data.link };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
 // Platform's default cut of member dues routed through a gym's subaccount, as a
 // percentage. Used when a gym has no explicit platform_commission_pct set, so we
 // never silently create a 0% subaccount (which would settle 100% to the gym).
@@ -488,6 +504,13 @@ export async function resolveAccount(accountNumber: string, bankCode: string): P
   }
 }
 
+// Paystack answers with a payment's plan in two fields: `plan` can be the code
+// alone, and `plan_object` holds the details (an empty object without a plan).
+function planOf(t: { plan?: unknown; plan_object?: { plan_code?: unknown } | null }): unknown {
+  if (t.plan_object?.plan_code) return t.plan_object;
+  return typeof t.plan === 'string' && t.plan ? { plan_code: t.plan } : t.plan ?? null;
+}
+
 export type PaystackTxn = {
   reference: string;
   status: string;
@@ -548,7 +571,7 @@ export async function listTransactionsPage(params: {
           currency: t.currency,
           channel: t.channel,
           metadata: t.metadata ?? {},
-          plan: t.plan_object ?? t.plan,
+          plan: planOf(t),
           customer: { customer_code: t.customer?.customer_code },
           subscription: { subscription_code: t.subscription?.subscription_code },
           subscription_code: t.subscription_code,
@@ -637,7 +660,7 @@ export async function verifyTransaction(reference: string): Promise<VerifyResult
     const memberEventData = {
       reference: d.reference, amount: d.amount, currency: d.currency, metadata: d.metadata ?? {},
       paid_at: d.paid_at ?? null,
-      plan: d.plan_object ?? d.plan, customer: { customer_code: d.customer?.customer_code },
+      plan: planOf(d), customer: { customer_code: d.customer?.customer_code },
       subscription: { subscription_code: d.subscription?.subscription_code },
       subscription_code: d.subscription_code, subaccount: d.subaccount, fees_split: d.fees_split,
     };

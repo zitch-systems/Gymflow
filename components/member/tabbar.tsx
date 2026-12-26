@@ -6,14 +6,15 @@ import { usePathname } from 'next/navigation';
 import { Home, ScanLine, CalendarDays, Wallet, User } from 'lucide-react';
 
 const TABS = [
-  { href: '/dashboard', label: 'Home', icon: Home, match: (p: string) => p === '/dashboard' },
-  { href: '/checkin', label: 'Check in', icon: ScanLine, match: (p: string) => p.startsWith('/checkin') },
-  { href: '/classes', label: 'Classes', icon: CalendarDays, match: (p: string) => p.startsWith('/classes') },
-  { href: '/dashboard/wallet', label: 'Wallet', icon: Wallet, match: (p: string) => p.startsWith('/dashboard/wallet') || p.startsWith('/dashboard/renew') },
-  { href: '/dashboard/profile', label: 'Profile', icon: User, match: (p: string) => p.startsWith('/dashboard/profile') || p.startsWith('/dashboard/inbox') || p.startsWith('/dashboard/documents') },
+  { href: '/dashboard', label: 'Home', icon: Home, app: true, match: (p: string) => p === '/dashboard' },
+  { href: '/checkin', label: 'Check in', icon: ScanLine, app: true, match: (p: string) => p.startsWith('/checkin') },
+  { href: '/classes', label: 'Classes', icon: CalendarDays, app: true, match: (p: string) => p.startsWith('/classes') },
+  { href: '/dashboard/wallet', label: 'Wallet', icon: Wallet, app: false, match: (p: string) => p.startsWith('/dashboard/wallet') || p.startsWith('/dashboard/renew') },
+  { href: '/dashboard/profile', label: 'Profile', icon: User, app: false, match: (p: string) => p.startsWith('/dashboard/profile') || p.startsWith('/dashboard/inbox') || p.startsWith('/dashboard/documents') },
 ] as const;
 
-export function MemberTabBar({ gymName, gymLogo }: { gymName: string; gymLogo?: string | null }) {
+/** `fullApp` is false on a gym plan without the member app: paying and the profile remain. */
+export function MemberTabBar({ gymName, gymLogo, fullApp }: { gymName: string; gymLogo?: string | null; fullApp: boolean }) {
   const pathname = usePathname() ?? '/dashboard';
   return (
     <nav className="tabbar" aria-label="Member navigation">
@@ -24,7 +25,7 @@ export function MemberTabBar({ gymName, gymLogo }: { gymName: string; gymLogo?: 
           : <span className="gf-avatar gf-avatar-md" aria-hidden="true">{gymName.charAt(0).toUpperCase()}</span>}
         <strong>{gymName}</strong>
       </div>
-      {TABS.map(({ href, label, icon: Icon, match }) => (
+      {TABS.filter((t) => fullApp || !t.app).map(({ href, label, icon: Icon, match }) => (
         <Link key={href} href={href} className={match(pathname) ? 'on' : undefined} aria-current={match(pathname) ? 'page' : undefined} style={{ textDecoration: 'none' }}>
           <Icon strokeWidth={1.9} aria-hidden="true" />
           {label}

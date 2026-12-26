@@ -46,6 +46,7 @@ const INTERNAL = new Set([
   'gym reporting is restricted to verified gym staff',
   'platform commission reporting is restricted to platform admins',
   'platform reporting is restricted to verified platform admins',
+  'Trainer time is for the member and verified gym staff',
   // resume_member_freeze is only ever called with both ids
   'Gym and subscription are required',
 ]);

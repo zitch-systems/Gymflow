@@ -1,13 +1,15 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
-import { ArrowLeft, Check, Clock, Users, Gauge, MapPin, CalendarCheck } from 'lucide-react';
+import { ArrowLeft, Clock, Users, Gauge, MapPin, CalendarCheck } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load } from '@/lib/load';
-import { watNow } from '@/lib/format';
+import { fmtDate, watNow } from '@/lib/format';
 import { isSameWatDate, nextOccurrenceDate } from '@/lib/class-dates';
+import { CLASS_LEVELS } from '@/lib/class-levels';
 import { BookButtonLarge, CancelButton } from '@/components/member/class-actions';
+import { membersCan } from '@/lib/entitlements';
 
 export const metadata = { title: 'Class details' };
 export const dynamic = 'force-dynamic';
@@ -78,12 +80,14 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
     .maybeSingle());
 
   const durMin = Number(c?.duration_minutes ?? 60) || 60;
-  const whenLabel = `${isToday ? 'Today' : `${DAYS[dow]} ${bookingDate}`} · ${fmtTime(sched.start_time)} · ${durMin} min`;
-  const coach = c?.instructor?.trim() || 'Instructor TBA';
+  const day = isToday ? 'Today' : `${DAYS[dow]} ${fmtDate(bookingDate)}`;
+  const whenLabel = `${day} · ${fmtTime(sched.start_time)} · ${durMin} min`;
+  const coach = c?.instructor?.trim();
+  const about = c?.description?.trim();
   const hero = gym.hero_image_url || photoFor(sched.class_id ?? sched.id);
 
   const badges = [
-    c?.level ? { icon: Gauge, text: c.level } : null,
+    c?.level && c.level !== 'all' ? { icon: Gauge, text: CLASS_LEVELS[c.level] ?? c.level } : null,
     c?.category ? { icon: CalendarCheck, text: c.category } : null,
     { icon: Clock, text: `${durMin} min` },
     c?.max_capacity != null ? { icon: Users, text: `${c.max_capacity} spots` } : null,
@@ -116,25 +120,22 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
         </div>
       )}
 
-      <div className="cd-coach">
-        <span className="gf-avatar gf-avatar-md" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand-ink)', borderColor: 'var(--gf-brand-glow)' }}>{coach.charAt(0).toUpperCase()}</span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontFamily: 'var(--gf-font-display)', fontWeight: 600, fontSize: '0.92rem' }}>{coach}</div>
-          <small style={{ color: 'var(--gf-text-muted)', fontSize: '0.76rem' }}>Instructor</small>
+      {coach && (
+        <div className="cd-coach">
+          <span className="gf-avatar gf-avatar-md" style={{ background: 'var(--gf-brand-soft)', color: 'var(--gf-brand-ink)', borderColor: 'var(--gf-brand-glow)' }}>{coach.charAt(0).toUpperCase()}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontFamily: 'var(--gf-font-display)', fontWeight: 600, fontSize: '0.92rem' }}>{coach}</div>
+            <small style={{ color: 'var(--gf-text-muted)', fontSize: '0.76rem' }}>Instructor</small>
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="cd-sec-t">About this class</div>
-      <p className="cd-p">
-        {c?.description?.trim() || `Join ${c?.name ?? 'this class'} at ${gym.name}. Arrive a few minutes early to settle in — the instructor will guide you through every step, whatever your level.`}
-      </p>
-
-      <div className="cd-sec-t">What to bring</div>
-      <div className="cd-bring">
-        <div><Check strokeWidth={2.4} /> A water bottle</div>
-        <div><Check strokeWidth={2.4} /> A towel</div>
-        <div><Check strokeWidth={2.4} /> Training shoes</div>
-      </div>
+      {about && (
+        <>
+          <div className="cd-sec-t">About this class</div>
+          <p className="cd-p" style={{ whiteSpace: 'pre-line' }}>{about}</p>
+        </>
+      )}
 
       <div className="cd-book">
         {existing
@@ -147,7 +148,7 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
                   headed "Today" was ambiguous when the booking was for next
                   week — the confusion that made this page look broken. */}
               <p className="cd-booked-for">
-                {isToday ? 'For today' : `For ${DAYS[dow]} ${bookingDate}`} · {fmtTime(sched.start_time)}
+                For {isToday ? 'today' : day} · {fmtTime(sched.start_time)}
               </p>
               {/* A booked member had no way out of this page except going back
                   to the schedule to find the same booking again. */}
@@ -156,8 +157,9 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ id
               </div>
             </>
           )
-          : sched.is_active ? <BookButtonLarge key={bookingDate} scheduleId={sched.id} />
-            : <p role="status">This class is no longer available to book. Please choose another time from the schedule.</p>}
+          : !sched.is_active ? <p role="status">This class is no longer available to book. Please choose another time from the schedule.</p>
+            : membersCan(gym).book ? <BookButtonLarge key={bookingDate} scheduleId={sched.id} />
+              : <p role="status">To join this class, ask at the {gym.name} front desk.</p>}
       </div>
     </section>
   );

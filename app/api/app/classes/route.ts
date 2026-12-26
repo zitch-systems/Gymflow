@@ -1,5 +1,5 @@
 import { dataUnavailable, requireApiMember, json, corsPreflight, readJson, planLocked } from '@/lib/api-app';
-import { gymHasFeature } from '@/lib/entitlements';
+import { gymHasFeature, membersCan } from '@/lib/entitlements';
 import { bookClassCore, cancelBookingCore } from '@/lib/booking-core';
 import { watDateISO, watNow } from '@/lib/format';
 import { rateLimit } from '@/lib/rate-limit';
@@ -43,6 +43,9 @@ export async function GET(req: Request) {
 
     return json({
       today: watDateISO(),
+      // A timetable can outlive the plan that allowed booking: without this the app
+      // showed "Book" on every class and refused each tap.
+      can_book: membersCan(gym).book,
       // Each slot carries its class facts inline and the date it next runs on,
       // so the app never has to re-derive "which Tuesday is this?" — that rule
       // lives in lib/class-dates.ts and is shared with the web surfaces.

@@ -1,15 +1,16 @@
 'use client';
 
-import { Repeat, Check, AlertCircle } from 'lucide-react';
-import { cancelAutoRenewSelf } from '@/lib/actions/member-billing';
+import { Repeat, Check, AlertCircle, ChevronRight, CreditCard } from 'lucide-react';
+import { cancelAutoRenewSelf, changeAutoRenewCard } from '@/lib/actions/member-billing';
 import type { ActionState } from '@/lib/actions/member-billing';
+import { ActionForm } from '@/components/ui/action-form';
 import { useServerAction } from '@/lib/use-server-action';
 
 const INIT: ActionState = { ok: false, error: null };
 
-// Self-serve cancel row for the member profile page. Renders only when the
-// member has an active Paystack Subscription (auto_debit_enabled + a
-// subscription code). Nothing shown for one-off members.
+// Turning auto-renew off and changing its card, on the member's profile. Renders
+// only when the member has an active Paystack Subscription (auto_debit_enabled +
+// a subscription code). Nothing shown for one-off members.
 export function AutoRenewRow({ subId }: { subId: string | null }) {
   const [state, action, pending] = useServerAction(cancelAutoRenewSelf, INIT);
 
@@ -40,6 +41,13 @@ export function AutoRenewRow({ subId }: { subId: string | null }) {
           <AlertCircle size={15} strokeWidth={2} /> {state.error}
         </p>
       )}
+      <ActionForm action={changeAutoRenewCard}>
+        <button type="submit" className="row" style={{ borderTop: '1px solid var(--gf-border)' }}>
+          <span className="ic"><CreditCard strokeWidth={1.9} /></span>
+          <div className="m"><strong>Change card</strong><small>For your next automatic payment, on Paystack’s secure page</small></div>
+          <ChevronRight className="chev" strokeWidth={1.9} />
+        </button>
+      </ActionForm>
     </>
   );
 }

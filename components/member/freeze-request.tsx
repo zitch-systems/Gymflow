@@ -60,7 +60,6 @@ export function FreezeRequest({ sub, offered, unavailable }: { sub: Sub | null; 
         type="button"
         className="row"
         onClick={() => setOpen((o) => !o)}
-        style={{ background: 'none', border: 'none', width: '100%', cursor: 'pointer', textAlign: 'left' }}
         aria-expanded={open}
       >
         <span className="ic"><Pause strokeWidth={1.9} /></span>

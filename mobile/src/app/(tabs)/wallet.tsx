@@ -80,8 +80,16 @@ export default function WalletScreen() {
             : 'Pick a plan to start training'}
           right={<Ionicons name="chevron-forward" size={18} color={c.textMuted} />}
           onPress={() => router.push('/renew')}
-          last
+          last={!data.private_trainer}
         />
+        {data.private_trainer ? (
+          <Row
+            icon={<Ionicons name="barbell-outline" size={18} color={c.brand} />}
+            title="Private trainer"
+            subtitle={data.private_trainer}
+            last
+          />
+        ) : null}
       </Group>
 
       <SectionTitle>Payment methods</SectionTitle>

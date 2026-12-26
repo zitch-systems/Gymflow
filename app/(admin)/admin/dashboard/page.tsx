@@ -8,6 +8,7 @@ import { load, loadAll } from '@/lib/load';
 import { fmtNaira, fmtDate, daysLeft, daysUntilDate, endsInPhrase, firstName, watNow } from '@/lib/format';
 import { parseGymReportingSummary, parseRosterPage, type ReportingRpcClient } from '@/lib/reporting';
 import { checkInMethodLabel } from '@/lib/method-labels';
+import { waitingForTrainer } from '@/lib/trainer-time';
 
 export const metadata = { title: 'Overview' };
 export const dynamic = 'force-dynamic';
@@ -24,13 +25,13 @@ export default async function AdminDashboard() {
   const supabase = await createClient();
 
   const rpc = supabase as unknown as ReportingRpcClient;
-  const [summaryRes, recentRes, expiringRes, { data: feed }, { data: schedules }] = await loadAll([
+  const [[summaryRes, recentRes, expiringRes, { data: feed }, { data: schedules }], untrained] = await Promise.all([loadAll([
     rpc.rpc('gym_reporting_summary', { p_gym_id: gym.id }),
     rpc.rpc('gym_member_roster', { p_gym_id: gym.id, p_filter: 'all', p_offset: 0, p_limit: 4 }),
     rpc.rpc('gym_member_roster', { p_gym_id: gym.id, p_filter: 'expiring', p_offset: 0, p_limit: 5 }),
     supabase.from('check_ins').select('member_id, check_in_method, checked_in_at').eq('gym_id', gym.id).order('checked_in_at', { ascending: false }).limit(3),
     supabase.from('class_schedules').select('id, start_time, room, classes(name, instructor, max_capacity)').eq('gym_id', gym.id).eq('is_active', true).eq('day_of_week', watNow().getUTCDay()).order('start_time', { ascending: true }), // day_of_week in WAT, not server UTC
-  ]);
+  ]), waitingForTrainer(supabase, gym.id, 5)]);
   const summary = parseGymReportingSummary(summaryRes.data);
   const recent = parseRosterPage(recentRes.data).rows;
   const expiring = parseRosterPage(expiringRes.data).rows;
@@ -46,10 +47,10 @@ export default async function AdminDashboard() {
   const revTotal = revByDay.reduce((s, v) => s + v, 0);
   const revMax = Math.max(...revByDay, 1);
 
-  // ── Names for the check-in feed ──
-  const feedIds = (feed ?? []).map((f) => f.member_id).filter(Boolean) as string[];
-  const { data: profiles } = feedIds.length
-    ? await load(supabase.from('profiles').select('id, full_name, first_name, last_name, email').in('id', [...new Set(feedIds)]))
+  // ── Names for the check-in feed and the members who need a trainer ──
+  const nameIds = [...(feed ?? []).map((f) => f.member_id), ...untrained.rows.map((t) => t.memberId)].filter(Boolean) as string[];
+  const { data: profiles } = nameIds.length
+    ? await load(supabase.from('profiles').select('id, full_name, first_name, last_name, email').in('id', [...new Set(nameIds)]))
     : { data: [] as { id: string; full_name: string | null; first_name: string | null; last_name: string | null; email: string | null }[] };
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email || 'Member']));
 
@@ -200,19 +201,29 @@ export default async function AdminDashboard() {
           </div>
 
           <div className="panel">
-            <div className="panel-h"><div><h2>Needs attention</h2><div className="sub">Memberships expiring soon</div></div></div>
-            {expiring.length === 0 ? (
+            <div className="panel-h"><div><h2>Needs attention</h2><div className="sub">{untrained.total > 0 ? 'Trainers to choose and memberships expiring soon' : 'Memberships expiring soon'}</div></div></div>
+            {expiring.length === 0 && untrained.total === 0 ? (
               <div className="empty"><div className="eic"><Inbox strokeWidth={1.6} /></div><h2>All clear</h2><p>Nothing lapses in the next 7 days.</p></div>
             ) : (
               <div className="att">
+                {untrained.rows.map((t) => {
+                  const nm = nameById.get(t.memberId) ?? 'Member';
+                  return (
+                    <Link href={`/admin/members/${t.memberId}`} className="att-row" key={`trainer-${t.memberId}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+                      <span className="gf-avatar gf-avatar-sm">{initialOf(nm)}</span>
+                      <span className="att-meta"><strong>{nm}</strong><small>Paid for a private trainer. Choose one</small></span>
+                    </Link>
+                  );
+                })}
+                {untrained.total > untrained.rows.length && <p className="sub">{untrained.total - untrained.rows.length} more paid for a private trainer.</p>}
                 {expiring.map((e) => {
                   const nm = e.fullName || [e.firstName, e.lastName].filter(Boolean).join(' ') || e.email || 'Member';
                   const plan = e.planName ?? 'Membership';
                   return (
-                    <div className="att-row" key={e.memberId}>
+                    <Link href={`/admin/members/${e.memberId}`} className="att-row" key={e.memberId} style={{ textDecoration: 'none', color: 'inherit' }}>
                       <span className="gf-avatar gf-avatar-sm">{initialOf(nm)}</span>
                       <span className="att-meta"><strong>{nm}</strong><small>{plan} ends {endsInPhrase(daysUntilDate(e.endDate))}</small></span>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>

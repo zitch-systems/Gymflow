@@ -1,7 +1,8 @@
 import {
-  Safe, bullets, button, callout, code, h1, h2, linkLine, naira, p, panel, small, strong, t,
+  Safe, bullets, button, callout, code, h1, h2, link, linkLine, naira, p, panel, small, strong, t,
   type Block, type EmailContent,
 } from '../layout';
+import { paymentMethodLabel } from '@/lib/method-labels';
 
 // Gym-branded mail a MEMBER receives — the messages that go out with their
 // gym's name in the From line, not GymFlow's.
@@ -55,6 +56,8 @@ export const MEMBER_TEMPLATES = {
   autoRenewEnabled: { template: 'member_auto_renew_on', category: 'critical' },
   autoRenewDisabled: { template: 'member_auto_renew_off', category: 'critical' },
   autoRenewEnded: { template: 'member_auto_renew_ended', category: 'critical' },
+  // Money went back, and paid days may have gone with it.
+  refunded: { template: 'member_refunded', category: 'critical' },
 
   // Expiry is the last beat of the renewal sequence, not a state change the gym
   // would expect under "membership updates" — it rides the same toggle as the
@@ -71,11 +74,13 @@ export const MEMBER_TEMPLATES = {
   freezeDenied: { template: 'member_freeze_denied', category: 'updates' },
   freezeCancelled: { template: 'member_freeze_cancelled', category: 'updates' },
   freezeResumed: { template: 'member_freeze_resumed', category: 'updates' },
+  trainerMatched: { template: 'member_trainer_matched', category: 'updates' },
 
   classBooked: { template: 'member_class_booked', category: 'classes' },
   classWaitlisted: { template: 'member_class_waitlisted', category: 'classes' },
   classPromoted: { template: 'member_class_promoted', category: 'classes' },
   classCancelled: { template: 'member_class_cancelled', category: 'classes' },
+  classRetimed: { template: 'member_class_retimed', category: 'classes' },
   classesToday: { template: 'member_classes_today', category: 'classes' },
 } as const;
 
@@ -109,6 +114,8 @@ export type WelcomeArgs = MemberEmail & {
   /** Set when staff created the account and the member has never signed in.
    *  Without it they have no way in, so it replaces the ordinary CTA. */
   setPasswordUrl?: string | null;
+  /** What members of this gym can do online (membersCan in lib/entitlements.ts). */
+  can: { useApp: boolean; book: boolean };
   /** The gym's join code (gyms.member_code). Shown so a member installing the
    *  app fresh can find their gym without asking the front desk. */
   memberCode?: string | null;
@@ -125,16 +132,19 @@ export type WelcomeArgs = MemberEmail & {
  * picture on its own rather than pointing at a dashboard they may never open.
  */
 export function welcome(a: WelcomeArgs): EmailContent {
+  const open = a.can.useApp ? 'Open your member app' : 'See your membership';
   return {
     subject: `Your membership at ${a.gymName} is live`,
-    preheader: 'Check in with the QR at the door, book classes, and renew from your phone.',
+    preheader: a.can.useApp
+      ? `Check in with the QR at the door${a.can.book ? ', book classes' : ''} and renew from your phone.`
+      : 'Pay for your membership and see your receipts from your phone.',
     blocks: [
       h1(t`Welcome to ${a.gymName}`),
       greet(a.firstName),
       p(t`Your membership at ${strong(a.gymName)} is set up. Here's what it gets you.`),
       bullets([
-        t`Check in by scanning the QR code at the entrance.`,
-        t`Book a spot in any class on the timetable.`,
+        ...(a.can.useApp ? [t`Check in by scanning the QR code at the entrance.`] : []),
+        ...(a.can.book ? [t`Book a spot in any class on the timetable.`] : []),
         t`See when your membership ends, and every payment on it.`,
         t`Renew from your phone before it runs out.`,
       ]),
@@ -146,10 +156,10 @@ export function welcome(a: WelcomeArgs): EmailContent {
         ? [
           p(t`${strong(a.gymName)} created this account for you, so set a password before your first sign-in.`),
           button('Set your password', a.setPasswordUrl),
-          linkLine('Open your member app', a.dashboardUrl),
+          linkLine(open, a.dashboardUrl),
         ]
-        : [button('Open your member app', a.dashboardUrl)]),
-      ...(a.memberCode
+        : [button(open, a.dashboardUrl)]),
+      ...(a.memberCode && a.can.useApp
         ? [
           h2('Your gym code'),
           p(t`Installing the app fresh? This is the code that finds ${strong(a.gymName)}.`),
@@ -203,23 +213,14 @@ export function renewalReminder(a: RenewalReminderArgs): EmailContent {
   };
 }
 
-/** How the money arrived. Covers the payment_method enum in the database plus
- *  the plainer 'transfer' spelling the manual front-desk form uses. */
-export type ReceiptMethod = 'card' | 'cash' | 'transfer' | 'bank_transfer' | 'auto_debit';
-
-const METHOD_LABEL: Record<ReceiptMethod, string> = {
-  card: 'Card',
-  cash: 'Cash',
-  transfer: 'Bank transfer',
-  bank_transfer: 'Bank transfer',
-  // Named apart from a plain card payment deliberately: a member reading a
-  // receipt for a charge they didn't consciously trigger needs to see why.
-  auto_debit: 'Card · auto-renew',
-};
+// Named apart from a plain card payment deliberately: a member reading a receipt
+// for a charge they didn't consciously trigger needs to see why.
+const receiptMethod = (code: string): string => (code === 'auto_debit' ? 'Card · auto-renew' : paymentMethodLabel(code));
 
 export type ReceiptArgs = MemberEmail & {
   amountNaira: number;
-  method: ReceiptMethod;
+  /** The code stored with the payment: 'card', 'bank_transfer', 'auto_debit'… */
+  method: string;
   /** Paystack reference, or the front-desk receipt number for cash. */
   reference?: string | null;
   /** Display-formatted date the membership now runs to. */
@@ -245,7 +246,7 @@ export function receipt(a: ReceiptArgs): EmailContent {
       p(t`${strong(a.gymName)} has received ${amount} for your membership.`),
       panel([
         ['Amount', amount],
-        ['Method', METHOD_LABEL[a.method]],
+        ['Method', receiptMethod(a.method)],
         ['Plan', t`${a.planName}`],
         ['Paid on', t`${a.paidOn}`],
         ['Reference', t`${a.reference}`],
@@ -257,37 +258,77 @@ export function receipt(a: ReceiptArgs): EmailContent {
   };
 }
 
+export type RefundedArgs = MemberEmail & {
+  /** What went back this time, and what the payment was. */
+  amountNaira: number;
+  paidNaira: number;
+  planName: string;
+  /** Display-formatted payment date. */
+  paidOn?: string | null;
+  reference?: string | null;
+  /** What it did to the membership, in one sentence. */
+  membership: string;
+  /** For a payment that included a private trainer: "Ended", or until when they still have one. */
+  trainer?: string | null;
+  /** Absolute URL of the member dashboard. */
+  dashboardUrl: string;
+};
+
+/** Money went back to the member. The dates come first: they decide who gets in. */
+export function refunded(a: RefundedArgs): EmailContent {
+  const amount = naira(a.amountNaira);
+  const part = a.amountNaira < a.paidNaira;
+  return {
+    subject: `Refunded · ${amount.text} at ${a.gymName}`,
+    preheader: a.membership,
+    blocks: [
+      h1(part ? 'Part of your payment was refunded' : 'Your payment was refunded'),
+      greet(a.firstName),
+      p(t`${amount} that you paid ${strong(a.gymName)} is going back to you. Your bank can take a few working days to show it.`),
+      p(t`${strong(a.membership)}`),
+      panel([
+        ['Refunded', part ? t`${amount} of ${naira(a.paidNaira)}` : amount],
+        ['Plan', t`${a.planName}`],
+        ['Private trainer', t`${a.trainer}`],
+        ['Paid on', t`${a.paidOn}`],
+        ['Reference', t`${a.reference}`],
+      ], 'Refund'),
+      linkLine('See your membership', a.dashboardUrl),
+    ],
+  };
+}
+
 export type PaymentFailedArgs = MemberEmail & {
-  /** Absolute URL of the page where the card can be replaced. */
-  updateCardUrl: string;
+  /** What it means for the membership and what to do, in one or two sentences. */
+  next: string;
+  /** Where they pay for this period themselves. */
+  payUrl: string;
+  /** Where they change the card for the automatic payments after it. */
+  cardUrl: string;
   amountNaira?: number | null;
-  /** Display-formatted date access currently runs to. */
+  /** Display-formatted last day of the membership. */
   endDate?: string | null;
   planName?: string | null;
 };
 
-/**
- * The recurring charge was declined.
- *
- * Urgent without being alarming: nothing has been lost yet, Paystack is still
- * retrying, and one action fixes it. Panic here just makes members assume they
- * have already been locked out and stop reading.
- */
+/** An automatic payment was declined. Paystack doesn't try again for this period,
+ *  so the one thing that keeps them training is to pay for it themselves. */
 export function paymentFailed(a: PaymentFailedArgs): EmailContent {
   return {
     subject: `Your auto-renew payment at ${a.gymName} didn't go through`,
-    preheader: 'Paystack keeps retrying for a few days — update your card and it settles itself.',
+    preheader: a.next,
     blocks: [
-      h1('Your card was declined'),
+      h1('Your automatic payment didn’t go through'),
       greet(a.firstName),
-      p(t`The card on file for your membership at ${strong(a.gymName)} was declined, so this cycle hasn't been paid yet.`),
-      callout('warning', t`Paystack retries the charge for a few days. Update your card before the last attempt and nothing changes — your access carries on as normal.`),
+      p(t`We tried to renew your membership at ${strong(a.gymName)}, but the payment was declined.`),
+      callout('warning', t`${a.next} The card isn’t tried again before the next payment date.`),
       panel([
         ['Amount', a.amountNaira ? naira(a.amountNaira) : ''],
         ['Plan', t`${a.planName}`],
-        ['Access runs to', t`${a.endDate}`],
-      ], 'The charge'),
-      button('Update your card', a.updateCardUrl),
+        ['Membership runs to', t`${a.endDate}`],
+      ], 'The payment'),
+      button('Pay now', a.payUrl),
+      p(t`Should the next automatic payment use another card? ${link('Change it in your profile', a.cardUrl)}.`),
       small(t`Banks decline for ordinary reasons — an expired card, a daily limit, an online-payment block. Your bank's app usually says which.`),
     ],
   };
@@ -535,6 +576,37 @@ export function freezeResumed(a: FreezeResumedArgs): EmailContent {
   };
 }
 
+// ── Private trainer ──────────────────────────────────────────────────────────
+
+export type TrainerMatchedArgs = MemberEmail & {
+  trainerName: string;
+  /** Display-formatted first and last day with this trainer. */
+  startDate: string;
+  endDate: string;
+  /** Absolute URL of the member dashboard. */
+  dashboardUrl: string;
+};
+
+/** The gym has chosen who trains a member who paid for a private trainer. */
+export function trainerMatched(a: TrainerMatchedArgs): EmailContent {
+  return {
+    subject: `${a.trainerName} is your private trainer at ${a.gymName}`,
+    preheader: `From ${a.startDate} to ${a.endDate}.`,
+    blocks: [
+      h1('Meet your private trainer'),
+      greet(a.firstName),
+      p(t`${strong(a.trainerName)} is your private trainer at ${strong(a.gymName)}.`),
+      panel([
+        ['Trainer', t`${a.trainerName}`],
+        ['From', t`${a.startDate}`],
+        ['Until', t`${a.endDate}`],
+      ], 'Private trainer'),
+      p(t`Say hello on your next visit and agree when to train, or reply to this email to arrange it.`),
+      button('See your membership', a.dashboardUrl),
+    ],
+  };
+}
+
 // ── Classes ──────────────────────────────────────────────────────────────────
 
 /** A class as a member reads it. Times and dates are display strings; both
@@ -657,6 +729,29 @@ export function classCancelled(a: ClassCancelledArgs): EmailContent {
       classPanel(a, 'The cancelled class', a.reason ? [['Reason', t`${a.reason}`]] : []),
       p(t`The rest of the timetable is running as normal.`),
       button('Find another class', a.classesUrl),
+    ],
+  };
+}
+
+export type ClassRetimedArgs = MemberEmail & DatedClass & {
+  /** Display start time it had before. */
+  oldTime: string;
+  /** Absolute URL of the class page. */
+  classUrl: string;
+};
+
+/** Same day, new start time: the booking stands, but they'd turn up at the old one. */
+export function classRetimed(a: ClassRetimedArgs): EmailContent {
+  return {
+    subject: `${a.className} on ${a.date} now starts at ${a.time}`,
+    preheader: `It was ${a.oldTime}. You still have your place.`,
+    blocks: [
+      h1(t`${a.className} has a new time`),
+      greet(a.firstName),
+      p(t`${strong(a.gymName)} has moved ${strong(a.className)} on ${strong(a.date)} from ${a.oldTime} to ${strong(a.time)}. You still have your place.`),
+      classPanel(a, 'Your booking'),
+      button('See the class', a.classUrl),
+      small(t`Can't make the new time? Cancel from the app so someone on the waitlist can take the spot.`),
     ],
   };
 }

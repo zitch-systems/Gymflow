@@ -2,6 +2,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fmtDate, fmtNaira } from '@/lib/format';
 import { offersTrainer, trainerAddonPrice } from '@/lib/plan-addon';
+import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 import {
   logInbound, logOutbound, markRead, retagInbound,
   sendWhatsAppButtons, sendWhatsAppFlow, sendWhatsAppList, sendWhatsAppText,
@@ -22,6 +23,7 @@ import { onHold, parseQrMessage, verifyGymQrToken, whatsappCheckToggle, whatsapp
 import { startWhatsAppCheckout } from '@/lib/whatsapp/payments';
 import { askAssistant } from '@/lib/ai/assistant';
 import { isOfflineGym } from '@/lib/gym-status';
+import { membersCan } from '@/lib/entitlements';
 import type { IncomingWhatsAppMessage } from '@/lib/whatsapp/inbound';
 import type { Database } from '@/lib/database.types';
 
@@ -346,7 +348,7 @@ async function route(ctx: Ctx): Promise<void> {
   // Typed words land on the same offer as the menu button, so "check in" can't
   // quietly take a different route from the entry of the same name.
   if (action === 'menu:checkin' || CHECKIN_WORDS.has(typed)) return checkinReply(ctx, gym, settings, memberId);
-  if (action === 'menu:code' || CODE_WORDS.has(typed)) return codeReply(ctx, gym, memberId);
+  if (action === 'menu:code' || CODE_WORDS.has(typed)) return codeReply(ctx, gym, settings, memberId);
   if (action === 'menu:renew' || RENEW_WORDS.has(typed)) return plansReply(ctx, gym, memberId);
   if (action.startsWith('plans:')) return plansReply(ctx, gym, memberId, Number(action.slice('plans:'.length)));
   if (action === 'menu:app' || APP_WORDS.has(typed)) return appReply(ctx, gym, settings);
@@ -537,13 +539,14 @@ async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
     title: 'Your account',
     rows: [{ id: 'menu:account', title: 'Sign in or sign up', description: 'Unlock payments and door codes' }],
   }];
+  const can = membersCan(gym);
   const sections: ListSection[] = [
     ...signInFirst,
     {
       title: 'At the gym',
       rows: [
-        { id: 'menu:checkin', title: state.insideNow ? 'Check out' : 'Check in', description: state.insideNow ? 'You’re checked in now' : 'Scan the QR at the door' },
-        { id: 'menu:code', title: 'Front desk code', description: 'A 6-digit code for reception' },
+        { id: 'menu:checkin', title: state.insideNow ? 'Check out' : 'Check in', description: state.insideNow ? 'You’re checked in now' : can.useApp && settings.qrCheckinEnabled ? 'Scan the QR at the door' : 'At the front desk' },
+        ...(can.useApp ? [{ id: 'menu:code', title: 'Front desk code', description: 'A 6-digit code for reception' }] : []),
       ],
     },
     {
@@ -557,8 +560,10 @@ async function mainMenu(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
       title: 'More',
       rows: [
         ...(ctx.contact.verified_at ? [{ id: 'menu:account', title: 'My account', description: 'See who’s signed in, or sign out' }] : []),
-        { id: 'menu:app', title: 'GymFlow app', description: 'Classes, wallet and more' },
-        { id: 'menu:site', title: 'Gym website', description: 'Hours, classes and directions' },
+        can.useApp
+          ? { id: 'menu:app', title: 'GymFlow app', description: can.book ? 'Classes, wallet and more' : 'Wallet, check-in and more' }
+          : { id: 'menu:app', title: 'Payments and receipts', description: 'See them online' },
+        { id: 'menu:site', title: 'Gym website', description: can.book ? 'Hours, classes and directions' : 'Hours, prices and directions' },
         { id: 'menu:support', title: 'Contact the gym', description: settings.supportPhone ?? 'Talk to the front desk' },
       ],
     },
@@ -586,7 +591,9 @@ function firstName(full: string | null | undefined): string | null {
 }
 
 async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
-  const snap = await membershipSnapshot(ctx.admin, memberId, gym.id);
+  const [snap, trainer] = await Promise.all([
+    membershipSnapshot(ctx.admin, memberId, gym.id), trainerTimeExtra(ctx.admin, gym.id, memberId),
+  ]);
 
   if (!snap.endDate) {
     return ctx.buttons(
@@ -615,6 +622,7 @@ async function statusReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSett
     snap.planName ? `Package: ${snap.planName}` : null,
     `${snap.autoRenews ? 'Renews automatically' : 'Ends'}: ${fmtDate(snap.endDate)}`,
     `Days left: *${days}*`,
+    trainer ? `Private trainer: ${trainerLine(trainer)}` : null,
     snap.inGracePeriod ? '\nYour last payment didn’t go through, but you can still train until the date above.' : null,
     snap.freeze?.state === 'requested' ? '\nYou asked for a freeze. You can train as usual while the gym decides.' : null,
     snap.freeze?.state === 'booked' ? `\nYour freeze runs from ${fmtDate(snap.freeze.from)} until ${fmtDate(snap.freeze.until)}. You can train as usual until it starts.` : null,
@@ -666,6 +674,11 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
     }
   }
 
+  // This gym's plan has no door QR and no codes: the front desk looks them up.
+  if (!membersCan(gym).useApp) {
+    return ctx.buttons(`${verb} at the ${gym.name} front desk. Give them your name.`, [{ id: 'menu:menu', title: 'Menu' }]);
+  }
+
   // A gym that turned QR check-in off has only the front desk. Sending its
   // members to scan a QR it doesn't use would be a dead end.
   if (!settings.qrCheckinEnabled) {
@@ -689,7 +702,8 @@ async function checkinReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSet
   );
 }
 
-async function codeReply(ctx: Ctx, gym: WhatsAppGym, memberId: string): Promise<void> {
+async function codeReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings, memberId: string): Promise<void> {
+  if (!membersCan(gym).useApp) return checkinReply(ctx, gym, settings, memberId);
   // A code opens the door, so it needs the same proof as paying does. A number
   // that only matched a profile's phone (a recycled SIM, a shared phone, a typo
   // on the member record) could otherwise walk in on someone else's membership.
@@ -884,7 +898,7 @@ async function checkoutReply(ctx: Ctx, gym: WhatsAppGym, memberId: string, planI
 
 async function appReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSettings): Promise<void> {
   await ctx.say(
-    `Open ${gym.name} on GymFlow:\n${settings.appHomeUrl}\n\nBook classes, top up your wallet and manage your membership. Sign in with the same email and password.`,
+    `Open ${gym.name} on GymFlow:\n${settings.appHomeUrl}\n\n${membersCan(gym).book ? 'Book classes, see' : 'See'} your payments and manage your membership. Sign in with the same email and password.`,
   );
 }
 
@@ -897,7 +911,7 @@ async function appReply(ctx: Ctx, gym: WhatsAppGym, settings: WhatsAppGymSetting
  */
 async function siteReply(ctx: Ctx, gym: WhatsAppGym): Promise<void> {
   await ctx.buttons(
-    `${gym.name} online:\n${gymHomeUrl(gym)}\n\nOpening hours, classes, packages and directions.`,
+    `${gym.name} online:\n${gymHomeUrl(gym)}\n\nOpening hours, ${membersCan(gym).book ? 'classes, ' : ''}packages and directions.`,
     [{ id: 'menu:menu', title: 'Menu' }],
   );
 }

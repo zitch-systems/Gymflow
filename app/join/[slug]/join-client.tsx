@@ -23,7 +23,11 @@ export type JoinPlan = {
 /** A class picked on the landing page's timetable, already checked to be one of this gym's active slots. */
 export type JoinClass = { id: string; name: string; when: string };
 
-export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, joinClass = null }: { slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null; joinClass?: JoinClass | null }) {
+export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, joinClass = null, can }: {
+  slug: string; gymName: string; logoUrl: string | null; currentEmail: string | null; plan?: JoinPlan | null; joinClass?: JoinClass | null;
+  /** What members of this gym can do online (membersCan). */
+  can: { useApp: boolean; book: boolean };
+}) {
   const [newState, newAction, newPending] = useServerAction(joinAsNew, initial);
   const newKeep = useKeepFormValues(newState);
   const [curState, curAction, curPending] = useServerAction(joinAsCurrent, initial);
@@ -42,7 +46,9 @@ export function JoinClient({ slug, gymName, logoUrl, currentEmail, plan = null, 
             <span className="brand-tx">{gymName}</span>
           </span>
           <h1>Join {gymName}</h1>
-          <p className="lede">Create your member account — check in, book classes and renew from your phone.</p>
+          <p className="lede">
+            Create your member account to {can.useApp ? `check in${can.book ? ', book classes' : ''} and renew` : 'pay for your membership and see your receipts'} from your phone.
+          </p>
 
           {plan && (
             // Honest about what this screen does: it creates the account. The

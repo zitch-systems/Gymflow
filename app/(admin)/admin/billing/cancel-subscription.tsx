@@ -1,7 +1,16 @@
 'use client';
 
-import { cancelPlatformSubscription } from '@/lib/actions/platform-billing';
+import { cancelPlatformSubscription, changePlatformCard } from '@/lib/actions/platform-billing';
 import { ActionForm } from '@/components/ui/action-form';
+
+/** Owner-only: Paystack's own page for the card this subscription is charged to. */
+export function ChangeCard() {
+  return (
+    <ActionForm action={changePlatformCard} style={{ marginTop: 14 }}>
+      <button type="submit" className="gf-btn gf-btn-secondary">Change card</button>
+    </ActionForm>
+  );
+}
 
 // Owner-only "cancel subscription" control. Confirms client-side, then calls the
 // owner-gated server action, which redirects back to /admin/billing with the

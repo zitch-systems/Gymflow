@@ -1,7 +1,10 @@
 'use server';
 
+import type { Route } from 'next';
 import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
 import { actionError } from '@/lib/action-error';
+import { memberCardPage } from '@/lib/card-page';
 import { loadExtra } from '@/lib/load';
 import { disableMemberSubscription } from '@/lib/member-billing-core';
 import { startAutoRenewalCore, type StartResult } from '@/lib/member-auto-renew-core';
@@ -41,6 +44,18 @@ export async function cancelAutoRenewSelf(_prev: ActionState, formData: FormData
     return result;
   } catch (e) {
     return { ok: false, error: actionError(e) };
+  }
+}
+
+/** Goes to Paystack's page for changing the card, or says why it can't. */
+export async function changeAutoRenewCard(): Promise<{ error: string }> {
+  try {
+    const { user, gym } = await requireMember();
+    const page = await memberCardPage(await createClient(), user.id, gym.id);
+    if (page.ok) redirect(page.url as Route);
+    return { error: page.error };
+  } catch (e) {
+    return { error: actionError(e) };
   }
 }
 

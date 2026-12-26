@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { paymentAmounts, paymentStatusLabel } from '@/lib/payment-display';
+import { paymentAmounts, paymentReference, paymentStatusLabel } from '@/lib/payment-display';
+
+// A desk payment also has a reference of our own, a long code that is on nobody's
+// receipt. Staff type a receipt number so that they can find the payment by it.
+describe('paymentReference', () => {
+  it.each([
+    ['the receipt number typed at the desk', { paystack_reference: 'MANUAL-0f55c0ac', metadata: { receipt: 'R-101' } }, 'R-101'],
+    ['Paystack’s reference', { paystack_reference: 'GYM-e9488830', metadata: { fulfillment_version: 1 } }, 'GYM-e9488830'],
+    ['nothing', { paystack_reference: null, metadata: null }, null],
+    ['what is there, for a desk payment without a number', { paystack_reference: 'MANUAL-0f55c0ac', metadata: { receipt: ' ' } }, 'MANUAL-0f55c0ac'],
+  ])('is %s', (_what, payment, reference) => {
+    expect(paymentReference(payment)).toBe(reference);
+  });
+});
 
 describe('paymentAmounts', () => {
   it('keeps gross immutable and subtracts a partial refund from net spend', () => {

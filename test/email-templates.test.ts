@@ -85,13 +85,21 @@ describe('member templates render safely through the branded pipeline', () => {
       endDate: '4 Sep 2026', paidOn: '4 Aug 2026', planName: 'Monthly',
       dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
     })],
+    ...([10000, 4000] as const).map((back): [string, EmailContent] => [`refunded (${back} of 10000)`, member.refunded({
+      ...base, amountNaira: back, paidNaira: 10000, planName: XSS, paidOn: '4 Aug 2026', reference: XSS,
+      membership: 'Your membership has ended.', trainer: 'Ended', dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
+    })]),
     ['paymentFailed (critical callout)', member.paymentFailed({
-      ...base, updateCardUrl: 'https://iron-republic.gymflow.ng/dashboard/renew',
-      amountNaira: 13999, endDate: '4 Aug 2026', planName: 'Monthly',
+      ...base, next: 'Your membership has ended. Pay now to keep training.', endDate: '4 Aug 2026', amountNaira: 13999, planName: XSS,
+      payUrl: 'https://iron-republic.gymflow.ng/dashboard/renew', cardUrl: 'https://iron-republic.gymflow.ng/dashboard/profile',
     })],
     ['classBooked (class panel)', member.classBooked({
       ...base, className: XSS, date: 'Mon, 4 Aug', time: '6:00 AM',
       instructor: HOSTILE_NAME, location: 'Studio 1',
+      classUrl: 'https://iron-republic.gymflow.ng/classes/1',
+    })],
+    ['classRetimed', member.classRetimed({
+      ...base, className: XSS, date: 'Mon, 4 Aug', time: '7:00 AM', oldTime: '6:00 AM', location: XSS,
       classUrl: 'https://iron-republic.gymflow.ng/classes/1',
     })],
     ['classesToday (list-of-rows panel)', member.classesToday({
@@ -113,6 +121,10 @@ describe('member templates render safely through the branded pipeline', () => {
     ['freezeResumed (updates)', member.freezeResumed({
       ...base, daysCredited: 12, newEndDate: '20 Sep 2026',
       classesUrl: 'https://iron-republic.gymflow.ng/classes',
+    })],
+    ['trainerMatched (updates)', member.trainerMatched({
+      ...base, trainerName: HOSTILE_NAME, startDate: '20 Aug 2026', endDate: '19 Sep 2026',
+      dashboardUrl: 'https://iron-republic.gymflow.ng/dashboard',
     })],
   ];
 
@@ -142,6 +154,19 @@ describe('platform templates render safely', () => {
       name: HOSTILE_NAME, email: 'lead@example.com', gymName: HOSTILE_GYM.name,
       topic: 'Booking a demo', message: `Line one ${XSS}\nLine two`, priority: 'high',
       ticketUrl: 'https://gymflow.ng/superadmin/support',
+    })],
+    ...([true, false] as const).map((dispute): [string, EmailContent] => [`paymentRefunded (${dispute ? 'by the bank' : 'at Paystack'})`, platform.paymentRefunded({
+      gymName: HOSTILE_GYM.name, memberName: HOSTILE_NAME, amountNaira: 4000, paidNaira: 10000, planName: XSS,
+      paidOn: '4 Aug 2026', reference: XSS, dispute, membership: 'Their membership dates stay the same.', trainer: null,
+      memberUrl: 'https://gymflow.ng/admin/members/1',
+    })]),
+    ['trainerNeeded', platform.trainerNeeded({
+      gymName: HOSTILE_GYM.name, memberName: HOSTILE_NAME, startDate: '20 Aug 2026', endDate: '19 Sep 2026',
+      memberUrl: 'https://gymflow.ng/admin/members/1',
+    })],
+    ['newPrivateClient', platform.newPrivateClient({
+      gymName: HOSTILE_GYM.name, coachName: HOSTILE_NAME, memberName: HOSTILE_NAME, startDate: '20 Aug 2026', endDate: '19 Sep 2026',
+      clientUrl: 'https://gymflow.ng/coach/clients/1',
     })],
   ];
 

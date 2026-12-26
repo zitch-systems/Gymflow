@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowLeft, Bell, CalendarCheck, Gift, Receipt, Sparkles, Download } from 'lucide-react';
+import { ArrowLeft, Bell, CalendarCheck, Receipt, Sparkles, Download } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
@@ -9,16 +9,10 @@ import { watDateISO } from '@/lib/format';
 
 export const metadata = { title: 'Notifications' };
 
-// Map notification.type → the prototype's 5 visual buckets (icon + .nic tint).
-type Bucket = 'reminder' | 'class' | 'promo' | 'receipt' | 'system';
-const BUCKET: Record<string, Bucket> = {
-  reminder: 'reminder', class_reminder: 'reminder', expiry_reminder: 'reminder',
-  class: 'class', class_booking: 'class', class_confirmed: 'class',
-  promo: 'promo', referral: 'promo',
-  payment: 'receipt', receipt: 'receipt', payout: 'receipt',
-  announcement: 'system', system: 'system',
-};
-const ICON: Record<Bucket, LucideIcon> = { reminder: Bell, class: CalendarCheck, promo: Gift, receipt: Receipt, system: Sparkles };
+// The kinds of message the database allows, by icon and .nic tint; the rest are 'system'.
+type Bucket = 'reminder' | 'class' | 'receipt' | 'system';
+const BUCKET: Record<string, Bucket> = { warning: 'reminder', error: 'reminder', class: 'class', payment: 'receipt' };
+const ICON: Record<Bucket, LucideIcon> = { reminder: Bell, class: CalendarCheck, receipt: Receipt, system: Sparkles };
 
 const DAY = 86_400_000;
 function bucketOf(iso: string | null, now: number): 'Today' | 'This week' | 'Earlier' {
@@ -45,9 +39,9 @@ export default async function InboxPage() {
   const [{ data }, { count: unread }] = await loadAll([
     supabase
       .from('notifications')
-      .select('id, title, body, type, sent_at, is_read, metadata')
+      .select('id, title, body, type, created_at, is_read, metadata')
       .eq('user_id', user.id)
-      .order('sent_at', { ascending: false })
+      .order('created_at', { ascending: false })
       .limit(50),
     // Counted across the whole inbox, not the 50 shown: an older unread
     // message still lights the badge, so "Mark all read" must still appear.
@@ -58,7 +52,7 @@ export default async function InboxPage() {
   const now = Date.now();
   const rows = data ?? [];
   const groups: Record<string, typeof rows> = { Today: [], 'This week': [], Earlier: [] };
-  for (const r of rows) groups[bucketOf(r.sent_at, now)].push(r);
+  for (const r of rows) groups[bucketOf(r.created_at, now)].push(r);
 
   return (
     <section className="view on" data-v="notifications">
@@ -96,7 +90,7 @@ export default async function InboxPage() {
                           <Download strokeWidth={1.9} style={{ width: 14, height: 14 }} /> View receipt
                         </Link>
                       )}
-                      <span className="nt">{timeLabel(n.sent_at, now)}</span>
+                      <span className="nt">{timeLabel(n.created_at, now)}</span>
                     </div>
                     {unread && <span className="udot" />}
                   </div>

@@ -41,6 +41,8 @@ export type Home = {
   gym: Gym;
   member: { id: string; email: string | null; full_name: string | null; phone: string | null; joined_at: string | null };
   subscription: Subscription | null;
+  /** Who trains them and until when, ready to show. */
+  private_trainer: string | null;
   stats: {
     streak: number;
     best_streak: number;
@@ -91,7 +93,8 @@ export type Booking = {
   duration_minutes: number | null;
 };
 
-export type Classes = { today: string; schedule: Slot[]; bookings: Booking[] };
+/** `can_book` is missing from answers saved before it existed, where it means yes. */
+export type Classes = { today: string; can_book?: boolean; schedule: Slot[]; bookings: Booking[] };
 
 export type Wallet = {
   total_spent: number;
@@ -105,6 +108,7 @@ export type Wallet = {
     status: string | null;
     display_state: Subscription['display_state'];
   } | null;
+  private_trainer: string | null;
   cards: {
     id: string; brand: string | null; last4: string | null;
     exp_month: string | number | null; exp_year: string | number | null;
@@ -120,7 +124,7 @@ export type Wallet = {
 export type Receipt = {
   id: string; amount: number; gross_amount: number; refunded_amount: number;
   refund_state: 'none' | 'partial' | 'full'; status: string | null; status_label: string; date: string | null;
-  method: string; reference: string; plan: string; gym: string;
+  method: string; reference: string; plan: string; covers: string | null; gym: string;
 };
 
 export type AppNotification = {

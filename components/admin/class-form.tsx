@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { Save, AlertCircle, Trash2 } from 'lucide-react';
 import { createClass, updateClass, deleteClass, type CState } from '@/lib/actions/admin-class';
+import { CLASS_LEVELS } from '@/lib/class-levels';
+import type { TrainerOption } from '@/lib/trainer-time';
 import { useKeepFormValues } from '@/lib/use-keep-form-values';
 import { useServerAction } from '@/lib/use-server-action';
 
@@ -14,6 +16,11 @@ export type ClassFormValues = {
   scheduleId: string;
   name: string;
   category: string | null;
+  description: string | null;
+  level: string | null;
+  /** The name members see, and the account it belongs to when there is one. */
+  instructor: string | null;
+  instructor_id: string | null;
   max_capacity: number | null;
   duration_minutes: number | null;
   day_of_week: number;
@@ -24,7 +31,7 @@ export type ClassFormValues = {
 
 const hm = (t?: string | null) => (t ? String(t).slice(0, 5) : '');
 
-export function ClassForm({ klass }: { klass?: ClassFormValues }) {
+export function ClassForm({ klass, instructors }: { klass?: ClassFormValues; instructors: TrainerOption[] }) {
   const editing = !!klass;
   const [state, action, pending] = useServerAction(editing ? updateClass : createClass, INIT, { notTwice: !editing });
   const keep = useKeepFormValues(state);
@@ -33,6 +40,7 @@ export function ClassForm({ klass }: { klass?: ClassFormValues }) {
   // aren't marked required in the DOM, but describedby still covers the
   // fieldset via aria-describedby below).
   const errorId = 'class-form-error';
+  const teaches = instructors.some((i) => i.id === klass?.instructor_id) ? klass!.instructor_id! : klass?.instructor ? 'same' : '';
   return (
     <>
       <form {...keep} action={action} className="addmember" aria-busy={pending}>
@@ -41,6 +49,14 @@ export function ClassForm({ klass }: { klass?: ClassFormValues }) {
         <div className="af-grid">
           <label>Class name<input className="gf-input" name="name" placeholder="e.g. Spin" defaultValue={klass?.name ?? ''} required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
           <label>Category<input className="gf-input" name="category" placeholder="Cardio" defaultValue={klass?.category ?? ''} /></label>
+          <label>Instructor<select className="gf-input" name="instructor_id" defaultValue={teaches}>
+            <option value="">Not decided yet</option>
+            {teaches === 'same' && <option value="same">{klass!.instructor} (not on your staff list)</option>}
+            {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+          </select></label>
+          <label>Level<select className="gf-input" name="level" defaultValue={klass?.level ?? 'all'}>
+            {Object.entries(CLASS_LEVELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
           <label>Capacity<input className="gf-input" type="number" name="max_capacity" min="1" placeholder="20" defaultValue={klass?.max_capacity ?? ''} /></label>
           <label>Duration (min)<input className="gf-input" type="number" name="duration_minutes" min="5" placeholder="45" defaultValue={klass?.duration_minutes ?? ''} /></label>
           {editing
@@ -50,6 +66,15 @@ export function ClassForm({ klass }: { klass?: ClassFormValues }) {
           <label>Start time<input className="gf-input" type="time" name="start_time" defaultValue={hm(klass?.start_time)} required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
           <label>End time<input className="gf-input" type="time" name="end_time" defaultValue={hm(klass?.end_time)} required aria-invalid={state.error ? true : undefined} aria-describedby={state.error ? errorId : undefined} /></label>
         </div>
+        <label className="af-wide">About this class<textarea className="gf-textarea" name="description" maxLength={1000} rows={3} placeholder="What to expect, who it suits and what to bring" defaultValue={klass?.description ?? ''} /></label>
+        {editing && (
+          <p className="addmember-note">
+            Day, room and times are for this session only. The rest changes on every day the class runs. If you move the time, we tell everyone who has booked. If you move the day, their bookings for the old day are cancelled and we tell them that too.
+          </p>
+        )}
+        {instructors.length === 0 && (
+          <p className="addmember-note">To choose who teaches, first <Link href="/admin/instructors/new">add an instructor to your staff</Link>.</p>
+        )}
         {!editing && (
           <fieldset className="class-days" aria-describedby={state.error ? errorId : undefined}>
             <legend>Days <span>— the class runs at the same time on each selected day</span></legend>
@@ -73,13 +98,17 @@ export function ClassForm({ klass }: { klass?: ClassFormValues }) {
   );
 }
 
-function DeleteClass({ classId }: { classId: string }) {
+export function DeleteClass({ classId }: { classId: string }) {
   const [state, action, pending] = useServerAction(deleteClass, INIT);
   const deleteErrorId = 'delete-class-error';
   return (
-    <form action={action} className="addmember" style={{ marginTop: 18, paddingTop: 18, borderTop: '1px solid var(--gf-border)' }} aria-busy={pending}>
+    <form
+      action={action} className="addmember" aria-busy={pending}
+      style={{ marginTop: 18, paddingTop: 18, borderTop: '1px solid var(--gf-border)' }}
+      onSubmit={(e) => { if (!window.confirm('Delete this class on every day it runs? Everyone booked loses their place and is told.')) e.preventDefault(); }}
+    >
       <input type="hidden" name="class_id" value={classId} />
-      <p style={{ color: 'var(--gf-text-secondary)', margin: '0 0 10px', fontSize: '0.85rem' }}>Removing this class deletes it and all of its weekly time slots. Existing bookings are detached.</p>
+      <p style={{ color: 'var(--gf-text-secondary)', margin: '0 0 10px', fontSize: '0.85rem' }}>This removes the class on every day it runs. Everyone booked loses their place, and we tell them.</p>
       {state.error && <p id={deleteErrorId} role="alert" className="act-fb err"><AlertCircle size={15} strokeWidth={2} /> {state.error}</p>}
       <button className="gf-btn gf-btn-danger" disabled={pending} type="submit" aria-describedby={state.error ? deleteErrorId : undefined}><Trash2 size={16} strokeWidth={2} /> {pending ? 'Removing…' : 'Delete class'}</button>
     </form>

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/lib/ai/types';
 import type { WhatsAppGym, WhatsAppGymSettings } from '@/lib/whatsapp/settings';
-import { fakeDb } from './fake-supabase';
+import { fakeDb, type Row } from './fake-supabase';
 
 // What the WhatsApp assistant is told when it looks something up. It repeats
 // that to the member, so a half-truth here is a wrong answer there.
@@ -31,11 +31,16 @@ async function lookedUp(tool: string, memberId: string | null = 'ada') {
   return JSON.parse((sent[sent.length - 1] as { content: string }).content);
 }
 
+/** What the member's payments say about a private trainer. */
+let trainer: Row[] = [];
+db.functions.member_trainer_time = () => trainer;
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-22T12:00:00Z'));
   vi.spyOn(console, 'error').mockImplementation(() => {});
   db.reset();
+  trainer = [];
   db.tables.member_subscriptions = [{
     id: 'sub', gym_id: 'gym', member_id: 'ada', status: 'active', start_date: '2026-12-01', end_date: '2026-12-31',
     auto_debit_enabled: false, pause_start: null, pause_end: null, membership_plans: { name: 'Monthly' },
@@ -57,7 +62,21 @@ describe('a member asking the assistant about their membership', () => {
   });
 
   it('hears of no freeze when there is none', async () => {
-    expect(await lookedUp('get_membership')).toMatchObject({ active: true, plan: 'Monthly', freeze: null });
+    expect(await lookedUp('get_membership')).toMatchObject({ active: true, plan: 'Monthly', freeze: null, private_trainer: null });
+  });
+
+  // They pay for one without knowing who it will be, and nothing ever told them.
+  it.each([
+    ['has a private trainer', { trainer_id: 'emeka', trainer_name: 'Emeka Obi', matched_until: '2027-01-20' }, 'Emeka Obi · until 20 Jan 2027'],
+    ['is waiting for one', { trainer_id: null, trainer_name: null, matched_until: null }, 'Your gym is choosing one · until 20 Jan 2027'],
+  ])('who %s', async (_who, coach, line) => {
+    trainer = [{ member_id: 'ada', starts_on: '2026-12-21', ends_on: '2027-01-20', ...coach }];
+    expect(await lookedUp('get_membership')).toMatchObject({ active: true, private_trainer: line });
+  });
+
+  it('still hears about the membership when only the trainer can’t be read', async () => {
+    db.fail('member_trainer_time');
+    expect(await lookedUp('get_membership')).toMatchObject({ active: true, plan: 'Monthly', private_trainer: null });
   });
 
   // It used to be told there was no membership.

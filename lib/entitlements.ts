@@ -43,10 +43,9 @@ const FEATURE_MIN_TIER: Record<Feature, PlanTier> = {
   analytics_exports: 'growth',
   multi_gym: 'growth',
   instructor_payouts: 'growth',
-  // Starter is the gym's own admin portal only — the member-facing app and the
-  // instructor portal are Growth-only surfaces, not just Growth-only features
-  // within a surface everyone gets. Gated at the route group (app/(member)/layout.tsx,
-  // app/(coach)/layout.tsx), not just in the entitlements-driven UI.
+  // Starter is the gym's own admin portal, plus the pages its members pay on:
+  // renew, wallet, receipts, inbox and profile. The rest of the member app and the
+  // whole instructor portal (app/(coach)/layout.tsx) are Growth.
   instructor_portal: 'growth',
   member_app: 'growth',
   // Every door/print/WhatsApp QR points at /checkin inside app/(member) (see
@@ -88,15 +87,22 @@ const GRANDFATHERED_FEATURES = new Set<Feature>(['member_app', 'instructor_porta
 // gymHasFeature, but a gym stamped legacy_full_access (every gym that existed
 // before the Starter repositioning — see the migration that backfills it)
 // keeps the newly-Growth-gated surfaces it already had, regardless of tier.
-// Use this at the surface-level gates (app/(member)/layout.tsx,
-// app/(coach)/layout.tsx, the WhatsApp+AI console) that are new as of that
-// change; existing gates that predate it (lib/notify.ts's whatsapp_reminders
-// send-check, lib/actions/admin-class.ts, ...) keep calling gymHasFeature
-// directly — a legacy Starter gym was never entitled to those and this must
-// not change that.
+// Use this at the surface-level gates (the member app, app/(coach)/layout.tsx,
+// the WhatsApp+AI console) that are new as of that change; existing gates that
+// predate it (lib/actions/admin-class.ts, the exports, ...) keep calling
+// gymHasFeature directly — a legacy Starter gym was never entitled to those and
+// this must not change that.
 export function gymCanUse(gym: { subscription_plan: string | null; legacy_full_access?: boolean | null }, feature: Feature): boolean {
   if (gymHasFeature(gym, feature)) return true;
   return Boolean(gym.legacy_full_access) && GRANDFATHERED_FEATURES.has(feature);
+}
+
+/** What a gym's members can do themselves, for every page, email and message that
+ *  offers it. `useApp` is the home screen, check-in and door codes; `book` is class
+ *  booking. Paying online belongs to every plan. */
+export function membersCan(gym: { subscription_plan?: string | null; legacy_full_access?: boolean | null }): { useApp: boolean; book: boolean } {
+  const plan = { ...gym, subscription_plan: gym.subscription_plan ?? null };
+  return { useApp: gymCanUse(plan, 'member_app'), book: gymHasFeature(plan, 'class_scheduling') };
 }
 
 // Actionable server-action error for a tier-gated feature. Enforcement points
@@ -115,10 +121,9 @@ export function requiredTier(feature: Feature): PlanTier {
 
 // The member-facing counterpart to upgradeMessage(). A member has no billing
 // relationship with GymFlow — the gym is the one that chose the plan — so this
-// points them back at the gym instead of at Billing → Plans, matching
-// FeatureLockWall's audience="member" copy. Used by the gates that have no
-// chrome to render a wall in: the mobile API (lib/api-app.ts) and the member
-// Server Actions, neither of which app/(member)/layout.tsx ever runs for.
+// points them back at the gym instead of at Billing → Plans. Used by the mobile
+// API (lib/api-app.ts) and the member Server Actions; the web pages say it with
+// components/member/at-the-desk.tsx.
 export function memberLockedMessage(gymName: string, surface: string): string {
   return `${gymName} is on a GymFlow plan that doesn’t include ${surface}. Please contact the gym directly.`;
 }

@@ -3,6 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { endsInPhrase, fmtDate, fmtNaira } from '@/lib/format';
 import { load, loadExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
+import { paymentBought, periodText } from '@/lib/payment-display';
+import { soldAs } from '@/lib/plan-addon';
 import { logOutbound, sendWhatsAppButtons, sendWhatsAppTemplate, sendWhatsAppText, uploadWhatsAppMedia, type WhatsAppSendResult } from '@/lib/whatsapp/cloud-api';
 import { renderReceiptPng } from '@/lib/whatsapp/receipt-image';
 import { contactForProfile } from '@/lib/whatsapp/contacts';
@@ -36,9 +38,6 @@ function insideWindow(lastInboundAt: string | null): boolean {
 /** What a payment bought: the plan, and the first and last day it covers. */
 type ReceiptFacts = { planName: string | null; startDate: string | null; endDate: string | null };
 
-const dateOnly = (value: unknown): string | null =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
-
 /**
  * What a payment bought, read back from the payment.
  *
@@ -57,26 +56,26 @@ async function receiptFacts(
   const paid = p.reference ? await loadExtra('what a payment bought, for a WhatsApp receipt', admin
     .from('payments').select('plan_id, metadata')
     .eq('paystack_reference', p.reference).eq('gym_id', p.gymId).maybeSingle()) : null;
-  const payment = (paid?.data ?? null) as { plan_id: string | null; metadata: { coverage_start?: unknown; fulfilled_end_date?: unknown } | null } | null;
+  const payment = (paid?.data ?? null) as { plan_id: string | null; metadata: unknown } | null;
+  const bought = paymentBought(payment?.metadata);
   let planId = payment?.plan_id ?? null;
-  let startDate = dateOnly(payment?.metadata?.coverage_start);
-  let endDate = dateOnly(payment?.metadata?.fulfilled_end_date);
+  let endDate = bought?.until ?? null;
 
-  if (!startDate || !endDate) {
+  if (!bought) {
     const found = await loadExtra('the end date for a WhatsApp receipt', admin
       .from('member_subscriptions').select('end_date, plan_id')
       .eq('member_id', p.memberId).eq('gym_id', p.gymId)
       .order('end_date', { ascending: false })
       .limit(1).maybeSingle());
     const sub = (found?.data ?? null) as { end_date: string | null; plan_id: string | null } | null;
-    startDate = null;
     endDate = sub?.end_date ?? null;
     planId ??= sub?.plan_id ?? null;
   }
 
   const plan = planId ? await loadExtra('the plan name for a WhatsApp receipt', admin
     .from('membership_plans').select('name').eq('id', planId).maybeSingle()) : null;
-  return { planName: (plan?.data as { name: string | null } | null | undefined)?.name ?? null, startDate, endDate };
+  const planName = (plan?.data as { name: string | null } | null | undefined)?.name ?? null;
+  return { planName: planName && soldAs(planName, bought?.withTrainer ?? false), startDate: bought?.from ?? null, endDate };
 }
 
 /**
@@ -100,9 +99,7 @@ export function paymentConfirmationBody(
   const details: string[] = [];
   if (params.planName) details.push(`Plan: ${params.planName}`);
   if (params.startDate && params.endDate) {
-    details.push(params.startDate === params.endDate
-      ? `Covers: ${fmtDate(params.startDate)}`
-      : `Covers: ${fmtDate(params.startDate)} to ${fmtDate(params.endDate)}`);
+    details.push(`Covers: ${periodText(params.startDate, params.endDate)}`);
   } else if (params.endDate) {
     // No start date to pair it with — say the one thing we do know, in the
     // sentence this message used before it carried details at all.

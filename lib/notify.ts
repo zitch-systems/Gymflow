@@ -10,7 +10,7 @@ import { notifyDoorEvent, sendMembershipExpired, sendRenewalReminder, type DoorA
 import type { EmailContent } from '@/lib/email/layout';
 import { memberAppUrl, sendGymEmail, type EmailCategory } from '@/lib/email/send';
 import { gymNameOf } from '@/lib/email/targets';
-import { MEMBER_TEMPLATES, membershipExpired, paymentFailed, receipt, renewalReminder } from '@/lib/email/templates/member';
+import { MEMBER_TEMPLATES, membershipExpired, paymentFailed, receipt, renewalReminder, type PaymentFailedArgs } from '@/lib/email/templates/member';
 
 // Member-facing delivery beyond the in-app inbox. Until now every
 // notification was channel:'in_app' only — reminders and receipts never
@@ -274,7 +274,14 @@ export async function deliverMembershipExpired(
 export async function deliverReceipt(
   gym: NotifyGym,
   to: NotifyRecipient,
-  opts: { amountNaira: number; endDate?: string | null },
+  opts: {
+    amountNaira: number;
+    endDate?: string | null;
+    /** How Paystack took the money, or 'auto_debit' for a renewal nobody pressed. */
+    method: string;
+    planName?: string | null;
+    reference: string;
+  },
 ): Promise<DeliveryOutcome> {
   const out: DeliveryOutcome = { email: false, whatsapp: false };
   if (gym.notif_payment_receipts === false || !to.email) return out;
@@ -283,11 +290,9 @@ export async function deliverReceipt(
     gymName: gymNameOf(gym),
     firstName: firstName(to.fullName),
     amountNaira: opts.amountNaira,
-    // Both callers are Paystack fulfilment paths — a one-off renewal charge and
-    // a recurring debit — so the money always arrived on a card. Front-desk cash
-    // and transfer receipts never come through here: lib/actions/admin-member.ts
-    // renders the same template with the method staff actually recorded.
-    method: 'card',
+    method: opts.method,
+    planName: opts.planName,
+    reference: opts.reference,
     endDate: opts.endDate ? fmtDate(opts.endDate) : null,
     // Formatted from the WAT calendar day, not the server's: a charge that
     // settles after 23:00 UTC belongs to tomorrow in Lagos, and a receipt dated
@@ -301,14 +306,19 @@ export async function deliverReceipt(
 // Auto-renew charge failed: account-critical, so it sends whenever email is
 // configured — a member with a broken card must hear about it even if the gym
 // switched marketing-ish nudges off.
-export async function deliverPaymentFailed(gym: NotifyGym, to: NotifyRecipient): Promise<DeliveryOutcome> {
+export async function deliverPaymentFailed(
+  gym: NotifyGym, to: NotifyRecipient,
+  about: Pick<PaymentFailedArgs, 'next' | 'endDate' | 'planName' | 'amountNaira'>,
+): Promise<DeliveryOutcome> {
   const out: DeliveryOutcome = { email: false, whatsapp: false };
   if (!to.email) return out;
 
   out.email = await sendMemberTemplate(gym, to, MEMBER_TEMPLATES.paymentFailed, paymentFailed({
     gymName: gymNameOf(gym),
     firstName: firstName(to.fullName),
-    updateCardUrl: memberAppUrl(gym, '/dashboard/renew'),
+    payUrl: memberAppUrl(gym, '/dashboard/renew'),
+    cardUrl: memberAppUrl(gym, '/dashboard/profile'),
+    ...about,
   }));
   return out;
 }

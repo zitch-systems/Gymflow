@@ -1,6 +1,9 @@
+import { ScanLine } from 'lucide-react';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { load } from '@/lib/load';
+import { membersCan } from '@/lib/entitlements';
+import { AtTheDesk } from '@/components/member/at-the-desk';
 import { CheckinClient, type VisitRow } from './checkin-client';
 
 export const metadata = { title: 'Check in' };
@@ -13,6 +16,9 @@ export const dynamic = 'force-dynamic';
 // is still inside, so the day of the visit doesn't matter.
 export default async function CheckinPage() {
   const { user, gym } = await requireMember();
+  if (!membersCan(gym).useApp) {
+    return <AtTheDesk title="Check in" icon={ScanLine} heading="Check in at the front desk">Give your name at the {gym.name} front desk when you arrive.</AtTheDesk>;
+  }
   const supabase = await createClient();
 
   const { data: recent } = await load(supabase

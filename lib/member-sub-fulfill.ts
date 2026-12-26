@@ -7,7 +7,10 @@ import { firstName, fmtDate, watDateISO } from '@/lib/format';
 import { GYM_EMAIL_COLUMNS } from '@/lib/email/recipients';
 import { memberAppUrl, sendGymEmail } from '@/lib/email/send';
 import { MEMBER_TEMPLATES, autoRenewEnabled, autoRenewEnded } from '@/lib/email/templates/member';
-import { planTotalKobo, resolveTrainerOptIn } from '@/lib/plan-addon';
+import { planTotalKobo, resolveTrainerOptIn, soldAs } from '@/lib/plan-addon';
+import { finishLater } from '@/lib/finish-later';
+import { tellAboutRefund } from '@/lib/refund-notice';
+import { askForTrainer } from '@/lib/trainer-time';
 import { captureServerEvent } from '@/lib/server-error';
 import { redactOperationalText } from '@/lib/operational-core';
 import { load, loadAll, loadExtra, saveExtra } from '@/lib/load';
@@ -109,10 +112,11 @@ async function emailMember(
   }
 }
 
-/** The notice in the member's own inbox. */
-async function tellMember(admin: Admin, sub: { gym_id: string; member_id: string }, type: 'payment' | 'warning', title: string, body: string): Promise<void> {
+/** The notice in the member's own inbox; one about a payment opens its receipt. */
+async function tellMember(admin: Admin, sub: { gym_id: string; member_id: string }, title: string, body: string, paymentId?: string): Promise<void> {
   await saveExtra(`the notice “${title}”`, admin.from('notifications').insert({
-    gym_id: sub.gym_id, user_id: sub.member_id, type, channel: 'in_app', title, body,
+    gym_id: sub.gym_id, user_id: sub.member_id, type: paymentId ? 'payment' : 'warning', channel: 'in_app', title, body,
+    ...(paymentId && { metadata: { payment_id: paymentId } }),
   }));
 }
 
@@ -372,7 +376,9 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
     if (!boundMandate && (!providerCode || !approvedCodes.includes(providerCode))) {
       return { ok: false, handled: true, error: 'recurring charge is not bound to the gym plan', permanent: true };
     }
-    if (Number(providerPlan.amount) !== amountKobo || providerPlan.currency !== 'NGN') {
+    // A first payment is compared with the price agreed at our own checkout (in
+    // settle_member_charge). Later ones have no such record, only Paystack's plan.
+    if (!checkout && (Number(providerPlan.amount) !== amountKobo || providerPlan.currency !== 'NGN')) {
       return { ok: false, handled: true, error: 'recurring charge does not match provider plan', permanent: true };
     }
     // Later cycles use the interval actually sold at Paystack; a staff edit to
@@ -410,12 +416,17 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   // Said now rather than after the codes are stored below. If that step fails the
   // event comes back, and by then the payment is no longer new: the member would
   // never have heard that they were charged.
+  if (settled.created && settled.refunded) finishLater(tellAboutRefund(settled.paymentId, { key: reference }));
   if (settled.created && !settled.refunded) {
     await flagMissedSplit(boundGymId, reference, readSplit(data));
-    await tellMember(admin, { gym_id: boundGymId, member_id: boundMemberId }, 'payment',
-      'Membership renewed', `₦${(amountKobo / 100).toLocaleString('en-NG')} auto-debited — access extended to ${settled.endDate}.`);
-    await emailMember(admin, boundGymId, boundMemberId, (gym, contact) =>
-      deliverReceipt(gym, contact, { amountNaira: amountKobo / 100, endDate: settled.endDate! }));
+    await tellMember(admin, { gym_id: boundGymId, member_id: boundMemberId }, 'Membership renewed',
+      `₦${(amountKobo / 100).toLocaleString('en-NG')} auto-debited — access extended to ${fmtDate(settled.endDate)}.`, settled.paymentId);
+    if (settled.withTrainer) finishLater(askForTrainer(boundGymId, boundMemberId, reference));
+    const planName = await planNameOf(admin, planId);
+    await emailMember(admin, boundGymId, boundMemberId, (gym, contact) => deliverReceipt(gym, contact, {
+      amountNaira: amountKobo / 100, endDate: settled.endDate!, method: 'auto_debit',
+      planName: planName && soldAs(planName, settled.withTrainer === true), reference,
+    }));
   }
   const { data: paidSub, error: paidSubError } = await admin.from('member_subscriptions').select('id')
     .eq('gym_id', boundGymId).eq('member_id', boundMemberId)
@@ -427,8 +438,9 @@ async function onRecurringCharge(admin: Admin, data: Json): Promise<Result> {
   return { ok: true, handled: true };
 }
 
-// invoice.payment_failed: enter grace state. The member sees a dashboard banner
-// and can retry manually; Paystack continues its own retry schedule.
+// invoice.payment_failed: Paystack doesn't try the card again before the next
+// payment date, so this period stays unpaid until the member pays for it.
+// https://paystack.com/docs/payments/subscriptions/
 async function onPaymentFailed(admin: Admin, data: Json): Promise<Result> {
   const subCode = str(data.subscription_code) ?? str((data.subscription as Json)?.subscription_code);
   const customer = (data.customer as Json) ?? {};
@@ -441,9 +453,15 @@ async function onPaymentFailed(admin: Admin, data: Json): Promise<Result> {
   }).eq('id', sub.id).in('status', ['active', 'past_due']);
   if (statusErr) return { ok: false, handled: true, error: statusErr.message };
 
-  await tellMember(admin, sub, 'warning',
-    'Payment failed', 'Your auto-renew charge didn\'t go through. Update your card in the app to keep access.');
-  await emailMember(admin, sub.gym_id, sub.member_id, (gym, contact) => deliverPaymentFailed(gym, contact));
+  const endDate = sub.end_date && fmtDate(sub.end_date);
+  const next = sub.end_date && sub.end_date >= watDateISO()
+    ? `Your membership ends on ${endDate}. Pay before then to keep training.`
+    : 'Your membership has ended. Pay now to keep training.';
+  await tellMember(admin, sub, 'Payment failed', `Your automatic payment didn’t go through. ${next}`);
+  await emailMember(admin, sub.gym_id, sub.member_id, async (gym, contact) => deliverPaymentFailed(gym, contact, {
+    next, endDate, planName: await planNameOf(admin, sub.plan_id),
+    amountNaira: Number(data.amount) > 0 ? Number(data.amount) / 100 : null,
+  }));
 
   void logAudit({
     action: 'member_auto_renew_payment_failed',
@@ -480,7 +498,7 @@ async function onSubscriptionEnd(admin: Admin, data: Json): Promise<Result> {
   // Only when it was still on: a member (or their gym) who turned it off knows,
   // and Paystack can report the same ending twice.
   if (sub.auto_debit_enabled) {
-    await tellMember(admin, sub, 'warning', 'Auto-renew has ended', stillPaid
+    await tellMember(admin, sub, 'Auto-renew has ended', stillPaid
       ? `Your card won’t be charged again. Your membership ends on ${fmtDate(sub.end_date)}. Renew before then to keep training.`
       : 'Your card won’t be charged again, and your membership has ended. Renew to keep training.');
   }

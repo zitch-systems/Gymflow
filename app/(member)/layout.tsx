@@ -3,12 +3,11 @@ import type { CSSProperties } from 'react';
 import { MemberTabBar } from '@/components/member/tabbar';
 import { WaiverWall } from '@/components/member/waiver-wall';
 import { SuspendedWall } from '@/components/admin/suspended-wall';
-import { FeatureLockWall } from '@/components/admin/feature-lock-wall';
 import { requireMember } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { getWaiverState } from '@/lib/waiver-core';
 import { isOfflineGym } from '@/lib/gym-status';
-import { gymCanUse } from '@/lib/entitlements';
+import { membersCan } from '@/lib/entitlements';
 
 // See app/(admin)/layout.tsx — headroom for a resuming Supabase project.
 export const maxDuration = 60;
@@ -30,14 +29,6 @@ export default async function MemberLayout({ children }: { children: React.React
   // and chrome does not run for a Server Action invocation.
   if (isOfflineGym(gym)) return <SuspendedWall gymName={gym.name} audience="member" />;
 
-  // Starter is the gym admin portal only — the member app is a Growth surface.
-  // gymCanUse grandfathers gyms that already existed before this change (see
-  // gyms.legacy_full_access), so only a gym that signed up as Starter AFTER
-  // the repositioning hits this. Checked after the offline wall (an offline
-  // gym isn't reachable regardless of plan) but before the waiver, which
-  // presumes the app is even available.
-  if (!gymCanUse(gym, 'member_app')) return <FeatureLockWall gymName={gym.name} featureLabel="The member app" audience="member" />;
-
   const waiver = await getWaiverState(await createClient(), user.id, gym);
   const style = memberBrandVars((gym as { brand_color?: string | null }).brand_color) as CSSProperties | undefined;
 
@@ -52,7 +43,7 @@ export default async function MemberLayout({ children }: { children: React.React
   return (
     <div className="ds-member" style={style}>
       <main id="main-content">{children}</main>
-      <MemberTabBar gymName={gym.name} gymLogo={(gym as { logo_url?: string | null }).logo_url ?? null} />
+      <MemberTabBar gymName={gym.name} gymLogo={(gym as { logo_url?: string | null }).logo_url ?? null} fullApp={membersCan(gym).useApp} />
     </div>
   );
 }

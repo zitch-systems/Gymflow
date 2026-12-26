@@ -21,9 +21,9 @@ export async function GET(req: Request) {
     const [{ data, error }, { count: unread, error: unreadError }] = await Promise.all([
       supabase
         .from('notifications')
-        .select('id, title, body, type, sent_at, is_read, metadata')
+        .select('id, title, body, type, created_at, is_read, metadata')
         .eq('user_id', user.id)
-        .order('sent_at', { ascending: false })
+        .order('created_at', { ascending: false })
         .limit(50),
       // Exact, across the whole inbox — the same number /api/app/me puts on
       // the home badge, not just the unread among the 50 listed.
@@ -43,7 +43,8 @@ export async function GET(req: Request) {
           title: n.title,
           body: n.body,
           type: n.type,
-          sent_at: n.sent_at,
+          // The app's name for it. The column called sent_at is always empty.
+          sent_at: n.created_at,
           is_read: n.is_read,
           // The one piece of metadata the app acts on: a receipt row deep-links
           // to the payment it announced.

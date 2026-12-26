@@ -7,6 +7,7 @@ import { requireMember, getProfile } from '@/lib/auth/dal';
 import { createClient } from '@/lib/supabase/server';
 import { freezeUnavailable } from '@/lib/member-freeze-core';
 import { SignOutForm } from '@/components/ui/sign-out-form';
+import { membersCan } from '@/lib/entitlements';
 
 export const metadata = { title: 'Profile' };
 
@@ -31,6 +32,7 @@ export default async function ProfilePage() {
 
   const name = profile?.full_name || [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || profile?.email || 'Member';
   const initial = name.charAt(0).toUpperCase();
+  const can = membersCan(gym);
   const joined = link.joined_at ? new Date(link.joined_at).toLocaleDateString('en-NG', { month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' }) : null;
 
   return (
@@ -53,16 +55,20 @@ export default async function ProfilePage() {
           <div className="m"><strong>Wallet &amp; billing</strong><small>Membership, payments &amp; receipts</small></div>
           <ChevronRight className="chev" strokeWidth={1.9} />
         </Link>
-        <Link href="/classes" className="row">
-          <span className="ic"><CalendarDays strokeWidth={1.9} /></span>
-          <div className="m"><strong>Classes &amp; bookings</strong><small>Browse the schedule and manage your spots</small></div>
-          <ChevronRight className="chev" strokeWidth={1.9} />
-        </Link>
-        <Link href="/checkin" className="row">
-          <span className="ic"><QrCode strokeWidth={1.9} /></span>
-          <div className="m"><strong>My check-in code</strong><small>Show at the door</small></div>
-          <ChevronRight className="chev" strokeWidth={1.9} />
-        </Link>
+        {can.book && (
+          <Link href="/classes" className="row">
+            <span className="ic"><CalendarDays strokeWidth={1.9} /></span>
+            <div className="m"><strong>Classes &amp; bookings</strong><small>Browse the schedule and manage your spots</small></div>
+            <ChevronRight className="chev" strokeWidth={1.9} />
+          </Link>
+        )}
+        {can.useApp && (
+          <Link href="/checkin" className="row">
+            <span className="ic"><QrCode strokeWidth={1.9} /></span>
+            <div className="m"><strong>My check-in code</strong><small>Show at the door</small></div>
+            <ChevronRight className="chev" strokeWidth={1.9} />
+          </Link>
+        )}
         <Link href="/dashboard/inbox" className="row">
           <span className="ic"><Bell strokeWidth={1.9} /></span>
           <div className="m"><strong>Notifications</strong><small>Reminders &amp; receipts</small></div>
@@ -107,7 +113,7 @@ export default async function ProfilePage() {
 
       <div className="group">
         <SignOutForm>
-          <button type="submit" className="row" style={{ color: 'var(--gf-danger)', width: '100%', background: 'none', border: 'none', cursor: 'pointer' }}>
+          <button type="submit" className="row" style={{ color: 'var(--gf-danger)' }}>
             <span className="ic" style={{ background: 'var(--gf-danger-soft)', color: 'var(--gf-danger)' }}><LogOut strokeWidth={1.9} /></span>
             <div className="m"><strong style={{ color: 'var(--gf-danger)' }}>Sign out</strong></div>
             <ChevronRight className="chev" strokeWidth={1.9} />

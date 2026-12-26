@@ -24,6 +24,7 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { InstallCards } from '@/components/gym/install-cards';
 import { isOfflineGym } from '@/lib/gym-status';
 import { GYM_COLUMNS } from '@/lib/gym-columns';
+import { membersCan } from '@/lib/entitlements';
 import { publicGalleryUrls, publicInstagramPosts } from '@/lib/landing-media';
 import { InstagramEmbeds } from '@/components/marketing/instagram-embeds';
 import { LandingTrackers } from '@/components/marketing/landing-trackers';
@@ -56,6 +57,7 @@ type Gym = {
   email: string | null; social_links: Record<string, string> | null;
   website: string | null;
   status: string | null;
+  subscription_plan: string | null; legacy_full_access: boolean | null;
   accent_color: string | null; accent_ink: string | null;
   capacity: number | null; day_pass_price: number | null; joining_fee: number | null;
   gallery_urls: unknown; instagram_posts: unknown;
@@ -212,6 +214,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
   const page = await loadGym(slug);
   if (!page) notFound();
   const { gym, plans, hours, zones, coaches, slots, inNow, traffic, now } = page;
+  const can = membersCan(gym);
 
   // ── Tenant theme. Set inline on the server-rendered wrapper so there's never
   // a flash of GymFlow's colour on a gym's page. ──
@@ -307,7 +310,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     plans.length > 0 ? ['#plans', 'Membership'] : null,
     slots.length > 0 ? ['#classes', 'Classes'] : null,
     zones.length > 0 ? ['#gym', 'The gym'] : gallery.length > 0 ? ['#photos', 'Photos'] : null,
-    ['#app', 'App'],
+    can.useApp ? ['#app', 'App'] : null,
     ['#visit', 'Visit'],
   ].filter(Boolean) as [string, string][];
 
@@ -324,7 +327,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
     gallery.length > 0 && 'photos',
     coaches.length > 0 && slots.length === 0 && 'coaches',
     igPosts.length > 0 && 'insta',
-    'app',
+    can.useApp && 'app',
     hasVisit && 'visit',
   ].filter(Boolean) as string[];
   const sec = (key: string) => (order.indexOf(key) % 2 === 1 ? 'sec alt' : 'sec');
@@ -507,7 +510,7 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
               <div>
                 <span className="eb">Membership</span>
                 <h2>Pick a plan. Train today.</h2>
-                <p>Pay with card or transfer and your access is live in minutes — no queue at the front desk.</p>
+                <p>Pay with card or transfer and your access is live in minutes{can.useApp && ' — no queue at the front desk'}.</p>
               </div>
             </div>
             <div className="plans">
@@ -564,8 +567,8 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
             <div className="sh">
               <div>
                 <span className="eb">Today · {DAYS[now.getUTCDay()]}</span>
-                <h2>Book a class in two taps.</h2>
-                <p>Straight from the timetable your coaches manage.</p>
+                <h2>{can.book ? 'Book a class in two taps.' : 'On the timetable.'}</h2>
+                <p>{can.book ? 'Straight from the timetable your coaches manage.' : 'To join a class, ask at the front desk.'}</p>
               </div>
               <Link href="/classes" className="b b-out b-sm"><CalendarDays strokeWidth={1.75} /> See full week</Link>
             </div>
@@ -586,13 +589,15 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
                         {s.coach ? <><span className="av">{initial(s.coach)}</span>{s.coach}</> : null}
                       </span>
                     )}
-                    {left != null && <span className={`spots ${cls}`}>{full ? 'Full' : `${left} spots left`}</span>}
+                    {can.book && left != null && <span className={`spots ${cls}`}>{full ? 'Full' : `${left} spots left`}</span>}
                     {/* Anonymous visitors sign up first, with the class preserved
                         so they land back on it. Capacity is enforced server-side
                         in bookClass — never trusted from this render. */}
-                    <Link href={`${joinHref}?class=${s.id}` as Route} className={`b b-sm ${full ? 'b-out' : 'b-acc'}`}>
-                      {full ? 'Join waitlist' : 'Book'}
-                    </Link>
+                    {can.book && (
+                      <Link href={`${joinHref}?class=${s.id}` as Route} className={`b b-sm ${full ? 'b-out' : 'b-acc'}`}>
+                        {full ? 'Join waitlist' : 'Book'}
+                      </Link>
+                    )}
                   </div>
                 );
               })}
@@ -695,23 +700,25 @@ export default async function GymPublicPage({ params }: { params: Promise<{ slug
       {/* ── MEMBER APP (install instructions, not store badges — §5) ──
           The 132px icon used to fill a whole column on its own. It is now a
           small mark beside the eyebrow, and the instructions get the room. */}
-      <section className={sec('app')} id="app">
-        <div className="wrap app-in">
-          <div className="app-copy">
-            <div className="app-id">
-              <span className={gym.logo_url ? 'app-ic has-logo' : 'app-ic'}>
-                {gym.logo_url ? <Image src={gym.logo_url} alt="" width={52} height={52} /> : initial(gym.name)}
-              </span>
-              <span className="eb">Member app</span>
+      {can.useApp && (
+        <section className={sec('app')} id="app">
+          <div className="wrap app-in">
+            <div className="app-copy">
+              <div className="app-id">
+                <span className={gym.logo_url ? 'app-ic has-logo' : 'app-ic'}>
+                  {gym.logo_url ? <Image src={gym.logo_url} alt="" width={52} height={52} /> : initial(gym.name)}
+                </span>
+                <span className="eb">Member app</span>
+              </div>
+              <h2 className="sech2">Install it on iPhone or Android.</h2>
+              <p className="secp">Your {gym.name} membership on your home screen. It installs straight from the browser — nothing to download from a store, and it updates itself.</p>
             </div>
-            <h2 className="sech2">Install it on iPhone or Android.</h2>
-            <p className="secp">Your {gym.name} membership on your home screen. It installs straight from the browser — nothing to download from a store, and it updates itself.</p>
+            <div className="app-how">
+              <InstallCards gymName={gym.name} />
+            </div>
           </div>
-          <div className="app-how">
-            <InstallCards gymName={gym.name} />
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ── VISIT ──
           Contact details beside the week's hours. The right-hand column used to

@@ -2,7 +2,6 @@ import 'server-only';
 import type { Gym } from '@/lib/gym-columns';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isOfflineGym } from '@/lib/gym-status';
-import { gymCanUse, memberLockedMessage } from '@/lib/entitlements';
 import { initSubscription, createPlan } from '@/lib/paystack';
 import { planIntervalFor } from '@/lib/plan-duration';
 import { LIVE_SUB_STATUSES, hasLiveMandate } from '@/lib/member-sub-core';
@@ -94,12 +93,6 @@ export async function startAutoRenewalCore(
   // outlives the checkout by months.
   if (isOfflineGym(gym)) {
     return { ok: false, error: 'This gym is not accepting payments right now. Please contact the gym.' };
-  }
-  // And the same reasoning for the plan gate as in renew.ts, doubled for the
-  // same reason as the line above: a mandate this action opens keeps charging
-  // on a schedule long after the surface that opened it was walled off.
-  if (!gymCanUse(gym, 'member_app')) {
-    return { ok: false, error: memberLockedMessage(gym.name, 'the member app') };
   }
 
   // One mandate per member. A member who already has auto-renew on — on this

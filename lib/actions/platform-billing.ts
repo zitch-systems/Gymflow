@@ -1,10 +1,12 @@
 'use server';
 
+import type { Route } from 'next';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getGymBillingStatus, getGymPrivateSettings, requireStaff } from '@/lib/auth/dal';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requestOrigin } from '@/lib/request-origin';
+import { cardPage } from '@/lib/card-page';
 import { initSubscription, getSubscription, disableSubscription } from '@/lib/paystack';
 import { PLATFORM_PLANS, isPlanTier, isBillingCycle, planPrice, CYCLE_LABEL, type PlanTier, type BillingCycle } from '@/lib/platform-plans';
 import { fmtDate } from '@/lib/format';
@@ -87,6 +89,23 @@ async function openCheckout(tier: PlanTier, cycle: BillingCycle): Promise<StartR
   if (res.ok) return { ok: true, url: res.authorization_url };
   await report(res.error);
   return { ok: false, error: CHECKOUT_NOT_OPENED };
+}
+
+/** Goes to Paystack's page for changing the card, or says why it can't. */
+export async function changePlatformCard(): Promise<{ error: string }> {
+  try {
+    const { gym } = await requireStaff(OWNER_ROLES);
+    const code = (await getGymPrivateSettings(gym.id))?.paystack_subscription_code;
+    if (!code) return { error: 'This gym has no automatic GymFlow payment.' };
+    const page = await cardPage(code, {
+      gymId: gym.id, source: 'platform-billing',
+      ifEnded: 'Paystack has already ended this subscription. Choose a plan below to start again.',
+    });
+    if (page.ok) redirect(page.url as Route);
+    return { error: page.error };
+  } catch (e) {
+    return { error: actionError(e) };
+  }
 }
 
 // Cancel the gym's GymFlow subscription. Disables it at Paystack (stops future

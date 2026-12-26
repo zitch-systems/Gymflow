@@ -17,7 +17,8 @@ the hours a person needs, not a click.
 ## 1. What is actually in the zip
 
 One CSV per table, plus `manifest.json` (which names every file, its row count,
-anything that failed to read, and anything cut short by the row cap).
+anything that failed to read, anything cut short by the row cap, and every table
+and column that is left out, with the reason).
 
 | File | Table | Notes |
 |---|---|---|
@@ -27,12 +28,14 @@ anything that failed to read, and anything cut short by the row cap).
 | `staff.csv` | `gym_staff_links` + `profiles` | same shape; `role` is the staff role |
 | `subscriptions.csv` | `member_subscriptions` | the live membership record |
 | `memberships.csv` | `memberships` | legacy membership rows |
-| `payments.csv` | `payments` | |
+| `payments.csv` | `payments` | `refunded_amount` is what was paid back |
+| `payment-coverage.csv` | `payment_coverage_allocations` | the days each payment bought; freezes and refunds move them |
 | `check-ins.csv` | `check_ins` | |
 | `classes.csv`, `class-schedules.csv`, `class-bookings.csv` | `classes`, `class_schedules`, `class_bookings` | |
 | `personal-training.csv`, `pt-sessions.csv`, `instructor-payouts.csv` | `instructor_subscriptions`, `instructor_sessions`, `instructor_payouts` | |
-| `business-hours.csv`, `expenses.csv`, `equipment.csv` | as named | |
-| `waiver-signatures.csv` | `waiver_signatures` | includes the signature itself |
+| `business-hours.csv` | `business_hours` | a day with a break has one row per `session` |
+| `zones.csv`, `expenses.csv`, `equipment.csv` | `gym_zones`, `expenses`, `equipment` | |
+| `waivers.csv`, `waiver-signatures.csv` | `waivers`, `waiver_signatures` | includes the signature itself |
 
 **Read `manifest.json` first.** A file whose entry carries `error` is missing
 from this archive entirely; one carrying `truncated_at` holds only the most
@@ -55,9 +58,8 @@ Say this out loud to whoever is asking for the restore, before starting:
   details, audit logs, notifications and delivery telemetry are never in the
   archive (`EXCLUDED_TABLES`, `lib/backup-plan.ts`). Payout accounts must be
   re-entered and re-verified through Settings → Payouts.
-- **`waivers`.** `waiver-signatures.csv` references `waiver_id` values whose
-  waiver *documents* are not exported. Load signatures with `waiver_id` null,
-  or recreate the waivers first and re-map.
+- **Health notes**, and the reason a member gave for a freeze or a coach wrote
+  about a session, which can say as much (`EXCLUDED_COLUMNS`, same file).
 - **Paystack linkage.** Plan codes, subaccount codes and subscription codes are
   columns in the DB but the objects live at Paystack; see `DR_RUNBOOK.md` §5.
 - **Anything after the backup ran.** `generated_at` in the manifest is the
@@ -65,17 +67,23 @@ Say this out loud to whoever is asking for the restore, before starting:
 
 ## 3. Columns that are derived, generated, or absent
 
-- **`gym_id` is not in most CSVs.** The export is already scoped to one gym, so
-  the column was dropped as redundant. On reload it must be supplied from
-  `gym.csv`'s `id` — a literal in every `INSERT`. `expenses.csv`,
-  `equipment.csv` and `waiver-signatures.csv` are exported with `*` and do
-  carry theirs.
+- **`gym_id` is in no CSV.** The export is already scoped to one gym, so the
+  column was dropped as redundant. On reload it must be supplied from
+  `gym.csv`'s `id` — a literal in every `INSERT`. (Archives from before
+  December 2026 do have it in `expenses.csv`, `equipment.csv` and
+  `waiver-signatures.csv`.)
 - **`profiles.full_name` and `profiles.member_id` are generated columns** and
   cannot be inserted; they recompute from `first_name`/`last_name` and `id`.
+- **`profiles.user_id` has to be filled in** and is the same as `id`. A trigger
+  normally does that, and §4 loads with the triggers off.
 - **`profiles.waiver_signature` is withheld** from `members.csv` (the signature
   blob is in `waiver-signatures.csv`); `waiver_signed_at` is present.
 - **jsonb columns** are written as JSON text in the cell and load back as-is.
+  `gallery_urls`, `instagram_posts` and `amenities` in `gym.csv` look the same but
+  are lists of text (`text[]`): turn `["a","b"]` into an array while loading.
 - **Times are UTC** in every file.
+- An **empty cell** is no value: load it as null, or leave the column out so that
+  it gets its default.
 - A cell that begins `=`, `+`, `-` or `@` was written with a leading TAB by the
   formula-injection guard in `lib/csv.ts`. **Strip that leading tab on load**,
   or the value comes back one character longer than it went out.
@@ -92,13 +100,17 @@ already has the schema (`DR_RUNBOOK.md` §1).
 3. `gyms` — from `gym.csv`. Note its `id`; every step below needs it.
 4. `membership_plans` — `plans.csv`.
 5. `gym_member_links` (`members.csv` link columns), `gym_staff_links`
-   (`staff.csv` link columns), `classes`, `business_hours`, `equipment`,
-   `expenses`, `waivers` (recreated by hand).
+   (`staff.csv` link columns), `classes`, `business_hours`, `gym_zones`,
+   `equipment`, `expenses`, `waivers`.
 6. `class_schedules` — needs `classes`.
 7. `member_subscriptions`, `memberships`, `payments`,
    `instructor_subscriptions` — need `profiles` **and** `membership_plans`.
-8. `check_ins`, `class_bookings`, `instructor_sessions`,
-   `instructor_payouts`, `waiver_signatures` — need everything above.
+8. `payment_coverage_allocations`, `check_ins`, `class_bookings`,
+   `instructor_sessions`, `instructor_payouts`, `waiver_signatures` — need
+   everything above.
+
+`test/backup-restore.test.ts` puts a gym back in this order on every change to
+the code, and compares it with the gym that was backed up.
 
 Load with triggers suppressed, exactly as in `DR_RUNBOOK.md` §2 — the
 membership-sync, payment-status and check-in triggers will otherwise fire on
@@ -109,6 +121,9 @@ set session_replication_role = replica;
 -- \copy each table here, in the order above
 set session_replication_role = origin;
 ```
+
+This switches the foreign-key checks off as well, so a row whose member or plan is
+missing goes in without a word. §6 has the query that finds them.
 
 Then re-check the invariants the triggers would have maintained: one live row
 per member in `member_subscriptions` (`member_subscriptions_one_live_idx` will
@@ -158,6 +173,20 @@ in as service-role.
 - `select count(*) from public.profiles p join public.gym_member_links l on
   l.member_id = p.id where l.gym_id = '<gym>'` — every link resolves to a
   person, no orphans.
+- Nothing points at a row that isn't there. One line per broken reference; all
+  of them should say 0:
+
+  ```sql
+  select c.conrelid::regclass as from_table, a.attname as column, c.confrelid::regclass as to_table,
+         (xpath('//n/text()', query_to_xml(format(
+           'select count(*) as n from %s x where x.%I is not null and not exists (select 1 from %s y where y.%I = x.%I)',
+           c.conrelid::regclass, a.attname, c.confrelid::regclass, b.attname, a.attname), false, true, '')))[1]::text::int as broken
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+    join pg_attribute b on b.attrelid = c.confrelid and b.attnum = c.confkey[1]
+   where c.contype = 'f' and cardinality(c.conkey) = 1 and c.connamespace = 'public'::regnamespace
+   order by 4 desc, 1;
+  ```
 - Sign in as one restored member end to end; a member who cannot sign in has
   not been restored, whatever the row counts say (§2).
 - The §6 checklist in `DR_RUNBOOK.md` for anything wider than one gym.

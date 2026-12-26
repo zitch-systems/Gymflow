@@ -5,14 +5,14 @@ import { toCsv } from '@/lib/csv';
 import { chunk } from '@/lib/reconcile-core';
 import { load } from '@/lib/load';
 import { readBoundedPages, type PageResult } from '@/lib/paged-query';
-import { backupFilename, EXCLUDED_TABLES } from '@/lib/backup-plan';
+import { backupFilename, EXCLUDED_COLUMNS, EXCLUDED_TABLES } from '@/lib/backup-plan';
 
 // Scheduling, naming and the exclusion list live in lib/backup-plan.ts — pure,
 // so the suite can exercise them without a server-only import. Re-exported here
 // so callers have one import for "backups".
 export {
   backupDue, backupFilename, backupStoragePath, humanSize,
-  EXCLUDED_TABLES, KEEP_BACKUPS, type BackupFrequency,
+  EXCLUDED_COLUMNS, EXCLUDED_TABLES, KEEP_BACKUPS, type BackupFrequency,
 } from '@/lib/backup-plan';
 
 // Building a gym's data backup: a zip of one CSV per table, plus a manifest.
@@ -27,34 +27,44 @@ export {
 // ── What goes in, and what deliberately does not ──────────────────────────
 //
 // The gym's operating record. Each entry is a table plus the columns worth
-// keeping — `select *` would rot silently as columns are added, and would drag
-// in whatever sensitive column someone adds next.
+// keeping: `select *` would drag in whatever sensitive column someone adds next.
+//
+// A list by name goes stale the other way. Refunds, freezes and split opening
+// hours were all added to the app and never to this file, so a refunded payment
+// looked like a full one in it. test/backup-archive.test.ts now holds it
+// against the real database: a new table or column goes in here, or on the lists
+// of what is left out in lib/backup-plan.ts.
 //
 // `person` names the column that points at profiles(id). Those two tables hold
 // ids and nothing else, so their CSVs are completed from profiles below — see
-// PEOPLE_COLUMNS.
-const TABLES: { table: string; label: string; columns: string; order?: string; person?: string }[] = [
-  { table: 'membership_plans', label: 'plans', columns: 'id, name, description, price, currency, duration_months, duration_days, is_active, trainer_addon_enabled, trainer_addon_price, created_at', order: 'created_at' },
-  { table: 'gym_member_links', label: 'members', columns: 'id, user_id, member_id, joined_at, is_active', order: 'joined_at', person: 'member_id' },
-  { table: 'member_subscriptions', label: 'subscriptions', columns: 'id, member_id, plan_id, status, start_date, end_date, auto_debit_enabled, trainer_addon, payment_method, created_at', order: 'created_at' },
-  { table: 'memberships', label: 'memberships', columns: 'id, member_id, plan_id, status, start_date, end_date, auto_renew, payment_method, created_at', order: 'created_at' },
-  { table: 'payments', label: 'payments', columns: 'id, member_id, plan_id, amount, currency, status, payment_status, payment_method, paystack_reference, payment_date, created_at', order: 'payment_date' },
+// PEOPLE_COLUMNS. `key` is the unique column of a table that has no id.
+export const TABLES: { table: string; label: string; columns: string; order: string; key?: string; person?: string }[] = [
+  { table: 'membership_plans', label: 'plans', columns: 'id, name, description, price, currency, duration_months, duration_days, is_active, features, trainer_addon_enabled, trainer_addon_price, created_at', order: 'created_at' },
+  { table: 'gym_member_links', label: 'members', columns: 'id, user_id, member_id, joined_at, onboarding_method, is_active', order: 'joined_at', person: 'member_id' },
+  { table: 'member_subscriptions', label: 'subscriptions', columns: 'id, member_id, plan_id, status, start_date, end_date, paused_at, pause_start, pause_end, auto_debit_enabled, trainer_addon, payment_method, created_at', order: 'created_at' },
+  { table: 'memberships', label: 'memberships', columns: 'id, member_id, plan_id, status, start_date, end_date, paused_at, pause_start, pause_end, auto_renew, auto_debit_enabled, payment_method, created_at', order: 'created_at' },
+  { table: 'payments', label: 'payments', columns: 'id, member_id, plan_id, amount, refunded_amount, currency, status, payment_status, payment_method, paystack_reference, payment_date, platform_settlement, platform_commission_pct, platform_commission_amount, platform_commission_basis, metadata, created_at', order: 'payment_date' },
+  { table: 'payment_coverage_allocations', label: 'payment-coverage', columns: 'payment_id, member_id, subscription_id, coverage_start, coverage_end, original_start, original_end, amount_kobo, with_trainer, revoked_at, revoked_days, created_at', order: 'created_at', key: 'payment_id' },
   { table: 'check_ins', label: 'check-ins', columns: 'id, member_id, status, check_in_method, checked_in_at, checked_out_at', order: 'checked_in_at' },
-  { table: 'classes', label: 'classes', columns: 'id, name, category, max_capacity, duration_minutes, is_active, created_at', order: 'created_at' },
-  { table: 'class_schedules', label: 'class-schedules', columns: 'id, class_id, day_of_week, start_time, end_time, room, is_active', order: 'day_of_week' },
-  { table: 'class_bookings', label: 'class-bookings', columns: 'id, member_id, class_id, class_schedule_id, booking_date, status, checked_in, booked_at', order: 'booked_at' },
+  { table: 'classes', label: 'classes', columns: 'id, name, description, category, level, instructor, instructor_id, max_capacity, duration_minutes, is_active, created_at', order: 'created_at' },
+  { table: 'class_schedules', label: 'class-schedules', columns: 'id, class_id, instructor_id, day_of_week, start_time, end_time, room, is_active', order: 'day_of_week' },
+  { table: 'class_bookings', label: 'class-bookings', columns: 'id, member_id, class_id, class_schedule_id, booking_date, status, checked_in, booked_at, cancelled_at', order: 'booked_at' },
   { table: 'gym_staff_links', label: 'staff', columns: 'id, user_id, role, is_active, joined_at', order: 'joined_at', person: 'user_id' },
   { table: 'instructor_subscriptions', label: 'personal-training', columns: 'id, instructor_id, member_id, plan_id, status, start_date, end_date, amount_paid, created_at', order: 'created_at' },
-  { table: 'instructor_sessions', label: 'pt-sessions', columns: 'id, instructor_id, member_id, status, marked_at', order: 'marked_at' },
-  { table: 'instructor_payouts', label: 'instructor-payouts', columns: 'id, instructor_id, amount, status, requested_at, notes', order: 'requested_at' },
-  { table: 'business_hours', label: 'business-hours', columns: 'id, day_of_week, open_time, close_time, is_closed', order: 'day_of_week' },
-  { table: 'expenses', label: 'expenses', columns: '*', order: 'created_at' },
-  { table: 'equipment', label: 'equipment', columns: '*', order: 'created_at' },
-  // Ordered by signed_at: this table has no created_at, and ordering on a
-  // column that does not exist is a 400 from PostgREST, not an empty file — so
-  // waiver-signatures.csv was absent from every archive ever produced.
-  { table: 'waiver_signatures', label: 'waiver-signatures', columns: '*', order: 'signed_at' },
+  { table: 'instructor_sessions', label: 'pt-sessions', columns: 'id, instructor_id, member_id, scheduled_at, duration_minutes, status, marked_at', order: 'scheduled_at' },
+  { table: 'instructor_payouts', label: 'instructor-payouts', columns: 'id, instructor_id, amount, status, requested_at, processed_at, paystack_transfer_reference, notes', order: 'requested_at' },
+  { table: 'business_hours', label: 'business-hours', columns: 'id, day_of_week, session, open_time, close_time, is_closed', order: 'day_of_week' },
+  { table: 'gym_zones', label: 'zones', columns: 'id, name, blurb, photo_path, sort_order, created_at', order: 'sort_order' },
+  { table: 'expenses', label: 'expenses', columns: 'id, category, description, amount, expense_date, receipt_url, is_recurring, recurring_frequency, created_by, created_at', order: 'created_at' },
+  { table: 'equipment', label: 'equipment', columns: 'id, name, category, description, serial_number, purchase_date, purchase_price, vendor, warranty_expiry, status, location, photo_url, last_maintenance_date, next_maintenance_date, maintenance_notes, created_at', order: 'created_at' },
+  { table: 'waivers', label: 'waivers', columns: 'id, title, content, version, is_active, created_at', order: 'created_at' },
+  // This table has no created_at, and ordering on a column that does not exist
+  // is a 400 from PostgREST, not an empty file.
+  { table: 'waiver_signatures', label: 'waiver-signatures', columns: 'id, waiver_id, member_id, signed_at, signature, signature_data, ip_address, user_agent', order: 'signed_at' },
 ];
+
+/** The gym's own row: its details, its public page and the settings it chose. */
+export const GYM_DETAILS = 'id, name, slug, email, phone, website, address, city, state, country, timezone, currency, description, tagline, logo_url, hero_image_url, gallery_urls, instagram_posts, social_links, amenities, landing_enabled, landing_content, integrations, brand_color, accent_color, accent_ink, capacity, joining_fee, day_pass_price, instructor_revenue_share_pct, cac_number, member_code, member_freeze_enabled, two_factor_required, notif_class_reminders, notif_renewal_nudges, notif_payment_receipts, notif_membership_updates, backup_frequency, backup_email, created_at';
 
 // ── Identity ──────────────────────────────────────────────────────────────
 //
@@ -81,7 +91,7 @@ const TABLES: { table: string; label: string; columns: string; order?: string; p
 // manager-accessible backups without an owner actor. A future health export
 // must be a separate owner-only, audited artifact rather than silently putting
 // sensitive notes in every general archive.
-const PEOPLE_COLUMNS = 'id, first_name, last_name, full_name, email, phone, date_of_birth, gender, address, emergency_contact_name, emergency_contact_phone, nok_name, nok_relationship, nok_phone, nok_address, bio, specialisation, certifications, photo_url, avatar_url, waiver_signed_at';
+export const PEOPLE_COLUMNS = 'id, first_name, last_name, full_name, email, phone, date_of_birth, gender, address, emergency_contact_name, emergency_contact_phone, nok_name, nok_relationship, nok_phone, nok_address, bio, specialisation, certifications, availability, photo_url, avatar_url, notification_email, notification_whatsapp, waiver_signed_at';
 
 // The merged shape, minus the join key. Written onto every row whether or not a
 // profile was found, so a member without one doesn't shorten the CSV header —
@@ -163,7 +173,7 @@ function rowsToCsv(rows: Record<string, unknown>[]): string {
  * every member of the gym, which no user-scoped client can do.
  *
  * Never throws for a single table's sake — a gym with one unreadable table
- * still gets the other sixteen, and the manifest names what is missing.
+ * still gets all the others, and the manifest names what is missing.
  */
 export async function buildGymBackup(gymId: string, gymName: string | null, now: Date = new Date()): Promise<BackupArchive> {
   const admin = createAdminClient();
@@ -193,9 +203,9 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
       let truncated: boolean;
       try {
         ({ rows, truncated } = await readBoundedPages<Record<string, unknown>>((from, to) => {
-          let q = loose.from(spec.table).select(spec.columns).eq('gym_id', gymId);
-          if (spec.order) q = q.order(spec.order, { ascending: false });
-          return q.order('id', { ascending: false }).range(from, to) as PromiseLike<PageResult<Record<string, unknown>>>;
+          return loose.from(spec.table).select(spec.columns).eq('gym_id', gymId)
+            .order(spec.order, { ascending: false }).order(spec.key ?? 'id', { ascending: false })
+            .range(from, to) as PromiseLike<PageResult<Record<string, unknown>>>;
         }, MAX_ROWS));
       } catch (e) {
         tables.push({ label: spec.label, rows: 0, truncated: false, unreadable: true });
@@ -264,12 +274,12 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
   try {
     // Through `loose` for the same reason as above: joining_fee and
     // day_pass_price are live columns the checked-in generated types predate.
-    const { data: gymRow } = await load(loose.from('gyms')
-      .select('id, name, slug, email, phone, address, city, state, description, tagline, joining_fee, day_pass_price, created_at')
-      .eq('id', gymId));
+    const { data: gymRow } = await load(loose.from('gyms').select(GYM_DETAILS).eq('id', gymId));
     const row = (gymRow as Record<string, unknown>[] | null)?.[0];
     if (row) files['gym.csv'] = strToU8(rowsToCsv([row]));
+    tables.unshift({ label: 'gym', rows: row ? 1 : 0, truncated: false });
   } catch (e) {
+    tables.unshift({ label: 'gym', rows: 0, truncated: false, unreadable: true });
     failed('gym details', e);
   }
 
@@ -284,6 +294,7 @@ export async function buildGymBackup(gymId: string, gymName: string | null, now:
       ...(t.unreadable ? { error: 'could not be read' } : {}),
     })),
     excluded: EXCLUDED_TABLES,
+    excluded_columns: EXCLUDED_COLUMNS,
     note: 'Card details and bank account numbers are deliberately excluded — see "excluded" above.',
     people: 'members.csv and staff.csv carry each person\'s details alongside their ids. Signatures are not in them — waiver-signatures.csv holds those.',
     restore: 'This is an export, not a restore file: reloading it needs the procedure in docs/RESTORE.md, and it contains no passwords or sign-in credentials.',

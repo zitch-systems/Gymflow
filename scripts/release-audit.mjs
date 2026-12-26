@@ -31,7 +31,9 @@ export const EXPECTED_FUNCTIONS = [
   'public.platform_gym_summary()',
   'public.platform_gym_member_counts(uuid[])',
   'public.platform_commission_summary(timestamp with time zone,timestamp with time zone,integer)',
-  'public.record_staff_payment(uuid,uuid,uuid,text,bigint,text,uuid,boolean,text)',
+  'public.record_staff_payment(uuid,uuid,uuid,text,bigint,text,uuid,boolean,text,boolean)',
+  'public.member_trainer_time(uuid,uuid)',
+  'public.match_member_trainer(uuid,uuid,uuid)',
   'public.apply_payment_refund(text,text,text,bigint,text,boolean)',
   'public.settle_member_charge(text,uuid,uuid,uuid,bigint,text,integer,integer,boolean,text,jsonb,uuid)',
   'public.settle_platform_charge(text,uuid,bigint,text,text,text,timestamp with time zone,text,text)',
@@ -105,7 +107,7 @@ const SERVICE_ONLY_FUNCTIONS = [
 // same check with this same list, so that a new one is found on its pull request.
 export const UNVERIFIED_STAFF_LOOKUPS = {
   'public.accept_staff_invite': 'The invitee is not staff yet, so has no staff session. It goes by the email they confirmed, and writes only their own link. Using that link later does need a verified session.',
-  'private.move_trainer_package_with_membership': 'A trigger nobody can call. It looks up whether the member\'s coach still works at the gym, and decides nothing about the caller.',
+  'private.continue_trainer_match': 'A trigger nobody can call. It looks up whether the member\'s coach still works at the gym, and decides nothing about the caller.',
 };
 
 const LATEST_RELEASE_MIGRATION = '20261002211108_account_deletion_requests.sql';
