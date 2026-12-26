@@ -18,6 +18,7 @@ import { redactOperationalText } from '@/lib/operational-core';
 import { OFFLINE_GYM_FILTER } from '@/lib/gym-status';
 import { classIntent, launchWithClass, memberLanding } from '@/lib/join-class';
 import { membersCan } from '@/lib/entitlements';
+import { reportProblem } from '@/lib/user-problem';
 
 export type JoinState = { error: string | null };
 
@@ -159,6 +160,7 @@ export async function joinAsNew(_prev: JoinState, formData: FormData): Promise<J
   const prov = await provisionMember({ userId: data.user.id, email, gymId: gym.id, fullName, phone: details.phone, onboardingMethod: 'join_link' });
   if (!prov.ok) {
     console.error(`[join] provisioning failed for ${data.user.id}: ${prov.error}`);
+    reportProblem('a new member could not be added to their gym', prov.error, { gymId: gym.id });
     redirect(launchWithClass(classId)); // self-heals via join_gym_slug
   }
 

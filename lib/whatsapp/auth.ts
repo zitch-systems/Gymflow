@@ -17,6 +17,7 @@ import { rateLimit } from '@/lib/rate-limit';
 import { authErrorCode, friendlyAuthError } from '@/lib/auth/auth-error';
 import { PASSWORD_MAX_BYTES, passwordTooLong } from '@/lib/auth/password';
 import type { Database } from '@/lib/database.types';
+import { reportProblem } from '@/lib/user-problem';
 
 type Admin = SupabaseClient<Database>;
 
@@ -411,6 +412,7 @@ export async function verifyEmailOtp(params: {
   });
   if (consumeError) {
     console.error('[whatsapp/auth] code could not be checked:', redactOperationalText(consumeError.message, 300));
+    reportProblem('a sign-up code could not be checked', consumeError, { who: 'a visitor', page: 'WhatsApp' });
     return { ok: false, error: 'We couldn’t check that code. Please try again.' };
   }
   const otp = data?.[0];
@@ -425,6 +427,7 @@ export async function verifyEmailOtp(params: {
 
   const stuck = (what: string, reason: string): AuthOutcome => {
     console.error(`[whatsapp/auth] sign-up not finished, ${what}:`, redactOperationalText(reason, 300));
+    reportProblem('someone could not sign up', `${what}: ${reason}`, { who: 'a visitor', page: 'WhatsApp', gymId: otp.gym_id ?? undefined });
     return { ok: false, error: MSG.cantFinish };
   };
 

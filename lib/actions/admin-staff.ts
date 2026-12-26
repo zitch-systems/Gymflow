@@ -18,6 +18,7 @@ import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { getContact, type EmailContact } from '@/lib/email/recipients';
 import { staffAccessChanged, staffInvite, staffInvitePending, staffPasswordReset, staffRoleChanged } from '@/lib/email/templates/platform';
 import { STAFF_INVITE_TTL_DAYS, hashInviteToken, inviteExpiry, newInviteToken, staffInvitePath } from '@/lib/staff-invites';
+import { reportProblem } from '@/lib/user-problem';
 
 export type StaffState = { ok: boolean; error: string | null; message?: string; tempPassword?: string; email?: string; inviteUrl?: string; setPasswordUrl?: string };
 
@@ -453,6 +454,7 @@ export async function resetStaffPassword(_prev: StaffState, formData: FormData):
   const { error } = await admin.auth.admin.updateUserById(targetUserId, { password: pwd });
   if (error) {
     console.error('[admin-staff] password reset failed', JSON.stringify({ status: (error as { status?: number }).status ?? null }));
+    reportProblem('a staff password could not be reset', error, { gymId });
     return { ok: false, error: 'We couldn’t reset that password. Please try again.' };
   }
 

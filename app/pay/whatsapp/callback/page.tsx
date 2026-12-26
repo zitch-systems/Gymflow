@@ -2,6 +2,7 @@ import { CheckCircle2, Clock, XCircle, ArrowRight } from 'lucide-react';
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
 import { unpaidOutcome } from '@/lib/payment-return';
+import { reportNotApplied, reportUnverified } from '@/lib/user-problem';
 
 export const metadata = { title: 'Payment', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,7 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
     if (v.ok && v.status === 'success') {
       const f = await fulfillVerifiedMemberCharge(v);
       if (!f.ok) console.error(`[whatsapp/pay-callback] fulfill failed for ${v.reference}: ${f.error}`);
+      if (!f.ok) reportNotApplied('a member paid and it wasn’t added to their membership', v, f.error, { who: 'a member', page: 'WhatsApp' });
       outcome = f.ok ? 'paid' : 'pending';
       msg = f.ok
         ? 'Your membership is updated. Head back to WhatsApp — I’ll confirm it there too.'
@@ -56,6 +58,7 @@ export default async function WhatsAppPayCallback({ searchParams }: { searchPara
       msg = result.message;
       if (result.kind === 'unconfirmed') outcome = 'unconfirmed';
       if (!v.ok) console.error(`[whatsapp/pay-callback] verify failed for ${reference}: ${v.error}`);
+      reportUnverified(v, reference, { who: 'a member', page: 'WhatsApp' });
     }
   }
 

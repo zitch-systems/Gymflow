@@ -31,6 +31,7 @@ import { load, loadAll } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { clientIp, rateLimit } from '@/lib/rate-limit';
 import { afterLoginPath, rememberAfterLogin, takeAfterLogin } from '@/lib/auth/after-login';
+import { reportProblem } from '@/lib/user-problem';
 
 // `code` lets the client react to specific failures (e.g. offer a resend
 // button when the email is unconfirmed) without string-matching messages.
@@ -83,7 +84,11 @@ export async function signIn(_prev: AuthState, formData: FormData): Promise<Auth
     rateLimit(`login:ip:${ip}`, 30, 900),
     rateLimit(`login:email:${email.toLowerCase()}`, 10, 900),
   ]);
-  if (!ipOk || !emailOk) return { error: 'Too many sign-in attempts. Please wait a few minutes and try again.' };
+  if (!ipOk || !emailOk) {
+    const error = 'Too many sign-in attempts. Please wait a few minutes and try again.';
+    reportProblem('someone is locked out of signing in', 'They tried to sign in too many times. It clears within 15 minutes.', { saw: error });
+    return { error };
+  }
 
   // Does this account need a second factor? Asked BEFORE the password is
   // checked so the common (no-2FA) path keeps its single sign-in round-trip.
@@ -223,7 +228,9 @@ export async function verifyTwoFactor(_prev: TwoFactorState, formData: FormData)
   // challenges to keep guessing.
   const ip = await clientIp();
   if (!(await rateLimit(`2fa-verify:ip:${ip}`, 30, 900))) {
-    return { error: 'Too many attempts. Please wait a few minutes and try again.' };
+    const error = 'Too many attempts. Please wait a few minutes and try again.';
+    reportProblem('someone is locked out of signing in', 'They entered too many codes. It clears within 15 minutes.', { who: 'gym staff', saw: error });
+    return { error };
   }
 
   const result = await verifyPendingCode(code);

@@ -17,6 +17,7 @@ import { fmtDate } from '@/lib/format';
 import { sendPlatformEmail, platformAppUrl } from '@/lib/email/send';
 import { adminOrNull, getContact, getGymOwnerEmails, type EmailContact } from '@/lib/email/recipients';
 import { payoutRejected, payoutRequested, payoutSent } from '@/lib/email/templates/platform';
+import { reportProblem } from '@/lib/user-problem';
 
 // Instructor payout runs — the money-movement half of the commission feature.
 // Lifecycle (status is DB-check-constrained to these four values):
@@ -87,6 +88,7 @@ export async function requestPayout(_prev: ActionState, formData: FormData): Pro
       available = await availableBalance(supabase, gym.id, user.id, sharePct);
     } catch (e) {
       console.error('[payout] balance read failed', (e as Error).message);
+      reportProblem('a coach’s balance could not be read', e, { gymId: gym.id });
       return { ok: false, error: 'Could not check your balance right now. Please try again.' };
     }
     if (amount > available) {
@@ -259,6 +261,7 @@ export async function payPayout(_prev: ActionState, formData: FormData): Promise
       balance = await payoutBalanceParts(supabase, gym.id, payout.instructor_id, sharePct);
     } catch (e) {
       console.error('[payout] balance read failed', (e as Error).message);
+      reportProblem('a coach’s balance could not be read', e, { gymId: gym.id });
       await unclaim('Could not verify the instructor’s balance — try again.');
       return { ok: false, error: 'Could not verify the instructor’s balance, so nothing was sent. The payout is back in the queue — please try again.' };
     }

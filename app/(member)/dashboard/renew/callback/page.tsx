@@ -5,6 +5,7 @@ import { requireMember } from '@/lib/auth/dal';
 import { verifyTransaction } from '@/lib/paystack';
 import { fulfillVerifiedMemberCharge } from '@/lib/member-payment-callback';
 import { NOT_FOUND_MESSAGE, unpaidOutcome } from '@/lib/payment-return';
+import { reportNotApplied, reportUnverified } from '@/lib/user-problem';
 
 export const metadata = { title: 'Payment' };
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ export const maxDuration = 60;
 // and record it (idempotent) so the renewal lands even if the webhook isn't
 // configured; the webhook remains the authoritative backup.
 export default async function RenewCallback({ searchParams }: { searchParams: Promise<{ reference?: string; trxref?: string }> }) {
-  const { user } = await requireMember();
+  const { user, gym } = await requireMember();
   const sp = await searchParams;
   const reference = sp.reference ?? sp.trxref ?? '';
 
@@ -49,6 +50,7 @@ export default async function RenewCallback({ searchParams }: { searchParams: Pr
       }
       const f = await fulfillVerifiedMemberCharge(v);
       if (!f.ok) console.error(`[renew/callback] fulfill failed for ${v.reference}: ${f.error}`);
+      if (!f.ok) reportNotApplied('a member paid and it wasn’t added to their membership', v, f.error, { who: 'a member' });
       // Success belongs in the member's own portal, not on a standalone page
       // that reads like part of the payment processor. The dashboard raises a
       // confirmation modal from this reference, showing the amount, plan and
@@ -70,6 +72,7 @@ export default async function RenewCallback({ searchParams }: { searchParams: Pr
       msg = outcome.message;
       unconfirmed = outcome.kind === 'unconfirmed';
       if (!v.ok) console.error(`[renew/callback] verify failed for ${reference}: ${v.error}`);
+      reportUnverified(v, reference, { who: 'a member', gymId: gym.id });
     }
   }
   const waiting = charged || unconfirmed;

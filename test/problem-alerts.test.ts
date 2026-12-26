@@ -19,6 +19,7 @@ import { OPERATIONAL_JOB_SCHEDULES } from '@/lib/operations-status';
 import { checkAlertsStillRun, sendProblemAlerts } from '@/lib/problem-alerts';
 
 const NOW = Date.parse('2026-12-26T12:00:00Z');
+const GYM = 'aaaaaaaa-0000-4000-8000-000000000001';
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const ago = (ms: number, now = NOW) => new Date(now - ms).toISOString();
 const text = (n = 0) => renderEmail({
@@ -30,7 +31,7 @@ const healthy = (now = NOW) => {
 };
 const incident = (over = {}) => ({
   dedupe_key: 'k1', kind: 'a refund could not be recorded', error: 'timeout', reference: 'REF1', attempts: 1,
-  last_seen_at: ago(MINUTE), resolved_at: null, context: { gymId: 'g1' }, ...over,
+  last_seen_at: ago(MINUTE), resolved_at: null, context: { gymId: GYM }, ...over,
 });
 const crash = (message: string, page = '/dashboard') => ({ page, message, severity: 'fatal', created_at: ago(MINUTE) });
 
@@ -44,11 +45,11 @@ beforeEach(() => {
   vi.stubEnv('CRON_SECRET', 'expected-secret');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   db.tables.operational_job_state = Object.keys(OPERATIONAL_JOB_SCHEDULES).map((job_name) => ({ job_name, cursor: {} }));
-  db.tables.gyms = [{ id: 'g1', name: 'Iron Hall' }];
+  db.tables.gyms = [{ id: GYM, name: 'Iron Hall' }];
   healthy();
 });
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('what is mailed', () => {
   it('stays quiet when nothing is wrong', async () => {
@@ -68,12 +69,47 @@ describe('what is mailed', () => {
     expect(mails.sent).toHaveLength(1);
     expect(mails.sent[0]).toMatchObject({ to: ['operator@example.com'], subject: 'GymFlow: 4 problems to look at' });
     const body = text();
-    expect(body).toContain('a refund could not be recorded · Iron Hall');
+    expect(body).toContain('A refund could not be recorded · Iron Hall');
     expect(body).toContain('REF1, once');
-    expect(body).toContain('A page crashed: /dashboard');
+    expect(body).toContain('A page crashed for a member');
     expect(body).toContain('2 times in 24 hours');
     expect(body).toContain('1 payment event is waiting too long');
     expect(body).toContain('Scheduled job “gym backups”: overdue');
+  });
+
+  it('names the gym and the person, and puts money first', async () => {
+    db.tables.gyms = [{ id: GYM, name: 'Iron Hall' }];
+    db.tables.operational_incidents = [
+      incident({ dedupe_key: 'b', kind: 'a page broke in the browser', context: { trigger: 'person' } }),
+      incident({ dedupe_key: 'p', kind: 'an action failed', reference: GYM, context: { gymId: GYM, who: 'gym staff', page: '/admin/members', trigger: 'person' } }),
+    ];
+    db.tables.client_errors = [{ ...crash('GET boom', '/(member)/dashboard/page'), gym_id: GYM }];
+    vi.stubEnv('PAYSTACK_SECRET_KEY', 'sk_test_x');
+    vi.stubGlobal('fetch', async (url: string) => {
+      expect(url).toContain('status=failed');
+      return Response.json({ status: true, data: [
+        { reference: 'GYM-1', status: 'failed', amount: 1500000, created_at: ago(HOUR), gateway_response: 'Insufficient funds', metadata: { gym_id: GYM } },
+        { reference: 'GYM-2', status: 'failed', amount: 2000000, created_at: ago(HOUR), metadata: { gym_id: GYM, kind: 'platform_subscription' } },
+      ] });
+    });
+    await sendProblemAlerts();
+    const body = text();
+    const places = ['A member’s payment was declined · Iron Hall', 'Insufficient funds', 'A gym’s payment for GymFlow was declined · Iron Hall',
+      'A page crashed for a member · Iron Hall', 'An action failed · Iron Hall', 'Gym staff, on /admin/members. ', 'A page broke in the browser'].map((s) => body.indexOf(s));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+
+    vi.setSystemTime(NOW + 7 * HOUR);
+    healthy(NOW + 7 * HOUR);
+    await sendProblemAlerts(); // a declined payment is mailed once
+    expect(mails.sent).toHaveLength(1);
+  });
+
+  it('closes one person’s trouble after a quiet week, and never a payment', async () => {
+    const old = { last_seen_at: ago(8 * 24 * HOUR), resolved_at: null };
+    db.tables.operational_incidents = [incident({ ...old, dedupe_key: 'a', context: { trigger: 'person' } }), incident({ ...old, dedupe_key: 'b' })];
+    await sendProblemAlerts();
+    expect(db.tables.operational_incidents.map((i) => Boolean(i.resolved_at))).toEqual([true, false]);
   });
 
   it('counts what doesn’t fit', async () => {

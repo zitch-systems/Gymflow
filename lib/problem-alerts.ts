@@ -4,12 +4,15 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { problemAlertRecipients } from '@/lib/email';
 import { platformAppUrl, sendPlatformEmail } from '@/lib/email/send';
 import { alertsStopped, databaseUnreachable, problemsFound, type ProblemLine } from '@/lib/email/templates/platform';
-import { fmtDateTime } from '@/lib/format';
-import { load, loadAll, loadExtra } from '@/lib/load';
+import { fmtDateTime, fmtNaira } from '@/lib/format';
+import { load, loadAll, loadExtra, saveExtra } from '@/lib/load';
 import { markJobFailed, markJobStarted, markJobSucceeded } from '@/lib/operational-jobs';
 import { redactOperationalText } from '@/lib/operational-core';
 import { jobDisplayStatus, OPERATIONAL_JOB_SCHEDULES, type OperationalJobName } from '@/lib/operations-status';
+import { listTransactionsPage, type PaystackTxn } from '@/lib/paystack';
+import { personOn } from '@/lib/request-person';
 import { sa } from '@/lib/superadmin-path';
+import { BROWSER_PROBLEMS } from '@/lib/user-problem';
 
 // Emails GymFlow's operators when something goes wrong.
 //
@@ -28,6 +31,9 @@ export const ALERTS_JOB: OperationalJobName = 'problem_alerts';
 export const REPEAT_MS = 6 * 60 * 60 * 1000;
 const LOOK_BACK_MS = 24 * 60 * 60 * 1000;
 const PAYMENT_STUCK_MS = 30 * 60 * 1000;
+/** One person's trouble that hasn't come back for this long is closed. */
+const QUIET_MS = 7 * LOOK_BACK_MS;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The rest are counted, and listed on the Job health page. */
 const MAX_LISTED = 15;
 const READ_MAX = 500;
@@ -35,9 +41,9 @@ const READ_MAX = 500;
 type Job = { job_name: string; last_succeeded_at: string | null; last_error: string | null; consecutive_failures: number };
 type Incident = {
   dedupe_key: string; kind: string; error: string; reference: string | null;
-  attempts: number; last_seen_at: string; context: { gymId?: unknown } | null;
+  attempts: number; last_seen_at: string; context: { gymId?: unknown; who?: unknown; page?: unknown; trigger?: unknown } | null;
 };
-type Crash = { page: string | null; message: string | null; created_at: string };
+type Crash = { page: string | null; message: string | null; created_at: string; gym_id: string | null };
 type Problem = ProblemLine & { key: string; lastSeen: number };
 type Sent = Record<string, number>;
 
@@ -65,58 +71,99 @@ function jobProblems(jobs: Job[], now: number): Problem[] {
   });
 }
 
-function crashProblems(crashes: Crash[]): Problem[] {
-  const groups = new Map<string, { crash: Crash; count: number }>();
+function crashProblems(crashes: Crash[], gymName: Map<string, string>): Problem[] {
+  const groups = new Map<string, { crash: Crash; count: number; gyms: Set<string> }>();
   for (const crash of crashes) { // newest first
     const key = keyOf('crash', crash.page ?? '', sameCrash(crash.message ?? ''));
-    const group = groups.get(key);
-    if (group) group.count += 1;
-    else groups.set(key, { crash, count: 1 });
+    const group = groups.get(key) ?? { crash, count: 0, gyms: new Set<string>() };
+    group.count += 1;
+    const gym = gymName.get(crash.gym_id ?? '');
+    if (gym) group.gyms.add(gym);
+    groups.set(key, group);
   }
-  return [...groups].map(([key, { crash, count }]) => ({
+  return [...groups].map(([key, { crash, count, gyms }]) => ({
     key, lastSeen: Date.parse(crash.created_at),
-    title: `A page crashed: ${crash.page ?? 'unknown page'}`,
-    detail: crash.message,
+    title: `A page crashed for ${personOn(crash.page ?? '') ?? 'someone'}${gyms.size ? ` · ${[...gyms].slice(0, 3).join(', ')}${gyms.size > 3 ? ` and ${gyms.size - 3} more gyms` : ''}` : ''}`,
+    detail: `${crash.page ?? 'unknown page'}: ${crash.message ?? 'no message'}`,
     when: `${count === 1 ? 'once' : `${count} times`} in 24 hours, last ${fmtDateTime(crash.created_at)}`,
   }));
 }
 
+/** Payments that were declined, from Paystack's own list: someone who gives up
+ *  at the checkout never comes back to a page of ours. */
+async function declinedPayments(now: number): Promise<PaystackTxn[]> {
+  if (!process.env.PAYSTACK_SECRET_KEY) return [];
+  const list = await listTransactionsPage({ from: new Date(now - LOOK_BACK_MS), status: 'failed', page: 1, perPage: 100 });
+  // Paystack not answering is reported by the job that reconciles payments.
+  if (!list.ok) console.error('[alerts] declined payments could not be read:', redactOperationalText(list.error, 300));
+  return list.ok ? list.transactions : [];
+}
+
+const metaOf = (txn: PaystackTxn) => (txn.memberEventData.metadata ?? {}) as { gym_id?: unknown; kind?: unknown };
+
+/** "A member, on /dashboard/renew, " */
+const askedBy = ({ who, page }: { who?: unknown; page?: unknown }) => {
+  const said = [who, page && `on ${page}`].filter(Boolean).join(', ');
+  return said ? `${said.charAt(0).toUpperCase()}${said.slice(1)}. ` : '';
+};
+
 async function findProblems(admin: Admin, now: number): Promise<Problem[]> {
   const since = new Date(now - LOOK_BACK_MS).toISOString();
-  const [jobs, incidents, crashes, stuck] = await loadAll([
+  const [declined, jobs, incidents, crashes, stuck] = await loadAll([
+    declinedPayments(now),
     admin.from('operational_job_state').select('job_name, last_succeeded_at, last_error, consecutive_failures'),
     admin.from('operational_incidents')
       .select('dedupe_key, kind, error, reference, attempts, last_seen_at, context')
       .is('resolved_at', null).gte('last_seen_at', since).order('last_seen_at', { ascending: false }).limit(READ_MAX),
-    admin.from('client_errors').select('page, message, created_at')
+    admin.from('client_errors').select('page, message, created_at, gym_id')
       .eq('severity', 'fatal').gte('created_at', since).order('created_at', { ascending: false }).limit(READ_MAX),
     admin.from('payment_webhook_jobs').select('body_hash', { count: 'exact', head: true })
       .in('status', ['queued', 'retry']).lt('next_attempt_at', new Date(now - PAYMENT_STUCK_MS).toISOString()),
   ]);
 
   const open = (incidents.data ?? []) as unknown as Incident[];
-  const gymIds = [...new Set(open.map((i) => i.context?.gymId).filter((id): id is string => typeof id === 'string'))];
+  const crashed = (crashes.data ?? []) as unknown as Crash[];
+  const gymIds = [...new Set([...declined.map((t) => metaOf(t).gym_id), ...open.map((i) => i.context?.gymId), ...crashed.map((c) => c.gym_id)]
+    .filter((id): id is string => typeof id === 'string' && UUID.test(id)))];
   const gyms = gymIds.length
     // gym-status: n/a, only names for GymFlow's own operators, switched-off gyms included.
     ? await loadExtra('the names of gyms with a problem', admin.from('gyms').select('id, name').in('id', gymIds.slice(0, 100)))
     : null;
   const gymName = new Map((gyms?.data ?? []).map((g) => [g.id, g.name]));
 
+  const incident = (i: Incident): Problem => ({
+    key: keyOf('incident', i.dedupe_key), lastSeen: Date.parse(i.last_seen_at),
+    title: [i.kind, gymName.get(String(i.context?.gymId ?? ''))].filter(Boolean).join(' · '),
+    detail: i.error === i.kind ? null : i.error,
+    when: `${askedBy(i.context ?? {})}${i.reference && i.reference !== i.context?.gymId ? `${i.reference}, ` : ''}${i.attempts === 1 ? 'once' : `${i.attempts} times`}, last ${fmtDateTime(i.last_seen_at)}`,
+  });
+  // One person's trouble comes after money, and what a browser says last of all:
+  // anybody can send that, so it must not push the rest off the list.
+  const fromBrowser = (i: Incident) => Object.values(BROWSER_PROBLEMS).includes(i.kind);
+  const trouble = (i: Incident) => i.context?.trigger === 'person';
+
+  // Money first: the email lists the first fifteen.
   return [
-    ...jobProblems((jobs.data ?? []) as unknown as Job[], now),
     ...(stuck.count ? [{
       key: 'payments-stuck', lastSeen: now,
       title: `${stuck.count} payment ${stuck.count === 1 ? 'event is' : 'events are'} waiting too long`,
       detail: 'Paystack told us about a payment and it hasn’t been processed for over 30 minutes.',
       when: 'now',
     }] : []),
-    ...open.map((i) => ({
-      key: keyOf('incident', i.dedupe_key), lastSeen: Date.parse(i.last_seen_at),
-      title: [i.kind, gymName.get(String(i.context?.gymId ?? ''))].filter(Boolean).join(' · '),
-      detail: i.error === i.kind ? null : i.error,
-      when: `${i.reference && i.reference !== i.context?.gymId ? `${i.reference}, ` : ''}${i.attempts === 1 ? 'once' : `${i.attempts} times`}, last ${fmtDateTime(i.last_seen_at)}`,
-    })),
-    ...crashProblems((crashes.data ?? []) as unknown as Crash[]),
+    ...declined.map((t) => {
+      const at = t.createdAt && !Number.isNaN(Date.parse(t.createdAt)) ? t.createdAt : null;
+      return {
+        key: keyOf('declined', t.reference), lastSeen: at ? Date.parse(at) : 0, // mailed once
+        title: [metaOf(t).kind === 'platform_subscription' ? 'a gym’s payment for GymFlow was declined' : 'a member’s payment was declined',
+          gymName.get(String(metaOf(t).gym_id ?? ''))].filter(Boolean).join(' · '),
+        detail: `${fmtNaira(t.amountKobo / 100)}: ${redactOperationalText(t.reason ?? 'no reason given', 200)}`,
+        when: `${t.reference}${at ? `, ${fmtDateTime(at)}` : ''}`,
+      };
+    }),
+    ...open.filter((i) => !trouble(i)).map(incident),
+    ...jobProblems((jobs.data ?? []) as unknown as Job[], now),
+    ...crashProblems(crashed, gymName),
+    ...open.filter(trouble).sort((a, b) => Number(fromBrowser(a)) - Number(fromBrowser(b))).map(incident),
   ];
 }
 
@@ -161,6 +208,9 @@ export async function sendProblemAlerts(now = Date.now()): Promise<AlertRun> {
       for (const { key } of due) sent[key] = now;
       await load(admin.from('operational_job_state').update({ cursor: { sent } } as never).eq('job_name', ALERTS_JOB));
     }
+    await saveExtra('closing old problems', admin.from('operational_incidents')
+      .update({ resolved_at: new Date(now).toISOString() } as never)
+      .is('resolved_at', null).eq('context->>trigger', 'person').lt('last_seen_at', new Date(now - QUIET_MS).toISOString()));
     await markJobSucceeded(admin, ALERTS_JOB);
     return { ok: true, found: due.length, mailed: due.length };
   } catch (e) {

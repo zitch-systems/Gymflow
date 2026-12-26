@@ -1,6 +1,7 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { finishLater } from '@/lib/finish-later';
+import { personOn, whoIsAsking } from '@/lib/request-person';
 import { forwardToSentry } from '@/lib/sentry';
 import {
   incidentDedupeKey,
@@ -76,7 +77,12 @@ export async function captureServerError(err: unknown, request: RequestInfo, con
   try {
     const admin = createAdminClient();
     const ua = request.headers['user-agent'];
+    const { gymId } = await whoIsAsking(
+      (name) => { const value = request.headers[name]; return Array.isArray(value) ? value[0] : value; },
+      { who: personOn(context.routePath ?? '') },
+    );
     const { error } = await admin.from('client_errors').insert({
+      gym_id: gymId ?? null,
       page: context.routePath?.slice(0, 300) ?? null,
       page_url: safePath || null,
       error_type: `server:${context.routeType ?? 'unknown'}`,

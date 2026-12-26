@@ -9,6 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { logAudit } from '@/lib/audit';
 import { rateLimit } from '@/lib/rate-limit';
 import { runGymBackup } from '@/lib/backup-run';
+import { reportProblem } from '@/lib/user-problem';
 
 // Settings → Backups. Manager-and-above throughout: this surface hands out a
 // full export of the gym's members and payments, which is not front-desk work.
@@ -120,6 +121,7 @@ export async function backupDownloadUrl(backupId: string): Promise<BackupDownloa
     const { data: signed, error } = await admin.storage.from('gym-backups').createSignedUrl(row.storage_path, 60);
     if (error || !signed?.signedUrl) {
       console.error('[backup] download link failed:', error?.message ?? 'no link returned');
+      reportProblem('a backup could not be opened', error ?? 'no link returned', { gymId: gym.id });
       return { ok: false, error: COULD_NOT_OPEN };
     }
     // A backup is every member's data in one file: who took a copy, and when,

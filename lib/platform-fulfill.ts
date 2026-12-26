@@ -15,6 +15,7 @@ import { logAudit } from '@/lib/audit';
 import { loadAll, saveExtra } from '@/lib/load';
 import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
+import { reportProblem } from '@/lib/user-problem';
 
 type GymUpdate = Database['public']['Tables']['gyms']['Update'];
 
@@ -397,6 +398,8 @@ async function setStatusBySubscription(admin: Admin, data: Json, status: 'past_d
   // Both states lock the console at a date the owner has no other way of
   // learning — the console itself is what stops opening.
   if (status === 'past_due') {
+    reportProblem('a gym’s payment for GymFlow failed', 'Its card was declined. The owner has been told.',
+      { who: 'gym staff', gymId, reference: subscriptionCode });
     const amountKobo = Number(data.amount ?? 0);
     // Keyed per subscription per DAY, not per event. Paystack dunning fires a
     // separate invoice.payment_failed for each retry, and the owner should hear

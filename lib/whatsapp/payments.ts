@@ -9,6 +9,7 @@ import { isOfflineGym } from '@/lib/gym-status';
 import { load, loadExtra, saveExtra } from '@/lib/load';
 import type { WhatsAppGym } from '@/lib/whatsapp/settings';
 import type { Database } from '@/lib/database.types';
+import { reportProblem } from '@/lib/user-problem';
 
 type Admin = SupabaseClient<Database>;
 
@@ -92,6 +93,7 @@ export async function startWhatsAppCheckout(
     .limit(1).maybeSingle();
   if (linkErr) {
     console.error('[whatsapp/payments] member link lookup failed:', linkErr.message);
+    reportProblem('a payment could not be started', linkErr, { who: 'a member', page: 'WhatsApp', gymId: params.gym.id });
     return { ok: false, error: CANT_CHECK };
   }
   if (!link) {
@@ -103,6 +105,7 @@ export async function startWhatsAppCheckout(
       .limit(1).maybeSingle();
     if (inactiveErr) {
       console.error('[whatsapp/payments] suspended link lookup failed:', inactiveErr.message);
+      reportProblem('a payment could not be started', inactiveErr, { who: 'a member', page: 'WhatsApp', gymId: params.gym.id });
       return { ok: false, error: CANT_CHECK };
     }
     return inactive
@@ -123,6 +126,7 @@ export async function startWhatsAppCheckout(
     .maybeSingle();
   if (planErr) {
     console.error('[whatsapp/payments] package lookup failed:', planErr.message);
+    reportProblem('a payment could not be started', planErr, { who: 'a member', page: 'WhatsApp', gymId: params.gym.id });
     return { ok: false, error: 'Sorry — I couldn’t load that package just now. Please try again in a moment.' };
   }
 

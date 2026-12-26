@@ -16,6 +16,7 @@ import {
 import { loadGymSettlement } from '@/lib/gym-settlement';
 import { reportProviderProblem } from '@/lib/provider-problem';
 import { isUuid } from '@/lib/uuid';
+import { reportProblem } from '@/lib/user-problem';
 
 // Payout-account changes redirect every future member payment for the whole gym
 // — a hijacked or compromised manager account could reroute a full billing
@@ -55,6 +56,7 @@ async function connect(supabase: Client, account: Account, gym: { id: string; na
 function switchError(failure: SwitchFailure, what: string): string {
   if (failure.refused) return friendlyDbError(failure.error, `${what}. Nothing was changed. Please try again.`);
   console.error('[payout] no answer to a payout account change:', failure.error.message);
+  reportProblem('a change of payout account gave no answer', failure.error);
   return `${what}, or we didn’t hear back. Reload the page to see which account is active before you try again.`;
 }
 

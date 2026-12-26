@@ -1099,13 +1099,14 @@ export type ProblemLine = { title: string; detail?: string | null; when: string 
 /** What went wrong on GymFlow since the last look (lib/problem-alerts.ts). */
 export function problemsFound(o: { problems: ProblemLine[]; /** Found but not listed. */ more: number; url: string }): EmailContent {
   const total = o.problems.length + o.more;
+  const title = (x: ProblemLine) => x.title.charAt(0).toUpperCase() + x.title.slice(1);
   return {
-    subject: line(total === 1 ? `GymFlow problem: ${o.problems[0].title}` : `GymFlow: ${total} problems to look at`).slice(0, 150),
-    preheader: line(o.problems[0].title),
+    subject: line(total === 1 ? `GymFlow problem: ${title(o.problems[0])}` : `GymFlow: ${total} problems to look at`).slice(0, 150),
+    preheader: line(title(o.problems[0])),
     blocks: [
       h1(total === 1 ? 'Something went wrong on GymFlow' : `${total} things went wrong on GymFlow`),
       ...o.problems.flatMap((x) => [
-        p(t`${strong(x.title)}`),
+        p(t`${strong(title(x))}`),
         ...(x.detail ? [p(t`${line(x.detail).slice(0, 400)}`)] : []),
         small(t`${x.when}`),
       ]),

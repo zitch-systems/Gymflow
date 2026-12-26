@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useReportedError } from '@/lib/report-browser-problem';
 
 // Last-resort boundary: catches errors thrown by the root layout itself, which
 // the per-segment error.tsx cannot. Must render its own <html>/<body>.
 export default function GlobalError({ error }: { error: Error & { digest?: string } }) {
+  useReportedError(error);
   useEffect(() => {
     console.error('[app/global-error]', error);
   }, [error]);

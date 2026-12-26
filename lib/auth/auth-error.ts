@@ -10,6 +10,7 @@
 import { redactOperationalText } from '@/lib/operational-core';
 import { authUnreachable } from '@/lib/auth/unreachable';
 import { captureServerEvent } from '@/lib/server-error';
+import { reportProblem } from '@/lib/user-problem';
 
 export type AuthFailure = { message?: string; code?: string; status?: number; name?: string } | null | undefined;
 
@@ -57,12 +58,14 @@ export function friendlyAuthError(error: AuthFailure, fallback: string): string 
   console.error('[auth-error]', JSON.stringify({
     code, status: error?.status ?? null, message: redactOperationalText(error?.message ?? '', 300),
   }));
+  reportProblem('signing in or an account change failed', error, { saw: fallback });
   return error && authUnreachable(error) ? NO_ANSWER : fallback;
 }
 
 /** What to answer when a sign-up can't go ahead for a reason that isn't theirs. */
 export function signUpUnavailable(source: string, reason: unknown): string {
   console.error(`[${source}] could not go ahead:`, redactOperationalText((reason as Error)?.message ?? reason, 300));
+  reportProblem('someone could not sign up', reason, { saw: CANT_CREATE_ACCOUNT });
   return CANT_CREATE_ACCOUNT;
 }
 

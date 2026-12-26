@@ -3,8 +3,10 @@
 import Link from 'next/link';
 import { AlertCircle, RotateCcw } from 'lucide-react';
 import { RetryButton } from '@/components/ui/retry-button';
+import { useReportedError } from '@/lib/report-browser-problem';
 
-export default function MemberError({ retry }: { retry: () => void }) {
+export default function MemberError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
+  useReportedError(error);
   return <section className="view on">
     <div className="empty" role="alert">
       <div className="eic"><AlertCircle strokeWidth={1.6} /></div>

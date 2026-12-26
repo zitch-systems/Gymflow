@@ -3,10 +3,18 @@ import {
   incidentDedupeKey,
   redactOperationalText,
   retryDelaySeconds,
+  incidentReference,
   safeIncidentContext,
 } from '@/lib/operational-core';
 
 describe('operational incident redaction', () => {
+  it('keeps a gym’s id whole, even one that ends in twelve digits', () => {
+    const gymId = '3f0c2b1a-1111-4111-8111-123456789012';
+    expect(safeIncidentContext({ gymId })).toEqual({ gymId });
+    expect(incidentReference({ gymId })).toBe(gymId);
+    expect(incidentReference({ reference: '0123456789' })).toBe('[redacted-number]');
+  });
+
   it('removes credentials, email addresses, and account-like numbers', () => {
     const message = 'Bearer abc.def.ghi user@example.com account 0123456789 ?secret=shh sk_live_1234567890123456';
     const safe = redactOperationalText(message);

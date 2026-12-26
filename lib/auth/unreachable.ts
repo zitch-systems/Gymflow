@@ -8,6 +8,7 @@
 
 import { UserError } from '@/lib/action-error';
 import { redactOperationalText } from '@/lib/operational-core';
+import { reportProblem } from '@/lib/user-problem';
 
 /** True when Auth did not answer, so whether this person is signed in is
  *  unknown. A missing, expired or revoked session answers with a 4xx. */
@@ -39,5 +40,6 @@ function worthRepeating(answer: { error: unknown; status?: unknown }): boolean {
 export function accountUnavailable(what: string, error: unknown): UserError {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   console.error(`[auth] ${what} failed:`, redactOperationalText([code, message].filter(Boolean).join(' ') || error));
+  reportProblem('an account could not be loaded', error);
   return new UserError('We couldn’t load your account. Please try again.');
 }
