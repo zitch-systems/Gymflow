@@ -1,14 +1,12 @@
 import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { UserError } from '@/lib/action-error';
 import { accountUnavailable, authUnreachable, tryTwice } from '@/lib/auth/unreachable';
 import { createClient } from '@/lib/supabase/server';
 import { loadExtra } from '@/lib/load';
 import { gymLaunchUrl, memberBelongsOnGymSite } from '@/lib/web-signin';
 import { sa } from '@/lib/superadmin-path';
 import type { Database } from '@/lib/database.types';
-import { issueChallenge, readPendingChallenge } from '@/lib/auth/two-factor';
 import {
   GYM_COLUMNS, readGymBillingStatus, readGymPrivateSettings,
   type Gym, type GymBillingStatus, type GymPrivateSettings,
@@ -68,19 +66,17 @@ export async function requireAuth() {
 /** Require the current exact Auth session to carry a recent server-side proof.
  * Call only after an own-link lookup has established that this is staff/admin;
  * members must not receive staff challenges merely for visiting a wrong URL. */
-export const requirePrivilegedSession = cache(async (user: NonNullable<Awaited<ReturnType<typeof getUser>>>) => {
+export const requirePrivilegedSession = cache(async () => {
   const supabase = await createClient();
   const { data, error } = await tryTwice(() => supabase.rpc('privileged_session_verified'));
-  // Unknown is not "unverified": issuing a challenge here mailed a sign-in code
-  // to someone who had already entered one.
+  // Unknown is not "unverified": it would ask for a code from someone who had
+  // already entered one.
   if (error) throw accountUnavailable('checking the second factor', error);
   if (data === true) return;
 
-  const pending = await readPendingChallenge();
-  if (!pending || pending.userId !== user.id) {
-    const issued = await issueChallenge({ userId: user.id, email: user.email ?? '' });
-    if (!issued.ok) throw new UserError(issued.error ?? 'We couldn’t send your verification code. Please try again shortly.');
-  }
+  // Don't send the code here. This runs while a page renders, where Next.js refuses
+  // cookies: the code was mailed, storing which one it was then crashed the page, and
+  // each retry mailed another until the hourly limit. The button on /verify sends it.
   redirect('/verify');
 });
 
@@ -174,7 +170,7 @@ const resolveStaff = cache(async (roles?: readonly string[]): Promise<{ user: No
   // Signed-in but not staff (or wrong role here) → /launch picks their real
   // surface; bouncing to /login used to trap signed-in users in a redirect loop.
   if (eligible.length === 0) redirect('/launch');
-  await requirePrivilegedSession(user);
+  await requirePrivilegedSession();
   // Honour the active-gym cookie when it points at an eligible gym; else first.
   const activeId = await readActiveGymCookie();
   const chosen = eligible.find((l) => l.gym_id === activeId) ?? eligible[0];
@@ -208,7 +204,7 @@ export const getStaffGyms = cache(async (roles?: readonly string[]): Promise<{ g
   const ids = (roles ? all.filter((l) => roles.includes(l.role ?? '')) : all)
     .map((l) => l.gym_id).filter((id): id is string => !!id);
   if (ids.length === 0) return { gyms: [], activeId: '' };
-  await requirePrivilegedSession(user);
+  await requirePrivilegedSession();
   const gymRows = await loadExtra('the names of the gyms to switch between', supabase.from('gyms').select('id, name').in('id', ids));
   const nameById = new Map((gymRows?.data ?? []).map((g) => [g.id, g.name]));
   const gyms = ids.map((id) => ({ id, name: nameById.get(id) ?? 'Gym' }));
@@ -278,6 +274,6 @@ export const requirePlatformAdmin = cache(async () => {
   // to do with a platform-admin account. Landing there reads as "you've been
   // thrown out of the console back to the normal site".
   if (!data) redirect(sa('/login?denied=platform'));
-  await requirePrivilegedSession(user);
+  await requirePrivilegedSession();
   return user;
 });
