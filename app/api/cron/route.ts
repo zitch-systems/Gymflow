@@ -17,6 +17,7 @@ import { loadAll } from '@/lib/load';
 import { REMINDABLE, REMINDER_PREVIEW, reminderChannels } from '@/lib/reminders';
 import { redactOperationalText } from '@/lib/operational-core';
 import { captureServerEvent } from '@/lib/server-error';
+import { checkAlertsStillRun } from '@/lib/problem-alerts';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -531,6 +532,10 @@ export async function GET(req: Request) {
       const gcError = flowGcError ?? otpGcError ?? messageGcError;
       if (gcError) warn('old WhatsApp records were not deleted', gcError);
     } catch (e) { warn('WhatsApp housekeeping', e); }
+  }
+
+  if (admin) {
+    try { await checkAlertsStillRun(admin); } catch (e) { warn('checking that problem alerts still run', e); }
   }
 
   if (warnings.length) {

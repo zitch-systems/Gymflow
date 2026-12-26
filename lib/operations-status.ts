@@ -5,6 +5,7 @@ export const OPERATIONAL_JOB_SCHEDULES = {
   payment_webhook_recovery: { label: 'payment webhook recovery', overdueAfterMs: 10 * 60 * 1000 },
   membership_freezes: { label: 'membership freezes', overdueAfterMs: 30 * 60 * 1000 },
   free_trials: { label: 'free trials', overdueAfterMs: 30 * 60 * 1000 },
+  problem_alerts: { label: 'problem alerts', overdueAfterMs: 30 * 60 * 1000 },
 } as const;
 
 export type OperationalJobName = keyof typeof OPERATIONAL_JOB_SCHEDULES;

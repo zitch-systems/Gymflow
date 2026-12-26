@@ -98,11 +98,29 @@ locks by date and doesn't wait for the job. Paying, or **Extend trial** on the
 gym's page in the platform console, brings them back. An extended trial runs to
 its date: Paystack retrying or closing the gym's old subscription doesn't end it.
 
+## Problem alerts
+
+`/api/cron/alerts` runs every ten minutes and emails `OPS_ALERT_EMAILS` (or, when
+that is unset, `PLATFORM_ALERT_EMAILS`) about what is new (`lib/problem-alerts.ts`):
+
+- pages and requests that crashed (`client_errors`);
+- open incidents (`operational_incidents`), which is where every handled failure
+  goes that is reported with `captureServerEvent()`;
+- scheduled jobs that keep failing or have stopped;
+- Paystack events waiting for more than 30 minutes.
+
+One email lists everything that is new. The same problem is mailed again only if
+it is still happening six hours later. What was sent is remembered in
+`operational_job_state.cursor`. If the database can't be reached at all, it says
+so by email. The daily job (`/api/cron`) checks that the alerts themselves still
+run. If the whole site or Vercel is down, nothing here runs: only a monitor
+outside GymFlow notices that.
+
 ## Heartbeats and HTTP status
 
 `operational_job_state` records start, heartbeat, success, watermark, last
 error, and consecutive failure count for notifications, backups,
-reconciliation, webhook recovery, membership freezes, and free trials. Missing
+reconciliation, webhook recovery, membership freezes, free trials, and problem alerts. Missing
 service credentials return 503.
 Mandatory job failures return 500 so Vercel records a failed invocation. The
 platform Job health page is guarded by `requirePlatformAdmin()`, which requires
