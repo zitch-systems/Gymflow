@@ -150,8 +150,10 @@ describe('a failed role read is not "no role"', () => {
     await expect(requireStaff()).rejects.toThrow(UNAVAILABLE);
     expect(mocks.issueChallenge).not.toHaveBeenCalled();
     mocks.rpc = { data: false, error: null };
+    // Nor from a page at all: it can't store the cookie that goes with the code, so
+    // new owners were mailed one on every try and never got in. /verify sends it.
     await expect(requireStaff()).rejects.toThrow('REDIRECT /verify');
-    expect(mocks.issueChallenge).toHaveBeenCalledTimes(1);
+    expect(mocks.issueChallenge).not.toHaveBeenCalled();
   });
 
   it('does not hand the edit form an empty profile', async () => {

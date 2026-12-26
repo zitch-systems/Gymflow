@@ -236,14 +236,19 @@ export async function verifyTwoFactor(_prev: TwoFactorState, formData: FormData)
   redirect(((await takeAfterLogin()) ?? '/launch') as Route);
 }
 
-/** Send a fresh code for the pending challenge (the old one stays dead).
- *  Takes neither the previous state nor the form: the challenge it re-sends is
- *  identified by the httpOnly cookie, never by anything the client posts. */
+/** Send a code: a fresh one for the pending challenge, or the first one for a
+ *  session that still owes it. Takes neither the previous state nor the form: who
+ *  it goes to comes from the cookies, never from anything the client posts. */
 export async function resendTwoFactor(): Promise<TwoFactorState> {
   let pending: PendingChallenge | null;
   try { pending = await readPendingChallenge(); } catch (e) { return { error: actionError(e) }; }
-  if (!pending) return { error: 'Your verification session expired. Sign in again.' };
-  const issued = await issueChallenge({ userId: pending.userId, email: pending.email });
+  let to = pending && { userId: pending.userId, email: pending.email };
+  if (!to) {
+    const { data: { user } } = await (await createClient()).auth.getUser();
+    if (user?.email && await twoFactorRequiredForUser(user.id)) to = { userId: user.id, email: user.email };
+  }
+  if (!to) return { error: 'Your verification session expired. Sign in again.' };
+  const issued = await issueChallenge(to);
   if (!issued.ok) return { error: issued.error ?? 'Could not send a new code.' };
   return { error: null, sent: true };
 }

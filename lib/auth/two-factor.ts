@@ -361,7 +361,8 @@ export async function grantTrustedSession(
 export async function establishSession(userId: string, email: string): Promise<{ ok: boolean; error?: string }> {
   const supabase = await createClient();
   const { data: { session: existing } } = await supabase.auth.getSession();
-  if (existing) {
+  // Someone else's session in this browser doesn't count: the code was for this user.
+  if (existing?.user.id === userId) {
     // Safe rollout for password sessions minted before this migration: keep the
     // session, challenge its account inbox, then prove that exact session.
     return grantSessionProof(supabase, userId, existing, 'email_code');

@@ -13,7 +13,7 @@ const initial: TwoFactorState = { error: null };
 // Code entry for the staff second factor — same auth shell as /login and
 // /forgot-password, because this is the same sign-in one step further along,
 // not a separate product surface.
-export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
+export function VerifyClient({ maskedEmail, codeSent }: { maskedEmail: string; codeSent: boolean }) {
   const [state, action, pending] = useServerAction(verifyTwoFactor, initial);
   const [resendState, resendAction, resendPending] = useServerAction(resendTwoFactor, initial);
   const errorId = useId();
@@ -25,6 +25,12 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
   // Either action can raise an error; the newest message wins so nobody is
   // reading advice about a code they already replaced.
   const error = lastAction === 'verify' ? state.error : resendState.error;
+  const errorLine = error && (
+    <p id={errorId} role="alert" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '-4px 0 14px' }}>
+      <AlertCircle size={15} strokeWidth={2} style={{ flexShrink: 0 }} /> {error}
+    </p>
+  );
+  const enterCode = codeSent || resendState.sent;
 
   return (
     <div className="auth-shell">
@@ -49,9 +55,19 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
 
           <h1>Verify it’s you</h1>
           <p className="lede">
-            We emailed a 6-digit code to <span className="em">{maskedEmail}</span>. Enter it to finish signing in — it expires in 10 minutes.
+            {enterCode
+              ? <>We emailed a 6-digit code to <span className="em">{maskedEmail}</span>. Enter it to finish signing in — it expires in 10 minutes.</>
+              : <>We’ll email a 6-digit code to <span className="em">{maskedEmail}</span> to finish signing you in.</>}
           </p>
 
+          {!enterCode ? (
+            <form action={resendAction} onSubmit={() => setLastAction('resend')} aria-busy={resendPending}>
+              {errorLine}
+              <button className="gf-btn gf-btn-primary gf-btn-lg gf-btn-full" type="submit" disabled={resendPending}>
+                {resendPending ? 'Sending…' : 'Email me a code'} <ArrowRight strokeWidth={2} style={{ width: 17, height: 17 }} />
+              </button>
+            </form>
+          ) : <>
           <form action={action} onSubmit={() => setLastAction('verify')} aria-busy={pending}>
             <div className="field gf-form-group">
               <label className="gf-form-label" htmlFor="code">Verification code</label>
@@ -82,11 +98,7 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
               Trust this device for 30 days
             </label>
 
-            {error && (
-              <p id={errorId} role="alert" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-danger)', fontSize: '0.84rem', margin: '-4px 0 14px' }}>
-                <AlertCircle size={15} strokeWidth={2} style={{ flexShrink: 0 }} /> {error}
-              </p>
-            )}
+            {errorLine}
             {lastAction === 'resend' && resendState.sent && !error && (
               <p role="status" style={{ display: 'flex', alignItems: 'center', gap: 7, color: 'var(--gf-success, #11d18b)', fontSize: '0.84rem', margin: '-4px 0 14px' }}>
                 <MailCheck size={15} strokeWidth={2} style={{ flexShrink: 0 }} /> A new code is on its way.
@@ -115,6 +127,7 @@ export function VerifyClient({ maskedEmail }: { maskedEmail: string }) {
           <p style={{ color: 'var(--gf-text-muted)', fontSize: '0.78rem', lineHeight: 1.5, margin: '14px 0 0' }}>
             Didn’t expect this? Someone entered your password. Don’t enter the code — reset your password and tell your gym owner.
           </p>
+          </>}
 
           <Link href="/login" className="back-link"><ArrowLeft strokeWidth={1.75} /> Back to sign in</Link>
         </div>
