@@ -29,7 +29,12 @@ export type ProviderCard = {
 
 type Filter = 'all' | 'enabled' | 'keyed' | 'unsupported';
 
-export function AiConsole({ providers, secretsReady }: { providers: ProviderCard[]; secretsReady: boolean }) {
+export function AiConsole({ providers, gyms, secretsReady }: {
+  providers: ProviderCard[];
+  /** `waiting`: on, left to GymFlow, and no provider is ready to answer. */
+  gyms: { total: number; live: number; waiting: number };
+  secretsReady: boolean;
+}) {
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<string | null>(null);
 
@@ -66,11 +71,23 @@ export function AiConsole({ providers, secretsReady }: { providers: ProviderCard
         </div>
       )}
 
+      {gyms.waiting > 0 && (
+        <div className="panel" role="status" style={{ borderColor: 'var(--gf-warning)', marginBottom: 16 }}>
+          <div className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
+            {gyms.waiting === 1 ? '1 gym has its assistant on' : `${gyms.waiting} gyms have their assistant on`}, but no provider is ready
+          </div>
+          <div className="panel-desc" style={{ marginBottom: 0 }}>
+            Their members only get the numbered menu. Enable a provider below that has a key and a default model, and the assistant starts answering.
+          </div>
+        </div>
+      )}
+
       <div className="kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, marginBottom: 16 }}>
         <Kpi label="Providers" value={String(providers.length)} sub={`${usableCount} usable with a key`} />
         <Kpi label="Enabled" value={String(enabledCount)} sub="Selectable by gyms" />
         <Kpi label="Platform keys" value={String(keyedCount)} sub="GymFlow pays the vendor" />
-        <Kpi label="Gyms configured" value={String(providers.reduce((n, p) => n + p.gymsUsing, 0))} sub={`${providers.reduce((n, p) => n + p.gymsLive, 0)} with the assistant on`} />
+        <Kpi label="Gyms configured" value={String(gyms.total)} sub={`${gyms.live} with the assistant on`} />
       </div>
 
       <nav className="seg" aria-label="AI sections" style={{ marginBottom: 14 }}>

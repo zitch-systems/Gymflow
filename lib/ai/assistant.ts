@@ -3,7 +3,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { chat } from './chat';
 import { isUnavailable, recordUsage, resolveAi } from './settings';
 import type { ChatMessage, ToolSpec } from './types';
-import { gymCanUse } from '@/lib/entitlements';
 import { trainerLine, trainerTimeExtra } from '@/lib/trainer-time';
 import { gymFacts, membershipSnapshot, planOptions, upcomingClasses, visitState } from '@/lib/whatsapp/membership';
 import type { WhatsAppGym, WhatsAppGymSettings } from '@/lib/whatsapp/settings';
@@ -112,30 +111,18 @@ export async function askAssistant(
     gym: WhatsAppGym;
     settings: WhatsAppGymSettings;
     memberId: string | null;
-    memberName: string | null;
+    /** Only looked up when the assistant is going to answer. */
+    memberName: () => Promise<string | null>;
     message: string;
     history?: ChatMessage[];
   },
 ): Promise<AssistantResult> {
-  if (!params.settings.aiEnabled) return { ok: false, reason: 'unavailable', detail: 'AI is off for this gym.' };
-
-  // The assistant is a Growth feature, but gym_whatsapp_settings.ai_enabled is
-  // a gym-owned switch that nothing resets on downgrade — so a gym that
-  // enabled AI on Growth and then dropped to Starter kept an assistant
-  // answering on the platform's token budget indefinitely. Entitlement is
-  // checked here, at the point of spend, rather than at the settings form,
-  // because the stored flag outlives the plan that justified it.
-  //
   // 'unavailable' (not an error) is deliberate: per this function's contract
-  // the caller falls back to the scripted menu, so a downgraded gym's WhatsApp
-  // channel keeps working — it just stops answering free text with an LLM.
-  if (!gymCanUse({ subscription_plan: params.gym.subscription_plan ?? null, legacy_full_access: params.gym.legacy_full_access }, 'ai_assistant')) {
-    return { ok: false, reason: 'unavailable', detail: 'The AI assistant is not part of this gym’s plan.' };
-  }
-
-  const resolved = await resolveAi(admin, params.gym.id);
+  // the caller falls back to the scripted menu, so the channel of a gym that
+  // switched the assistant off, or whose plan no longer includes it, keeps
+  // working — it just stops answering free text with an LLM.
+  const resolved = await resolveAi(admin, params.gym);
   if (isUnavailable(resolved)) return { ok: false, reason: 'unavailable', detail: resolved.detail };
-  if (!resolved.model) return { ok: false, reason: 'unavailable', detail: 'No model is selected.' };
 
   const isMember = Boolean(params.memberId);
   const messages: ChatMessage[] = [
@@ -146,7 +133,7 @@ export async function askAssistant(
   const system = systemPrompt({
     gym: params.gym,
     settings: params.settings,
-    memberName: params.memberName,
+    memberName: await params.memberName(),
     custom: resolved.systemPrompt,
     isMember,
   });

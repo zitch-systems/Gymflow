@@ -24,7 +24,9 @@
 .gym-public { background: var(--gf-bg); color: var(--gf-text); overflow-x: clip; }
 .gym-public a { color: var(--accent-text); text-decoration: none; }
 .gym-public a:hover { color: var(--accent-l); }
-.gym-public .wrap { max-width: 1200px; margin: 0 auto; padding: 0 clamp(16px,4vw,40px); }
+/* --side is where every band of the page starts and ends. A class on the same
+   element sets padding-block only, or it takes the sides away again. */
+.gym-public .wrap { --side: clamp(16px,4vw,40px); max-width: 1200px; margin: 0 auto; padding: 0 var(--side); }
 .gym-public h1, .gym-public h2, .gym-public h3 { font-family: var(--gf-font-display); letter-spacing: -.03em; margin: 0; }
 
 /* ── Resets for site-wide rules ──
@@ -194,7 +196,7 @@
 
 /* ── LIVE STRIP — only possible because GymFlow owns the check-in data ── */
 .gym-public .live { background: var(--gf-surface); border-bottom: 1px solid var(--gf-border); }
-.gym-public .live-in { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: clamp(18px,3vw,40px); padding: 20px 0; align-items: center; }
+.gym-public .live-in { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: clamp(18px,3vw,40px); padding-block: 20px; align-items: center; }
 .gym-public .live .lab { font-family: var(--gf-font-display); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: var(--gf-text-muted); display: flex; align-items: center; gap: 7px; }
 .gym-public .live .lab .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--gf-success); animation: gp-pulse 2s ease-in-out infinite; }
 @keyframes gp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
@@ -417,7 +419,7 @@
   .gym-public .live-in {
     grid-auto-flow: column; grid-auto-columns: minmax(250px, 82vw); grid-template-columns: none;
     gap: 10px; overflow-x: auto; padding-block: 12px;
-    scroll-snap-type: x mandatory; scrollbar-width: none;
+    scroll-snap-type: x mandatory; scroll-padding-inline: var(--side); scrollbar-width: none;
   }
   .gym-public .live-in::-webkit-scrollbar { display: none; }
   .gym-public .live-in > div { scroll-snap-align: start; padding: 13px 14px; border: 1px solid var(--gf-border); border-radius: 14px; background: var(--gf-bg); }
@@ -514,7 +516,7 @@
 @media (max-width: 560px) { .gym-public .app-feats { grid-template-columns: 1fr; gap: 8px; } }
 
 @media (max-width: 400px) {
-  .gym-public .wrap { padding-inline: 14px; }
+  .gym-public .wrap { --side: 14px; }
   .gym-public .nav .gym .nm strong { max-width: 29vw; }
   /* Small phones: the icon goes before the gym's name gets squeezed. */
   .gym-public .nav-login { padding-inline: 12px; font-size: .8rem; }

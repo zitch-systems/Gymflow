@@ -24,7 +24,7 @@ async function lookedUp(tool: string, memberId: string | null = 'ada') {
     .mockResolvedValueOnce({ ok: true, text: '', toolCalls: [{ id: 'call', name: tool, input: {} }], inputTokens: 1, outputTokens: 1 })
     .mockResolvedValueOnce({ ok: true, text: 'Here you are.', toolCalls: [], inputTokens: 1, outputTokens: 1 });
   const answer = await askAssistant(db.client as never, {
-    gym, settings: { aiEnabled: true } as WhatsAppGymSettings, memberId, memberName: 'Ada', message: 'A question',
+    gym, settings: {} as WhatsAppGymSettings, memberId, memberName: async () => 'Ada', message: 'A question',
   });
   expect(answer).toEqual({ ok: true, text: 'Here you are.', usedTools: [tool] });
   const sent = m.chat.mock.calls[1][0].messages as ChatMessage[];

@@ -11,6 +11,7 @@ import { load } from '@/lib/load';
 import { logAudit } from '@/lib/audit';
 import { encryptSecret, secretsConfigured } from '@/lib/crypto/secret-box';
 import { providerUsable } from '@/lib/ai/dialects';
+import { isUnavailable, platformProviders, resolveAi, type AiUnavailable } from '@/lib/ai/settings';
 import { sendStaffReply } from '@/lib/whatsapp/notify';
 import type { Database } from '@/lib/database.types';
 import { reportProviderProblem } from '@/lib/provider-problem';
@@ -34,10 +35,8 @@ function aiLocked(gym: Parameters<typeof gymCanUse>[0]): string | null {
 }
 
 // ── Channel settings ────────────────────────────────────────────────────────
-// gym_whatsapp_settings.ai_enabled is deliberately left untouched here — it's
-// the assistant's own on/off switch (Settings tab is channel plumbing, the AI
-// tab below owns the assistant). Upserting only the columns this form actually
-// edits means saving one never quietly flips the other.
+// Channel plumbing only. The assistant has its own tab below, and its on/off
+// switch is saved there (gym_ai_settings.enabled), never here.
 export async function saveWhatsAppSettings(_prev: WhatsAppSaveState, formData: FormData): Promise<WhatsAppSaveState> {
   const enabled = formData.get('enabled') === 'on';
   const qr_checkin_enabled = formData.get('qr_checkin_enabled') === 'on';
@@ -183,6 +182,7 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
   if (providerSlug && !providerUsable(providerSlug)) {
     return { ok: false, error: 'That provider needs platform-side configuration before a gym can use it — pick another.' };
   }
+  if (apiKey && !providerSlug) return { ok: false, error: 'Choose the provider your key is for.' };
 
   const temperature = Number(formData.get('temperature'));
   if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
@@ -216,16 +216,20 @@ export async function saveAiSettings(_prev: WhatsAppSaveState, formData: FormDat
       max_tokens: maxTokens,
       monthly_token_cap: monthlyCap,
     };
-    // An empty key field means "leave whatever's stored alone" — the separate
-    // Remove key button is the only way to clear it, so a blank submit can
-    // never accidentally knock a working key back to the platform default.
+    // An empty key field means "leave whatever's stored alone", so a blank submit
+    // can never accidentally knock a working key back to the platform default. A
+    // new provider is the exception: the stored key was for the old one, and sent
+    // to another vendor it gets every question refused.
+    const { data: before } = await load(admin.from('gym_ai_settings').select('provider_slug').eq('gym_id', gym.id).maybeSingle());
+    const moved = Boolean(before) && (before as { provider_slug: string | null }).provider_slug !== providerSlug;
     if (apiKey) patch.api_key_encrypted = encryptSecret(apiKey);
+    else if (moved) patch.api_key_encrypted = null;
     const { error } = await admin.from('gym_ai_settings').upsert(patch, { onConflict: 'gym_id' });
     if (error) return { ok: false, error: friendlyDbError(error) };
     logAudit({
       action: 'ai_settings_updated', table: 'gym_ai_settings', actorId: user.id, gymId: gym.id, recordId: gym.id,
       // Never the key itself in the audit trail — only whether this save touched it.
-      values: { ...patch, api_key_encrypted: apiKey ? '[updated]' : undefined },
+      values: { ...patch, api_key_encrypted: apiKey ? '[updated]' : moved ? '[removed]' : undefined },
     });
     try { revalidatePath('/admin/whatsapp'); } catch { /* stale-cache tolerable — don't fail the action */ }
     return { ok: true, error: null };
@@ -270,4 +274,30 @@ export async function hasGymAiKey(): Promise<boolean> {
   const { gym } = await requireStaff(MANAGER_ROLES);
   const { data } = await load(createAdminClient().from('gym_ai_settings').select('api_key_encrypted').eq('gym_id', gym.id).maybeSingle());
   return Boolean((data as { api_key_encrypted: string | null } | null)?.api_key_encrypted);
+}
+
+/** What an owner can do about an assistant that is on but can't answer. */
+const OWNER_FIX: Partial<Record<AiUnavailable['reason'], string>> = {
+  no_provider: 'Ask GymFlow to switch one on, or choose a provider below and paste your own key.',
+  no_key: 'Paste your own key below.',
+  unsupported: 'Choose another provider below.',
+  capped: 'It answers again from the 1st.',
+};
+
+/**
+ * What the AI assistant tab can't work out for itself: the providers GymFlow has
+ * a key for, and why an assistant that is switched on isn't answering members.
+ * A read-only helper for the page, like hasGymAiKey above, and like it throws
+ * when it can't find out.
+ */
+export async function assistantStatus(): Promise<{ gymflowProviders: string[]; problem: string | null }> {
+  const { gym } = await requireStaff(MANAGER_ROLES);
+  const admin = createAdminClient();
+  const [gymflowProviders, assistant] = await Promise.all([platformProviders(admin), resolveAi(admin, gym)]);
+  if (!isUnavailable(assistant) || assistant.reason === 'disabled') return { gymflowProviders, problem: null };
+  const fix = assistant.reason === 'no_key' && gymflowProviders.length > 0
+    ? 'Paste your own key below, or let GymFlow choose the provider.'
+    : OWNER_FIX[assistant.reason];
+  const problem = [assistant.detail, fix].filter(Boolean).join(' ');
+  return { gymflowProviders, problem };
 }

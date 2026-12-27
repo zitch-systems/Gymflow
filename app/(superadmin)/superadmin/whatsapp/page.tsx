@@ -40,16 +40,20 @@ export default async function SuperWhatsApp() {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
   type Gym = { id: string; name: string; slug: string; status: string | null; phone: string | null };
-  type Setting = { gym_id: string; enabled: boolean; ai_enabled: boolean; qr_checkin_enabled: boolean; support_phone: string | null };
+  type Setting = { gym_id: string; enabled: boolean; qr_checkin_enabled: boolean; support_phone: string | null };
   const countOf = { count: 'exact', head: true } as const;
 
   const [
-    gymRows, settingRows, contactRows, messageRows, intentRows,
+    gymRows, settingRows, assistantRows, contactRows, messageRows, intentRows,
     { count: totalContacts }, { count: linkedContacts }, { count: totalMessages }, { count: inbound7d },
   ] = await loadAll([
     everyRow<Gym>((from, to) => db.from('gyms').select('id, name, slug, status, phone')
       .not('status', 'in', '("terminated")').order('name', { ascending: true }).order('id').range(from, to)),
-    everyRow<Setting>((from, to) => db.from('gym_whatsapp_settings').select('gym_id, enabled, ai_enabled, qr_checkin_enabled, support_phone')
+    everyRow<Setting>((from, to) => db.from('gym_whatsapp_settings').select('gym_id, enabled, qr_checkin_enabled, support_phone')
+      .order('gym_id').range(from, to)),
+    // The assistant's switch is kept with the rest of its settings, where the
+    // owner's own page saves it.
+    everyRow<{ gym_id: string }>((from, to) => db.from('gym_ai_settings').select('gym_id').eq('enabled', true)
       .order('gym_id').range(from, to)),
     // Everyone who has written to a gym, which is who that gym's own WhatsApp
     // tab lists. Counting by the gym a person last talked to took them away
@@ -67,6 +71,7 @@ export default async function SuperWhatsApp() {
   ]);
 
   const settings = new Map(settingRows.rows.map((s) => [s.gym_id, s]));
+  const withAssistant = new Set(assistantRows.rows.map((s) => s.gym_id));
 
   // Tallied here rather than with one grouped query per number: the API has no
   // GROUP BY, and a count per gym per number is far more round trips.
@@ -89,10 +94,11 @@ export default async function SuperWhatsApp() {
       status: g.status,
       // No row means the gym has never opened its WhatsApp tab. It is still
       // fully served on the defaults in lib/whatsapp/settings.ts — enabled,
-      // assistant off — so the page must show those, not blanks.
-      configured: Boolean(s),
+      // assistant off — so the page must show those, not blanks. The assistant is
+      // switched on elsewhere, and a gym that has it isn't on the defaults either.
+      configured: Boolean(s) || withAssistant.has(g.id),
       enabled: s?.enabled ?? true,
-      aiEnabled: s?.ai_enabled ?? false,
+      aiEnabled: withAssistant.has(g.id),
       qrCheckinEnabled: s?.qr_checkin_enabled ?? true,
       supportPhone: s?.support_phone ?? g.phone,
       contacts: contacts.get(g.id) ?? 0,
