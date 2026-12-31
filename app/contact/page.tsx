@@ -6,7 +6,7 @@ import { ContactForm } from '@/components/marketing/contact-form';
 const contactDescription = "Contact GymFlow about gym software pricing, moving your member records, or choosing a plan. We reply within one to two working days.";
 
 export const metadata = {
-  title: 'Contact GymFlow Sales and Support',
+  title: 'Contact Sales and Support',
   description: contactDescription,
   alternates: { canonical: '/contact' },
   openGraph: {
