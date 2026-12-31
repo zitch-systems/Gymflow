@@ -30,6 +30,7 @@ import {
   Zap,
 } from "lucide-react";
 import "./marketing-home.css";
+import "./guides/guides.css";
 
 export const metadata: Metadata = {
   title: { absolute: "GymFlow Nigeria — Gym Management Software" },
@@ -348,6 +349,34 @@ export default function MarketingHome() {
                 body="Share your join link, print your QR and start collecting payments."
               />
             </div>
+          </div>
+        </section>
+
+        <section className="home-guide-section" aria-labelledby="home-guide-title">
+          <div className="wrap">
+            <div className="home-guide-heading">
+              <p className="gf-guide-kicker">GymFlow field guides</p>
+              <h2 id="home-guide-title">Practical answers for running a gym in Nigeria.</h2>
+              <p>Use these short guides to improve member renewals, front-desk check-ins and payment follow-up.</p>
+            </div>
+            <div className="home-guide-grid">
+              <Link href="/guides/gym-membership-management">
+                <span>Members and renewals</span>
+                <strong>Manage gym memberships in Nigeria</strong>
+                <small>Set up useful records and a weekly renewal routine.</small>
+              </Link>
+              <Link href="/guides/qr-gym-check-in">
+                <span>Attendance and access</span>
+                <strong>Plan a reliable QR check-in</strong>
+                <small>Prepare your entrance, staff and fallback process.</small>
+              </Link>
+              <Link href="/guides/online-gym-payments-nigeria">
+                <span>Payments and records</span>
+                <strong>Collect gym fees online</strong>
+                <small>Confirm transactions and keep membership records aligned.</small>
+              </Link>
+            </div>
+            <Link className="home-guide-all" href="/guides">Browse all GymFlow guides</Link>
           </div>
         </section>
 
