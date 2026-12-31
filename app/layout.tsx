@@ -66,6 +66,13 @@ export const metadata: Metadata = {
     images: [{ url: '/images/og.png', width: 1200, height: 630, alt: 'GymFlow' }],
   },
   twitter: { card: 'summary_large_image', title: 'GymFlow', images: ['/images/og.png'] },
+  // Use a stable, crawlable raster favicon for search result icons.
+  icons: {
+    icon: [{ url: '/favicon.ico', sizes: 'any', type: 'image/x-icon' }, { url: '/images/appicon-192.png', sizes: '192x192', type: 'image/png' }],
+    shortcut: '/favicon.ico',
+    apple: '/apple-icon.png',
+  },
+  applicationName: 'GymFlow Nigeria',
   // Installable PWA ("add to home screen") — manifest served by app/manifest.ts.
   // Favicon + touch icon come from app/icon.svg and app/apple-icon.png (file
   // conventions); PWA icons live in app/manifest.ts. Service worker is
@@ -97,9 +104,19 @@ const ORG_LD = JSON.stringify({
   '@context': 'https://schema.org',
   '@type': 'Organization',
   name: 'GymFlow',
+  alternateName: 'GymFlow Nigeria',
   url: SITE_URL,
-  logo: `${SITE_URL}/images/og.png`,
+  logo: `${SITE_URL}/images/appicon-512.png`,
   description: 'Mobile-first gym management software for Nigerian gyms — check-ins, Paystack subscriptions, class booking and automated reminders.',
+});
+
+const WEBSITE_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'GymFlow',
+  alternateName: 'GymFlow Nigeria',
+  url: SITE_URL,
+  inLanguage: 'en-NG',
 });
 
 // The CSP nonce proxy.ts minted for this request (lib/csp.ts). Reading it also
@@ -112,6 +129,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ORG_LD }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: WEBSITE_LD }} />
       </head>
       <body>
         <a href="#main-content" className="skip-link">Skip to content</a>
