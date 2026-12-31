@@ -8,12 +8,12 @@ import {
 } from 'lucide-react';
 
 export const metadata = {
-  title: 'Features',
-  description: 'Everything to run a modern gym — members, payments, classes and operations in one mobile-first platform.',
+  title: 'Gym Management Features for Nigerian Gyms',
+  description: 'Explore GymFlow features for Nigerian gyms: member management, QR check-ins, Naira payments, class booking, staff roles and reporting.',
   alternates: { canonical: '/features' },
   openGraph: {
-    title: 'Features · GymFlow',
-    description: 'Everything to run a modern gym — members, payments, classes and operations in one mobile-first platform.',
+    title: 'Gym Management Features · GymFlow',
+    description: 'Explore GymFlow features for Nigerian gyms: member management, QR check-ins, Naira payments, class booking, staff roles and reporting.',
     url: '/features',
     // Per-segment openGraph replaces (not merges) the root layout's — re-declare
     // the root OG image so it isn't dropped for this page.
@@ -21,8 +21,8 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Features · GymFlow',
-    description: 'Everything to run a modern gym — members, payments, classes and operations in one mobile-first platform.',
+    title: 'Gym Management Features · GymFlow',
+    description: 'Explore GymFlow features for Nigerian gyms: member management, QR check-ins, Naira payments, class booking, staff roles and reporting.',
     images: ['/images/og.png'],
   },
 };

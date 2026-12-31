@@ -32,13 +32,13 @@ import {
 import "./marketing-home.css";
 
 export const metadata: Metadata = {
-  title: { absolute: "GymFlow — Gym management built for Nigeria" },
+  title: { absolute: "GymFlow Nigeria — Gym Management Software" },
   description:
     "Run memberships, Paystack payments, QR check-ins, classes, staff and reporting from one fast, mobile-first gym management platform.",
   alternates: { canonical: "/" },
   openGraph: {
     url: "/",
-    title: "GymFlow — Gym management built for Nigeria",
+    title: "GymFlow Nigeria — Gym Management Software",
     description:
       "Run memberships, Paystack payments, QR check-ins, classes, staff and reporting from one fast, mobile-first platform.",
     images: [
@@ -47,7 +47,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "GymFlow — Gym management built for Nigeria",
+    title: "GymFlow Nigeria — Gym Management Software",
     description:
       "Run memberships, Paystack payments, QR check-ins, classes, staff and reporting from one fast, mobile-first platform.",
     images: ["/images/og.png"],
@@ -86,9 +86,9 @@ export default function MarketingHome() {
                 <span className="g">One operating system.</span>
               </h1>
               <p className="sub">
-                Replace spreadsheets, paper registers and payment chasing with
-                one clear view of members, revenue, check-ins, classes and
-                staff.
+                GymFlow helps Nigerian gym owners replace spreadsheets, paper
+                registers and payment chasing with one clear view of members,
+                revenue, QR check-ins, classes and staff.
               </p>
               <div className="hero-cta">
                 <Link

@@ -4,10 +4,10 @@ import { MarketingNav, MarketingFooter } from '@/components/marketing/chrome';
 import { BreadcrumbLd } from '@/components/marketing/breadcrumb-ld';
 import { Building2, Zap, Feather, ShieldCheck } from 'lucide-react';
 
-const aboutDescription = 'GymFlow builds mobile-first gym management software for Nigerian fitness businesses.';
+const aboutDescription = 'Learn how GymFlow supports Nigerian gyms with member management, Paystack payments, QR check-ins, classes and staff workflows.';
 
 export const metadata = {
-  title: 'About',
+  title: { absolute: 'About GymFlow — Gym Software Built for Nigeria' },
   description: aboutDescription,
   alternates: { canonical: '/about' },
   openGraph: {

@@ -7,12 +7,12 @@ import { PricingCards } from '@/components/marketing/pricing-cards';
 import { SITE_URL } from '@/lib/site-url';
 
 export const metadata = {
-  title: 'Pricing',
-  description: 'Simple, Naira pricing. Cancel anytime, no setup fees, unlimited members on every plan.',
+  title: 'Gym Management Software Pricing in Naira',
+  description: 'Compare GymFlow plans for Nigerian gyms. Naira pricing, unlimited members, no setup fee, and monthly, quarterly or annual billing.',
   alternates: { canonical: '/pricing' },
   openGraph: {
-    title: 'Pricing · GymFlow',
-    description: 'Simple, Naira pricing. Cancel anytime, no setup fees, unlimited members on every plan.',
+    title: 'Gym Management Software Pricing · GymFlow',
+    description: 'Compare GymFlow plans for Nigerian gyms. Naira pricing, unlimited members, no setup fee, and monthly, quarterly or annual billing.',
     url: '/pricing',
     // Per-segment openGraph replaces (not merges) the root layout's — re-declare
     // the root OG image so it isn't dropped for this page.
@@ -20,8 +20,8 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Pricing · GymFlow',
-    description: 'Simple, Naira pricing. Cancel anytime, no setup fees, unlimited members on every plan.',
+    title: 'Gym Management Software Pricing · GymFlow',
+    description: 'Compare GymFlow plans for Nigerian gyms. Naira pricing, unlimited members, no setup fee, and monthly, quarterly or annual billing.',
     images: ['/images/og.png'],
   },
 };

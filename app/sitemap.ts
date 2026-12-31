@@ -65,11 +65,10 @@ async function gymEntries(): Promise<MetadataRoute.Sitemap> {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const lastModified = new Date();
   const marketing: MetadataRoute.Sitemap = PUBLIC_PATHS.map((path) => ({
     url: `${SITE}${path}`,
-    // Google largely ignores changeFrequency/priority but does use lastModified.
-    lastModified,
+    // Omit lastModified here: a sitemap refresh is not a page content update.
+    // Tenant pages below use their real updated_at timestamps.
     changeFrequency: 'weekly',
     priority: path === '' ? 1 : 0.7,
   }));
