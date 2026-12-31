@@ -4,7 +4,7 @@ import { LogoMark } from '@/components/ui/logo';
 
 // Shared marketing nav + footer, recreated from revamp/marketing.html chrome.
 // `cur` highlights the active top-level link.
-export function MarketingNav({ cur }: { cur?: 'features' | 'pricing' | 'about' | 'contact' }) {
+export function MarketingNav({ cur }: { cur?: 'features' | 'pricing' | 'about' | 'contact' | 'guides' }) {
   return (
     <nav className="nav" aria-label="Main">
       <Link href="/" className="brand" aria-label="GymFlow home">
@@ -14,6 +14,7 @@ export function MarketingNav({ cur }: { cur?: 'features' | 'pricing' | 'about' |
       <div className="links">
         <Link href="/features" aria-current={cur === 'features' ? 'page' : undefined} className={cur === 'features' ? 'cur' : undefined}>Features</Link>
         <Link href="/pricing" aria-current={cur === 'pricing' ? 'page' : undefined} className={cur === 'pricing' ? 'cur' : undefined}>Pricing</Link>
+        <Link href="/guides" aria-current={cur === 'guides' ? 'page' : undefined} className={cur === 'guides' ? 'cur' : undefined}>Guides</Link>
         <Link href="/about" aria-current={cur === 'about' ? 'page' : undefined} className={cur === 'about' ? 'cur' : undefined}>About</Link>
         <Link href="/contact" aria-current={cur === 'contact' ? 'page' : undefined} className={cur === 'contact' ? 'cur' : undefined}>Contact</Link>
         <Link href="/login" className="mobile-signin">Sign in</Link>
@@ -57,6 +58,7 @@ export function MarketingFooter() {
           <h2 className="foot-h">Company</h2>
           <Link href="/about">About</Link>
           <Link href="/gallery">Gallery</Link>
+          <Link href="/guides">Guides</Link>
           <Link href="/contact">Contact</Link>
           <Link href="/careers">Careers</Link>
         </div>

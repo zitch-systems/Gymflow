@@ -7,7 +7,7 @@ import { SITE_URL as SITE } from '@/lib/site-url';
 
 // Public marketing routes only — the authenticated app surfaces are excluded
 // from the index (see robots.ts).
-const PUBLIC_PATHS = ['', '/features', '/about', '/pricing', '/contact', '/careers', '/legal', '/gallery'];
+const PUBLIC_PATHS = ['', '/features', '/about', '/pricing', '/contact', '/careers', '/legal', '/gallery', '/guides', '/guides/gym-membership-management', '/guides/qr-gym-check-in', '/guides/online-gym-payments-nigeria'];
 
 // Re-query hourly so newly-launched gym landings enter the index without a
 // redeploy (the gym set changes far more often than the marketing routes).
