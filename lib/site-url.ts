@@ -7,13 +7,17 @@
 // value fails page-data collection with `TypeError: Invalid URL` — silent in
 // dev, fatal in `next build`. Parse-and-fallback is the only safe form.
 
-const FALLBACK = 'https://gymflow.ng';
+const FALLBACK = 'https://www.gymflow.ng';
 
 function safeParse(raw: string | undefined): string {
   const v = raw?.trim();
   if (!v) return FALLBACK;
   try {
-    return new URL(v).toString().replace(/\/$/, '');
+    const url = new URL(v);
+    // Vercel redirects the apex to www. Keep canonical URLs and sitemap entries
+    // on the final destination even when the legacy env var uses the apex.
+    if (url.hostname === 'gymflow.ng') url.hostname = 'www.gymflow.ng';
+    return url.toString().replace(/\/$/, '');
   } catch {
     return FALLBACK;
   }
