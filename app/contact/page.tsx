@@ -3,10 +3,10 @@ import { BreadcrumbLd } from '@/components/marketing/breadcrumb-ld';
 import { MessageSquare, Mail, Clock } from 'lucide-react';
 import { ContactForm } from '@/components/marketing/contact-form';
 
-const contactDescription = "Questions about pricing, migrations, or a custom plan? We reply within one to two working days.";
+const contactDescription = "Contact GymFlow about gym software pricing, moving your member records, or choosing a plan. We reply within one to two working days.";
 
 export const metadata = {
-  title: 'Contact',
+  title: 'Contact Sales and Support',
   description: contactDescription,
   alternates: { canonical: '/contact' },
   openGraph: {
